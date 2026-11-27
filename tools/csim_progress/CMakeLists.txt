@@ -5,4 +5,4 @@
 add_executable(render_views render_views.cpp bsp.cpp quake_scene.cpp)
 target_compile_features(render_views PRIVATE cxx_std_17)
 target_include_directories(render_views PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/swlibs/csim/include)
-target_link_libraries(render_views PRIVATE ${CMAKE_PROJECT_NAME})
+target_link_libraries(render_views PRIVATE glide3x_voodoo345)

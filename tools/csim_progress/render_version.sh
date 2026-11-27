@@ -33,12 +33,6 @@ cp "$repo"/tools/csim_progress/{CMakeLists.txt,render_views.cpp} "$work/src/csim
 cp "$repo"/examples/quake/{bsp.h,bsp.cpp,quake_scene.h,quake_scene.cpp} "$work/src/csim_views/"
 echo 'add_subdirectory(csim_views)' >> "$work/src/CMakeLists.txt"
 
-# The build number header of Glide, generated like in the CI.
-src=$work/src/glide3x/h5/glide3/src
-cmake -S "$src/fxbldno_tool" -B "$work/fxbldno" > /dev/null
-cmake --build "$work/fxbldno" > /dev/null
-"$work/fxbldno/fxbldno" > "$src/fxbldno.h"
-
 cmake -S "$work/src" -B "$work/build" -DCMAKE_BUILD_TYPE=Release -DBUILD_HAL_CSIM=ON > "$work/configure.log" 2>&1 ||
   { tail -20 "$work/configure.log" >&2; exit 1; }
 cmake --build "$work/build" --target render_views --parallel 4 > "$work/build.log" 2>&1 ||

@@ -6,7 +6,7 @@ add_library(quake_scene STATIC
 )
 target_compile_features(quake_scene PUBLIC cxx_std_17)
 target_include_directories(quake_scene PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(quake_scene PUBLIC ${CMAKE_PROJECT_NAME})
+target_link_libraries(quake_scene PUBLIC glide3x_voodoo345)
 set(QUAKE_DATA_DIR ${CMAKE_CURRENT_SOURCE_DIR}/data CACHE INTERNAL "The map and palette of the Quake example")
 
 add_executable(quake main.cpp)
@@ -17,6 +17,6 @@ target_compile_definitions(quake PRIVATE QUAKE_DATA_DIR="${QUAKE_DATA_DIR}")
 if(WIN32)
     add_custom_command(TARGET quake POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                $<TARGET_FILE:${CMAKE_PROJECT_NAME}> $<TARGET_FILE_DIR:quake>
+                $<TARGET_FILE:glide3x_voodoo345> $<TARGET_FILE_DIR:quake>
         VERBATIM)
 endif()
