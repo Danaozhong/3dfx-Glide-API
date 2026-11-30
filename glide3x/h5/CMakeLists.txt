@@ -105,6 +105,14 @@ else()
             ${MINIHWC_DIR}/gpio.c
             ${CINIT_DIR}/h3cinit.c
         )
+        if (NOT BUILD_HAL_CSIM)
+            # Boots cards whose video BIOS did not run, from the
+            # configuration table in their ROM.
+            set(GLIDE_OUTSIDE_SOURCES ${GLIDE_OUTSIDE_SOURCES}
+                ${MINIHWC_DIR}/hwcbios.c
+                ${MINIHWC_DIR}/lin_boot.c
+            )
+        endif()
     endif()
 endif()
 
@@ -232,6 +240,13 @@ endif()
 if (NOT ${USE_DRI})
     target_compile_definitions(glide_config INTERFACE
         -DGLIDE_CHECK_CONTEXT
+    )
+endif()
+
+# See lin_boot.c, only when Glide programs the card itself on Linux.
+if (NOT WIN32 AND NOT USE_DRI AND NOT BUILD_HAL_CSIM)
+    target_compile_definitions(glide_config INTERFACE
+        -DHWC_BIOS_BOOT=1
     )
 endif()
 

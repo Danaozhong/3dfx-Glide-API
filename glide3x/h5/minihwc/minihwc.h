@@ -762,6 +762,12 @@ extern void hwcAAReadRegion(hwcBoardInfo *bInfo, FxU32 colBufNum,
 
 void hwcCalcSipValue(hwcBoardInfo *bInfo, FxU32 chipNum, FxU32 *nandChain, FxU32 *norChain);
 
+#if HWC_BIOS_BOOT
+/* Boots the card from the configuration table in its ROM if its BIOS did not
+ * run (lin_boot.c). Fails if the ROM can not be read or has no table. */
+FxBool hwcBootFromBios(hwcBoardInfo *bInfo);
+#endif
+
 #if GL_X86
 void hwcSetCPUInfo (_p_info *cpuInfo);
 #endif

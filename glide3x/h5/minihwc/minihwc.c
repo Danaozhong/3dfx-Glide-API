@@ -2117,6 +2117,11 @@ hwcInitRegisters(hwcBoardInfo *bInfo)
   
     /* Enable PCI memory and I/O decode */
     pciSetConfigData(PCI_COMMAND, bInfo->deviceNum, &pciCommandReg);
+
+#if HWC_BIOS_BOOT
+    if (!hwcBootFromBios(bInfo))
+      GDBG_INFO(80, "%s: can not tell whether the card was booted\n", FN_NAME);
+#endif
     
     HWC_IO_LOAD(bInfo->regInfo, pciInit0, pciInit0);
     pciInit0 |= SST_PCI_READ_WS | SST_PCI_WRITE_WS;
