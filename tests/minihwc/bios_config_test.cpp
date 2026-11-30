@@ -145,6 +145,11 @@ TEST(BiosConfig, RejectsImplausibleClocks)
     putLe32(fastClock, kOemCfg + HWC_BIOS_CFG_PLLCTRL1, 0x5004);
     EXPECT_FALSE(parse(fastClock, false, &cfg));
 
+    // n = 0x2c, m = 1, k = 0: 219 MHz
+    auto overclocked = makeRom();
+    putLe32(overclocked, kOemCfg + HWC_BIOS_CFG_PLLCTRL1, 0x2c04);
+    EXPECT_FALSE(parse(overclocked, false, &cfg));
+
     auto fastSecondClock = makeRom();
     putLe32(fastSecondClock, kOemCfg + HWC_BIOS_CFG_PLLCTRL2, 0x5004);
     EXPECT_FALSE(parse(fastSecondClock, false, &cfg));

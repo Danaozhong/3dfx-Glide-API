@@ -27,9 +27,10 @@
 /* Voodoo4/5 only, not dword aligned */
 #define HWC_BIOS_CFG_TMUGBEINIT 0x32
 
-/* Memory clock range accepted from the table, in kHz */
+/* Memory clock range accepted from the table, in kHz. Higher clocks can
+ * damage the board. */
 #define HWC_BIOS_MIN_MEM_CLOCK  40000
-#define HWC_BIOS_MAX_MEM_CLOCK 250000
+#define HWC_BIOS_MAX_MEM_CLOCK 200000
 
 typedef struct hwcBiosCfg_s {
   FxU32 pciInit0;
