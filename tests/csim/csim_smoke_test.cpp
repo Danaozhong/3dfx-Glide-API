@@ -29,7 +29,7 @@
 #include <glide.h>
 #include <csimstats.h>
 
-#include "scene.hpp"
+#include "scene.h"
 
 namespace {
 

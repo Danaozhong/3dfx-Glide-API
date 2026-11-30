@@ -3,10 +3,10 @@
  * @brief The mode registers of the 3D engine, decoded once per triangle or
  * fastfill for the rasterizer and the FBI pixel pipeline.
  */
-#ifndef CSIM_RENDER_STATE_HPP
-#define CSIM_RENDER_STATE_HPP
+#ifndef CSIM_RENDER_STATE_H
+#define CSIM_RENDER_STATE_H
 
-#include "glide.hpp"
+#include "glide_headers.h"
 
 namespace csim {
 
@@ -151,4 +151,4 @@ struct RenderState {
 
 }  // namespace csim
 
-#endif  // CSIM_RENDER_STATE_HPP
+#endif  // CSIM_RENDER_STATE_H

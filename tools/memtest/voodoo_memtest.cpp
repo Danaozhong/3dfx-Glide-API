@@ -38,7 +38,7 @@
 #include <h3regs.h>
 
 #include "hwcsysfs.h"
-#include "memtest.hpp"
+#include "memtest.h"
 
 namespace {
 

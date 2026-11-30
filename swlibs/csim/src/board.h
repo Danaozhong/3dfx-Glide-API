@@ -2,14 +2,14 @@
  * @file
  * @brief A simulated Voodoo4/5 board, see csim.h.
  */
-#ifndef CSIM_BOARD_HPP
-#define CSIM_BOARD_HPP
+#ifndef CSIM_BOARD_H
+#define CSIM_BOARD_H
 
 #include <cstddef>
 #include <optional>
 
-#include "chip.hpp"
-#include "glide.hpp"
+#include "chip.h"
+#include "glide_headers.h"
 
 namespace csim {
 
@@ -33,7 +33,7 @@ enum class Write {
  *
  * The address space of a board is plain memory. Writes are stored and reads
  * return the stored value, except for the registers in specialRead(). The
- * chip (chip.hpp) executes the command FIFO and 3D register writes.
+ * chip (chip.h) executes the command FIFO and 3D register writes.
  */
 class Board {
 public:
@@ -108,4 +108,4 @@ private:
 
 }  // namespace csim
 
-#endif  // CSIM_BOARD_HPP
+#endif  // CSIM_BOARD_H

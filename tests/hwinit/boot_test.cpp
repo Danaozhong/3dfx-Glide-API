@@ -3,7 +3,7 @@
 #include <vector>
 
 #include "hwcboot.h"
-#include "test_rom.hpp"
+#include "test_rom.h"
 
 using namespace test_rom;
 

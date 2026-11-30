@@ -4,7 +4,7 @@
 #include <vector>
 
 #include "hwcbios.h"
-#include "test_rom.hpp"
+#include "test_rom.h"
 
 using namespace test_rom;
 

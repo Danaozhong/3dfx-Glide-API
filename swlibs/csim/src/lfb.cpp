@@ -1,4 +1,4 @@
-#include "chip.hpp"
+#include "chip.h"
 
 namespace csim {
 

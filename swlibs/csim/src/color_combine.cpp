@@ -1,6 +1,6 @@
 #include <algorithm>
 
-#include "color_combine.hpp"
+#include "color_combine.h"
 
 namespace csim {
 

@@ -3,7 +3,7 @@
 #include <cstdint>
 #include <vector>
 
-#include "memtest.hpp"
+#include "memtest.h"
 
 namespace {
 

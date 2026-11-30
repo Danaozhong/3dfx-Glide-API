@@ -2,8 +2,8 @@
 #include <cstring>
 #include <utility>
 
-#include "fixed_point.hpp"
-#include "triangle_setup.hpp"
+#include "fixed_point.h"
+#include "triangle_setup.h"
 
 namespace csim {
 

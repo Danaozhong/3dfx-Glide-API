@@ -1,4 +1,4 @@
-#include "memtest.hpp"
+#include "memtest.h"
 
 namespace memtest {
 

@@ -5,8 +5,8 @@
  * The tests only see the memory through memtest::Memory, so they run the
  * same on the mapped frame buffer of a card and on a buffer in RAM.
  */
-#ifndef MEMTEST_HPP
-#define MEMTEST_HPP
+#ifndef MEMTEST_H
+#define MEMTEST_H
 
 #include <array>
 #include <cstddef>
@@ -95,4 +95,4 @@ std::vector<Step> defaultSteps(std::uint32_t seed);
 
 } // namespace memtest
 
-#endif // MEMTEST_HPP
+#endif // MEMTEST_H

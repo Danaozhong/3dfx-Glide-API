@@ -9,12 +9,12 @@
  * is 256 texels; L is the LOD, 0 for that level. The texture coordinates
  * are in texels of that level too, for both sides.
  */
-#ifndef CSIM_TEXTURE_UNIT_HPP
-#define CSIM_TEXTURE_UNIT_HPP
+#ifndef CSIM_TEXTURE_UNIT_H
+#define CSIM_TEXTURE_UNIT_H
 
-#include "chip_context.hpp"
-#include "color_combine.hpp"
-#include "fragment.hpp"
+#include "chip_context.h"
+#include "color_combine.h"
+#include "fragment.h"
 
 namespace csim {
 
@@ -161,4 +161,4 @@ private:
 
 }  // namespace csim
 
-#endif  // CSIM_TEXTURE_UNIT_HPP
+#endif  // CSIM_TEXTURE_UNIT_H

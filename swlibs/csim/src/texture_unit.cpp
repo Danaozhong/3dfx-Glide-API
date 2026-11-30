@@ -1,8 +1,8 @@
 #include <algorithm>
 #include <cmath>
 
-#include "fixed_point.hpp"
-#include "texture_unit.hpp"
+#include "fixed_point.h"
+#include "texture_unit.h"
 
 namespace csim {
 

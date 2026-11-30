@@ -38,7 +38,7 @@
 #include <csimstats.h>
 #endif
 
-#include "scene.hpp"
+#include "scene.h"
 
 namespace {
 

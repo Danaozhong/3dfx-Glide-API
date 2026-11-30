@@ -12,8 +12,8 @@
  * window (display_none.cpp). Setting the environment variable CSIM_WINDOW to
  * 0 disables it, e.g. for tests.
  */
-#ifndef CSIM_DISPLAY_HPP
-#define CSIM_DISPLAY_HPP
+#ifndef CSIM_DISPLAY_H
+#define CSIM_DISPLAY_H
 
 #include <cstdlib>
 #include <cstring>
@@ -42,4 +42,4 @@ inline bool windowEnabled()
 
 }  // namespace csim
 
-#endif  // CSIM_DISPLAY_HPP
+#endif  // CSIM_DISPLAY_H

@@ -3,14 +3,14 @@
  * @brief The rasterizer: walks the pixels of a triangle and iterates its
  * parameters.
  */
-#ifndef CSIM_RASTERIZATION_HPP
-#define CSIM_RASTERIZATION_HPP
+#ifndef CSIM_RASTERIZATION_H
+#define CSIM_RASTERIZATION_H
 
-#include "chip_context.hpp"
-#include "fbi_pixel_pipeline.hpp"
-#include "fragment.hpp"
-#include "render_state.hpp"
-#include "texture_unit.hpp"
+#include "chip_context.h"
+#include "fbi_pixel_pipeline.h"
+#include "fragment.h"
+#include "render_state.h"
+#include "texture_unit.h"
 
 namespace csim {
 
@@ -106,4 +106,4 @@ private:
 
 }  // namespace csim
 
-#endif  // CSIM_RASTERIZATION_HPP
+#endif  // CSIM_RASTERIZATION_H

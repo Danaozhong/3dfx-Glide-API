@@ -1,6 +1,6 @@
 #include <cstddef>
 
-#include "command_fifo.hpp"
+#include "command_fifo.h"
 
 namespace csim {
 
