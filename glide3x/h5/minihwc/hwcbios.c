@@ -15,6 +15,9 @@ readLe32(const FxU8 *p)
   return p[0] | (p[1] << 8) | (p[2] << 16) | ((FxU32)p[3] << 24);
 }
 
+/* Reference clock of the PLLs, the 14.31818 MHz crystal of the board, in kHz */
+#define HWC_BIOS_PLL_REF_KHZ 14318
+
 FxU32
 hwcBiosPllToKHz(FxU32 pll)
 {
@@ -22,7 +25,9 @@ hwcBiosPllToKHz(FxU32 pll)
   FxU32 m = (pll >> 2) & 0x3f;
   FxU32 k = pll & 0x3;
 
-  return ((14318 * (n + 2)) / (m + 2)) >> k;
+  /* The PLL multiplies the reference clock by (n + 2), divides it by (m + 2),
+   * and then by 2^k: f = fref * (n + 2) / ((m + 2) * 2^k). */
+  return ((HWC_BIOS_PLL_REF_KHZ * (n + 2)) / (m + 2)) >> k;
 }
 
 FxBool
@@ -32,15 +37,23 @@ hwcBiosParseCfg(const FxU8 *rom, FxU32 romSize, FxBool isNapalm,
   FxU32 romCfg, oemCfg, khz;
   FxU32 cfgSize = isNapalm ? HWC_BIOS_CFG_TMUGBEINIT + 4 : HWC_BIOS_CFG_SGRAMMODE + 4;
 
-  if (romSize < HWC_BIOS_CFG_PTR_OFFSET + 2 || rom[0] != 0x55 || rom[1] != 0xaa)
+  /* Every PCI expansion ROM image starts with the signature bytes 0x55 0xAA.
+   * Without them, this is not a ROM image, e.g. an empty flash. */
+  if (romSize < HWC_BIOS_CFG_PTR_OFFSET + 2 ||
+      rom[0] != HWC_BIOS_ROM_SIGNATURE0 || rom[1] != HWC_BIOS_ROM_SIGNATURE1)
     return FXFALSE;
 
+  /* The pointers are offsets into the image. 0xffff is an erased flash
+   * word, so there is no table. A pointer past the end of the image is from a
+   * different BIOS layout, and following it would read beyond the buffer. */
   romCfg = readLe16(rom + HWC_BIOS_CFG_PTR_OFFSET);
-  if (romCfg == 0xffff || romCfg + 2 > romSize)
+  if (romCfg == HWC_BIOS_NO_PTR || romCfg + 2 > romSize)
     return FXFALSE;
 
+  /* Same for the pointer to the OEM table, and the whole table has to be in
+   * the image. */
   oemCfg = readLe16(rom + romCfg);
-  if (oemCfg == 0xffff || oemCfg + cfgSize > romSize)
+  if (oemCfg == HWC_BIOS_NO_PTR || oemCfg + cfgSize > romSize)
     return FXFALSE;
 
   rom += oemCfg;

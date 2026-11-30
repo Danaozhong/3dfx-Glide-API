@@ -152,7 +152,7 @@ The glide3x.dll should be generated in the bin_win32\glide3x\h5\Debug directory,
 ### Linux DRI / `tdfx` Build (Obsolete)
 
 Glide3x for Voodoo3/4/5 can be built in two ways on Linux:
-* **Standalone (the default)**: Glide programs the card itself, through `minihwc`. It sets the video mode and accesses the hardware directly, so it needs root rights or the `/dev/3dfx` device, and takes over the screen. This is what Glide games and the examples use. If the video BIOS of the card did not run (a secondary card, UEFI without legacy BIOS/CSM, or a non-x86 machine), Glide boots the card itself with the register values of the configuration table in its ROM, read through `/sys/bus/pci/devices/*/rom`. Set `FX_GLIDE_NO_BIOS_BOOT=1` to disable this.
+* **Standalone (the default)**: Glide programs the card itself, through `minihwc`. It sets the video mode and accesses the hardware directly, so it needs root rights or the `/dev/3dfx` device, and takes over the screen. This is what Glide games and the examples use. For UEFI support, Glide detects if the video BIOS did not run and boots the card itself with the register values of the configuration table in its ROM.
 * **DRI** (`-DUSE_DRI=ON`): Glide is the backend of Mesa's `tdfx` OpenGL driver (`tdfx_dri.so`), and cannot be used directly by programs. The X server (`xf86-video-tdfx`) and the `tdfx` kernel module own the card. Mesa hands Glide the mapped registers, the frame buffer and the window position through the `grDRI*` functions of `glide3x/h5/minihwc/linhwc.c`, which replaces `minihwc`. This gave OpenGL acceleration on the X desktop, e.g. for Quake 3 on Linux.
 
 The DRI build is obsolete, as all the other parts it needs have been removed from Linux:

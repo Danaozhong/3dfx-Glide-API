@@ -763,8 +763,19 @@ extern void hwcAAReadRegion(hwcBoardInfo *bInfo, FxU32 colBufNum,
 void hwcCalcSipValue(hwcBoardInfo *bInfo, FxU32 chipNum, FxU32 *nandChain, FxU32 *norChain);
 
 #if HWC_BIOS_BOOT
-/* Boots the card from the configuration table in its ROM if its BIOS did not
- * run (lin_boot.c). Fails if the ROM can not be read or has no table. */
+/**
+ * @brief Boots the board if its video BIOS did not run (lin_boot.c).
+ *
+ * Without a BIOS POST, e.g. on a secondary card, with UEFI without CSM or on
+ * non-x86 machines, the clocks and the memory controller of the board are
+ * not set up. This reads the expansion ROM through sysfs, and programs the
+ * registers with the values of the OEM configuration table of the BIOS. If
+ * the memory timings already match the table, the BIOS ran, and the board is
+ * left alone. Setting FX_GLIDE_NO_BIOS_BOOT=1 disables this.
+ *
+ * @param[in,out] bInfo The board, its sdRAM is updated after a boot.
+ * @return FXFALSE if the ROM can not be read or has no usable table.
+ */
 FxBool hwcBootFromBios(hwcBoardInfo *bInfo);
 #endif
 

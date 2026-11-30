@@ -10,6 +10,13 @@
 
 #include <3dfx.h>
 
+/* First two bytes of a PCI expansion ROM image */
+#define HWC_BIOS_ROM_SIGNATURE0 0x55
+#define HWC_BIOS_ROM_SIGNATURE1 0xaa
+
+/* Value of a table pointer in erased flash */
+#define HWC_BIOS_NO_PTR 0xffff
+
 /* ROM offset of the pointer to the ROM configuration table, whose first
  * entry points to the OEM configuration table. */
 #define HWC_BIOS_CFG_PTR_OFFSET 0x50
@@ -50,12 +57,24 @@ typedef struct hwcBiosCfg_s {
 extern "C" {
 #endif
 
-/* Frequency of a pllCtrl register value in kHz */
+/**
+ * @brief Frequency of a PLL.
+ * @param[in] pll Value of the pllCtrl0/1/2 register.
+ * @return The frequency in kHz.
+ */
 FxU32 hwcBiosPllToKHz(FxU32 pll);
 
-/* Reads the OEM configuration table from the ROM image rom of romSize bytes.
- * isNapalm selects the Voodoo4/5 table, which also contains tmuGbeInit.
- * Fails if the image has no table, or if the table looks like garbage. */
+/**
+ * @brief Reads the OEM configuration table from a ROM image.
+ * @param[in] rom The ROM image.
+ * @param[in] romSize Size of @p rom in bytes.
+ * @param[in] isNapalm FXTRUE for the Voodoo4/5 table, which also contains
+ * tmuGbeInit.
+ * @param[out] cfg The register values of the table.
+ * @return FXFALSE if the image has no table, or if the table looks like
+ * garbage, e.g. a memory clock outside HWC_BIOS_MIN_MEM_CLOCK and
+ * HWC_BIOS_MAX_MEM_CLOCK.
+ */
 FxBool hwcBiosParseCfg(const FxU8 *rom, FxU32 romSize, FxBool isNapalm,
                        hwcBiosCfg *cfg);
 

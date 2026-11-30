@@ -19,15 +19,43 @@
 
 #define SYSFS_PCI_DEVICES "/sys/bus/pci/devices"
 
+/* Size of the path of a device directory, e.g.
+ * "/sys/bus/pci/devices/0000:01:00.0" has 34 characters. */
+#define SYSFS_DIR_SIZE 512
+/* Size of the path of a file in a device directory, the directory plus "/"
+ * and a file name like "resource". */
+#define SYSFS_PATH_SIZE (SYSFS_DIR_SIZE + 88)
+/* Size of the first line of a sysfs file. The longest one read is the first
+ * line of "resource", three 64 bit hex numbers of 18 characters. */
+#define SYSFS_LINE_SIZE 128
+
+/* Expansion ROMs are at most 16MB. */
+#define ROM_MAX_SIZE (16 << 20)
+
 /* Bits of tmuGbeInit the BIOS keeps, memory type straps of DDR boards */
 #define TMUGBEINIT_KEEP_BITS 0x0e000000
 
+/* Memory controller command that loads dramData into the mode register of
+ * the SGRAM/SDRAM */
+#define DRAM_CMD_LOAD_MODE 0x10d
+
+/* lfbMemoryConfig of the BIOS at boot */
+#define LFB_MEMORY_CONFIG_BOOT 0x1fff
+
+/**
+ * @brief Reads the first line of a sysfs file as a hex number.
+ * @param[in] dir The device directory.
+ * @param[in] name The file in @p dir.
+ * @param[out] value The number, unchanged on failure.
+ * @return FXFALSE if the file can not be read.
+ */
 static FxBool
 readSysfsHex(const char *dir, const char *name, unsigned long long *value)
 {
-  char path[600], line[128];
-  FILE *f;
-  FxBool ok;
+  char path[SYSFS_PATH_SIZE] = { 0 };
+  char line[SYSFS_LINE_SIZE] = { 0 };
+  FILE *f = NULL;
+  FxBool ok = FXFALSE;
 
   snprintf(path, sizeof(path), "%s/%s", dir, name);
   f = fopen(path, "r");
@@ -40,21 +68,34 @@ readSysfsHex(const char *dir, const char *name, unsigned long long *value)
   return ok;
 }
 
-/* The sysfs directory of the board, found by its memBase0 address. */
+/**
+ * @brief Finds the sysfs directory of the board.
+ *
+ * Glide finds the board through its own PCI scan, which does not give the
+ * sysfs name of the device, so the device is matched by the vendor and the
+ * memBase0 address instead.
+ *
+ * @param[in] bInfo The board.
+ * @param[out] dir The device directory, e.g. /sys/bus/pci/devices/0000:01:00.0.
+ * @param[in] dirSize Size of @p dir.
+ * @return FXFALSE if no device matches.
+ */
 static FxBool
 findSysfsDevice(hwcBoardInfo *bInfo, char *dir, size_t dirSize)
 {
   FxU32 memBase0 = bInfo->pciInfo.pciBaseAddr[0] & ~0xfUL;
-  struct dirent *entry;
-  DIR *devices;
+  struct dirent *entry = NULL;
+  DIR *devices = NULL;
   FxBool found = FXFALSE;
 
   devices = opendir(SYSFS_PCI_DEVICES);
   if (!devices)
     return FXFALSE;
 
+  /* Checks the PCI devices one by one, until the one with the vendor and
+   * memBase0 of the board is found. */
   while (!found && (entry = readdir(devices)) != NULL) {
-    unsigned long long vendor, start;
+    unsigned long long vendor = 0, start = 0;
 
     if (entry->d_name[0] == '.')
       continue;
@@ -67,11 +108,17 @@ findSysfsDevice(hwcBoardInfo *bInfo, char *dir, size_t dirSize)
   return found;
 }
 
+/**
+ * @brief Writes a value to a sysfs file.
+ * @param[in] path The file.
+ * @param[in] value The value.
+ * @return FXFALSE if the file can not be written.
+ */
 static FxBool
 writeSysfs(const char *path, const char *value)
 {
   FILE *f = fopen(path, "w");
-  FxBool ok;
+  FxBool ok = FXFALSE;
 
   if (!f)
     return FXFALSE;
@@ -79,14 +126,25 @@ writeSysfs(const char *path, const char *value)
   return (fclose(f) == 0) && ok;
 }
 
-/* Reads the expansion ROM of the board, the caller frees *rom. */
+/**
+ * @brief Reads the expansion ROM of the board.
+ *
+ * The ROM is read from the "rom" file in sysfs, which has to be enabled for
+ * reading by writing "1" to it, and is disabled again afterwards.
+ *
+ * @param[in] bInfo The board.
+ * @param[out] rom The ROM image, the caller frees it.
+ * @param[out] romSize Size of @p rom in bytes.
+ * @return FXFALSE if the ROM can not be read, e.g. without root rights.
+ */
 static FxBool
 readRom(hwcBoardInfo *bInfo, FxU8 **rom, FxU32 *romSize)
 {
-  char dir[512], path[600];
+  char dir[SYSFS_DIR_SIZE] = { 0 };
+  char path[SYSFS_PATH_SIZE] = { 0 };
   FxU8 *image = NULL;
-  size_t size = 0, n;
-  FILE *f;
+  size_t size = 0, n = 0;
+  FILE *f = NULL;
 
   if (!findSysfsDevice(bInfo, dir, sizeof(dir))) {
     GDBG_INFO(80, "hwcBootFromBios: board not found in " SYSFS_PCI_DEVICES "\n");
@@ -102,11 +160,9 @@ readRom(hwcBoardInfo *bInfo, FxU8 **rom, FxU32 *romSize)
 
   f = fopen(path, "rb");
   if (f) {
-    /* Expansion ROMs are at most 16MB. */
-    const size_t maxSize = 16 << 20;
-    image = malloc(maxSize);
+    image = malloc(ROM_MAX_SIZE);
     if (image)
-      while (size < maxSize && (n = fread(image + size, 1, maxSize - size, f)) > 0)
+      while (size < ROM_MAX_SIZE && (n = fread(image + size, 1, ROM_MAX_SIZE - size, f)) > 0)
         size += n;
     fclose(f);
   }
@@ -122,15 +178,24 @@ readRom(hwcBoardInfo *bInfo, FxU8 **rom, FxU32 *romSize)
   return FXTRUE;
 }
 
+/**
+ * @brief Boots the board with the OEM configuration table of its BIOS.
+ *
+ * Programs the registers in the order of the BIOS POST: PCI and AGP, the
+ * PLLs, the memory controller, the mode register of the SGRAM/SDRAM, and
+ * last lfbMemoryConfig and miscInit0.
+ *
+ * @see minihwc.h
+ */
 FxBool
 hwcBootFromBios(hwcBoardInfo *bInfo)
 {
 #define FN_NAME "hwcBootFromBios"
   FxBool isNapalm = IS_NAPALM(bInfo->pciInfo.deviceID);
-  hwcBiosCfg cfg;
-  FxU8 *rom;
-  FxU32 romSize, pllCtrl1, dramInit0, dramInit1, tmuGbeInit;
-  FxBool haveCfg;
+  hwcBiosCfg cfg = { 0 };
+  FxU8 *rom = NULL;
+  FxU32 romSize = 0, pllCtrl1 = 0, dramInit0 = 0, dramInit1 = 0, tmuGbeInit = 0;
+  FxBool haveCfg = FXFALSE;
 
   if (hwcGetenv("FX_GLIDE_NO_BIOS_BOOT") && atoi(hwcGetenv("FX_GLIDE_NO_BIOS_BOOT")))
     return FXTRUE;
@@ -173,11 +238,10 @@ hwcBootFromBios(hwcBoardInfo *bInfo)
     HWC_IO_STORE(bInfo->regInfo, tmuGbeInit, tmuGbeInit);
   }
 
-  /* Load the mode register of the SGRAM/SDRAM. */
   HWC_IO_STORE(bInfo->regInfo, dramData, cfg.sgramMode);
-  HWC_IO_STORE(bInfo->regInfo, dramCommand, 0x10d);
+  HWC_IO_STORE(bInfo->regInfo, dramCommand, DRAM_CMD_LOAD_MODE);
 
-  HWC_IO_STORE(bInfo->regInfo, lfbMemoryConfig, 0x1fff);
+  HWC_IO_STORE(bInfo->regInfo, lfbMemoryConfig, LFB_MEMORY_CONFIG_BOOT);
   HWC_IO_STORE(bInfo->regInfo, miscInit0, cfg.miscInit0);
 
   HWC_IO_LOAD(bInfo->regInfo, dramInit1, dramInit1);

@@ -106,8 +106,11 @@ else()
             ${CINIT_DIR}/h3cinit.c
         )
         if (NOT BUILD_HAL_CSIM)
-            # Boots cards whose video BIOS did not run, from the
-            # configuration table in their ROM.
+            # Boots cards whose video BIOS did not run (a secondary card,
+            # UEFI without CSM, or a non-x86 machine), from the
+            # configuration table in their ROM, read through
+            # /sys/bus/pci/devices/*/rom. FX_GLIDE_NO_BIOS_BOOT=1 disables
+            # this at runtime.
             set(GLIDE_OUTSIDE_SOURCES ${GLIDE_OUTSIDE_SOURCES}
                 ${MINIHWC_DIR}/hwcbios.c
                 ${MINIHWC_DIR}/lin_boot.c
