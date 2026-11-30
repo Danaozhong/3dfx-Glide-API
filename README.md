@@ -176,7 +176,7 @@ The Linux builds also build `tools/memtest/voodoo_memtest`, which tests the fram
 ```sh
 sudo ./tools/memtest/voodoo_memtest --passes 3
 ```
-The memory has to be set up already, by the video BIOS or by running a Glide program once. The content of the memory is restored after the test. On a Voodoo5 5500, only the memory of the first chip is tested.
+It does not need Glide: if the video BIOS did not boot the card, the tool boots it like Glide does (`--no-boot` disables this). The content of the memory is restored after the test. On a Voodoo5 5500, only the memory of the first chip is tested.
 
 ## Where to Download?
 The libraries are automatically built by the CI for every commit, so you can also use the CI builds (see the "Actions" tab https://github.com/Danaozhong/3dfx-Glide-API/actions for the download link).

@@ -10,6 +10,10 @@ set (MINIHWC_DIR ${GLIDE_H5_DIR}/minihwc)
 
 set (GENERATED_DIR ${CMAKE_CURRENT_BINARY_DIR}/generated)
 
+if(NOT WIN32)
+    add_subdirectory(hwinit)
+endif()
+
 set(GLIDE_SOURCES 
     ${GLIDE_H5_DIR}/glide3/src/fifo.c
     ${GLIDE_H5_DIR}/glide3/src/distate.c
@@ -109,12 +113,12 @@ else()
             # Boots cards whose video BIOS did not run (a secondary card,
             # UEFI without CSM, or a non-x86 machine), from the
             # configuration table in their ROM, read through
-            # /sys/bus/pci/devices/*/rom. FX_GLIDE_NO_BIOS_BOOT=1 disables
-            # this at runtime.
+            # /sys/bus/pci/devices/*/rom, with voodoo_hwinit.
+            # FX_GLIDE_NO_BIOS_BOOT=1 disables this at runtime.
             set(GLIDE_OUTSIDE_SOURCES ${GLIDE_OUTSIDE_SOURCES}
-                ${MINIHWC_DIR}/hwcbios.c
                 ${MINIHWC_DIR}/lin_boot.c
             )
+            set(GLIDE_BIOS_BOOT ON)
         endif()
     endif()
 endif()
@@ -247,7 +251,7 @@ if (NOT ${USE_DRI})
 endif()
 
 # See lin_boot.c, only when Glide programs the card itself on Linux.
-if (NOT WIN32 AND NOT USE_DRI AND NOT BUILD_HAL_CSIM)
+if (GLIDE_BIOS_BOOT)
     target_compile_definitions(glide_config INTERFACE
         -DHWC_BIOS_BOOT=1
     )
@@ -337,6 +341,9 @@ target_link_libraries(glide_objects PRIVATE
     pcilib
 )
 add_dependencies(glide_objects fxgasm_headers)
+if(GLIDE_BIOS_BOOT)
+    target_link_libraries(glide_objects PRIVATE voodoo_hwinit)
+endif()
 
 # Create a shared library 
 if(BUILD_HAL_CSIM)
@@ -353,6 +360,9 @@ target_link_libraries(${CMAKE_PROJECT_NAME} PUBLIC
 )
 if(BUILD_HAL_CSIM)
     target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE csim)
+endif()
+if(GLIDE_BIOS_BOOT)
+    target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE voodoo_hwinit)
 endif()
 if(UNIX)
     # exp() and pow() of the fog and gamma tables.

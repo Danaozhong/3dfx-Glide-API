@@ -4,7 +4,7 @@
 #   csim/  Integration tests of the Glide3x library against the chip simulator
 #          simulator, only built with BUILD_HAL_CSIM.
 #   win32/ Unit tests of the Windows specific code of the Glide3x library.
-#   minihwc/ Unit tests of the Linux specific hardware code of minihwc.
+#   hwinit/  Unit tests of the boot code of glide3x/h5/hwinit.
 #   memtest/ Unit tests of the memory test patterns of tools/memtest.
 
 include(GlideGoogleTest)
@@ -16,7 +16,7 @@ if(BUILD_HAL_CSIM)
 endif()
 
 if(NOT WIN32)
-    add_subdirectory(minihwc)
+    add_subdirectory(hwinit)
 endif()
 
 if(WIN32)

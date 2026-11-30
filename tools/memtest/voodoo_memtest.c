@@ -2,9 +2,10 @@
 ** voodoo_memtest.c - tests the frame buffer memory of a Voodoo3/4/5 (Linux)
 **
 ** The card is accessed through sysfs, which needs root rights, but neither
-** Glide nor a kernel driver. The memory has to be set up already, by the
-** video BIOS, or by Glide booting the card (hwcBootFromBios). The test
-** changes the memory, its content is saved before and restored after.
+** Glide nor a kernel driver. If the video BIOS did not boot the card, it is
+** booted with the configuration table of its BIOS (voodoo_hwinit), like
+** Glide does. The test changes the memory, its content is saved before and
+** restored after.
 **
 ** On a Voodoo5 5500, only the memory of the first chip is tested.
 */
@@ -25,18 +26,11 @@
 #include <h3regs.h>
 #include <h3defs.h>
 
-#include "hwcbios.h"
+#include "hwcsysfs.h"
 #include "memtest.h"
 
-#define SYSFS_PCI_DEVICES "/sys/bus/pci/devices"
-
-/* Size of the path of a device directory, e.g.
- * "/sys/bus/pci/devices/0000:01:00.0" has 34 characters. */
-#define SYSFS_DIR_SIZE 512
 /* Size of the path of a file in a device directory */
-#define SYSFS_PATH_SIZE (SYSFS_DIR_SIZE + 88)
-/* Size of the first line of a sysfs file */
-#define SYSFS_LINE_SIZE 128
+#define SYSFS_PATH_SIZE (HWC_SYSFS_DIR_SIZE + 88)
 
 #define PCI_VENDOR_3DFX 0x121a
 
@@ -57,7 +51,7 @@ static const char *const fbDrivers[] = { "tdfxfb", "tdfx" };
 #define IO_REG(io, reg) ((io)[offsetof(SstIORegs, reg) / 4])
 
 typedef struct {
-  char dir[SYSFS_DIR_SIZE];
+  char dir[HWC_SYSFS_DIR_SIZE];
   FxU32 deviceID;
   volatile FxU32 *io;
   size_t ioSize;
@@ -72,40 +66,6 @@ onInterrupt(int sig)
 {
   (void)sig;
   interrupted = 1;
-}
-
-/**
- * @brief Reads the first line of a sysfs file.
- * @param[in] dir The device directory.
- * @param[in] name The file in @p dir.
- * @param[out] line The line.
- * @return FXFALSE if the file can not be read.
- */
-static FxBool
-readSysfsLine(const char *dir, const char *name, char line[SYSFS_LINE_SIZE])
-{
-  char path[SYSFS_PATH_SIZE] = { 0 };
-  FILE *f = NULL;
-  FxBool ok = FXFALSE;
-
-  snprintf(path, sizeof(path), "%s/%s", dir, name);
-  f = fopen(path, "r");
-  if (!f)
-    return FXFALSE;
-  ok = fgets(line, SYSFS_LINE_SIZE, f) != NULL;
-  fclose(f);
-  return ok;
-}
-
-static FxBool
-readSysfsHex(const char *dir, const char *name, FxU32 *value)
-{
-  char line[SYSFS_LINE_SIZE] = { 0 };
-
-  if (!readSysfsLine(dir, name, line))
-    return FXFALSE;
-  *value = (FxU32)strtoul(line, NULL, 16);
-  return FXTRUE;
 }
 
 static FxBool
@@ -129,19 +89,19 @@ isNapalm(FxU32 deviceID)
 static FxBool
 findCard(const char *name, card *c)
 {
-  DIR *devices = opendir(SYSFS_PCI_DEVICES);
+  DIR *devices = opendir(HWC_SYSFS_PCI_DEVICES);
   struct dirent *entry = NULL;
   FxBool found = FXFALSE;
 
   if (!devices) {
-    perror(SYSFS_PCI_DEVICES);
+    perror(HWC_SYSFS_PCI_DEVICES);
     return FXFALSE;
   }
 
   /* Checks the PCI devices one by one, for the first function of a supported
    * 3dfx chip; the second chip of a Voodoo5 is function 1. */
   while (!found && (entry = readdir(devices)) != NULL) {
-    FxU32 vendor = 0;
+    unsigned long long vendor = 0, deviceID = 0;
     size_t len = strlen(entry->d_name);
 
     if (entry->d_name[0] == '.')
@@ -149,9 +109,10 @@ findCard(const char *name, card *c)
     if (name ? strcmp(entry->d_name, name) != 0
              : len < 2 || strcmp(entry->d_name + len - 2, ".0") != 0)
       continue;
-    snprintf(c->dir, sizeof(c->dir), "%s/%s", SYSFS_PCI_DEVICES, entry->d_name);
-    found = readSysfsHex(c->dir, "vendor", &vendor) && vendor == PCI_VENDOR_3DFX &&
-            readSysfsHex(c->dir, "device", &c->deviceID) && isSupported(c->deviceID);
+    snprintf(c->dir, sizeof(c->dir), "%s/%s", HWC_SYSFS_PCI_DEVICES, entry->d_name);
+    found = hwcSysfsReadHex(c->dir, "vendor", &vendor) && vendor == PCI_VENDOR_3DFX &&
+            hwcSysfsReadHex(c->dir, "device", &deviceID) && isSupported((FxU32)deviceID);
+    c->deviceID = (FxU32)deviceID;
   }
   closedir(devices);
   return found;
@@ -219,10 +180,10 @@ static void
 enableCard(const card *c)
 {
   char path[SYSFS_PATH_SIZE] = { 0 };
-  FxU32 enabled = 1;
+  unsigned long long enabled = 1;
   FILE *f = NULL;
 
-  if (!readSysfsHex(c->dir, "enable", &enabled) || enabled)
+  if (!hwcSysfsReadHex(c->dir, "enable", &enabled) || enabled)
     return;
   snprintf(path, sizeof(path), "%s/enable", c->dir);
   f = fopen(path, "w");
@@ -267,6 +228,32 @@ memorySize(const card *c)
   return chips * mbits / 8 << 20;
 }
 
+/**
+ * @brief Boots the card with the configuration table of its BIOS, if the
+ * BIOS did not do it.
+ * @param[in] c The card.
+ */
+static void
+bootCard(const card *c)
+{
+  printf("Boot:        ");
+  switch (hwcSysfsBoot(c->dir, (SstIORegs *)c->io, isNapalm(c->deviceID))) {
+  case HWC_BOOT_DONE:
+    printf("booted with the configuration table of the BIOS\n");
+    break;
+  case HWC_BOOT_NOT_NEEDED:
+    printf("already booted by the BIOS\n");
+    break;
+  case HWC_BOOT_NO_ROM:
+    printf("can not read the ROM, the card is used as it is\n");
+    break;
+  case HWC_BOOT_NO_TABLE:
+  default:
+    printf("no usable configuration table in the ROM, the card is used as it is\n");
+    break;
+  }
+}
+
 static FxU32
 readWord(void *ctx, FxU32 offset)
 {
@@ -307,6 +294,7 @@ usage(const char *program)
          "  -n, --passes <n>            repeats the tests, default 1\n"
          "  -s, --seed <n>              seed of the random pattern, default 1, changes per pass\n"
          "  -f, --force                 runs even if a frame buffer driver uses the card\n"
+         "  -b, --no-boot               does not boot a card that its BIOS did not boot\n"
          "  -h, --help                  this help\n"
          "\n"
          "Exit code 0 if the memory passed, 1 if it failed, 2 on other errors.\n",
@@ -321,13 +309,14 @@ main(int argc, char **argv)
     { "passes", required_argument, NULL, 'n' },
     { "seed", required_argument, NULL, 's' },
     { "force", no_argument, NULL, 'f' },
+    { "no-boot", no_argument, NULL, 'b' },
     { "help", no_argument, NULL, 'h' },
     { NULL, 0, NULL, 0 }
   };
   const char *device = NULL;
   FxU32 passes = 1, seed = 1, pass = 0, i = 0, size = 0, failed = 0;
   FxU32 lfbMemoryConfig = 0, linearConfig = 0, stepCount = 0;
-  FxBool force = FXFALSE;
+  FxBool force = FXFALSE, boot = FXTRUE;
   memtestStep steps[MEMTEST_DEFAULT_STEPS];
   memtestMemory mem;
   char driver[64] = { 0 };
@@ -336,12 +325,13 @@ main(int argc, char **argv)
   int opt = 0;
 
   memset(&c, 0, sizeof(c));
-  while ((opt = getopt_long(argc, argv, "d:n:s:fh", options, NULL)) != -1) {
+  while ((opt = getopt_long(argc, argv, "d:n:s:fbh", options, NULL)) != -1) {
     switch (opt) {
     case 'd': device = optarg; break;
     case 'n': passes = (FxU32)strtoul(optarg, NULL, 0); break;
     case 's': seed = (FxU32)strtoul(optarg, NULL, 0); break;
     case 'f': force = FXTRUE; break;
+    case 'b': boot = FXFALSE; break;
     case 'h': usage(argv[0]); return EXIT_PASSED;
     default: usage(argv[0]); return EXIT_ERROR;
     }
@@ -374,6 +364,8 @@ main(int argc, char **argv)
     fprintf(stderr, "The card does not respond.\n");
     return EXIT_ERROR;
   }
+  if (boot)
+    bootCard(&c);
   printf("dramInit0:   0x%08x\n", IO_REG(c.io, dramInit0));
   printf("dramInit1:   0x%08x\n", IO_REG(c.io, dramInit1));
   printf("strapInfo:   0x%08x\n", IO_REG(c.io, strapInfo));
@@ -383,8 +375,7 @@ main(int argc, char **argv)
 
   size = memorySize(&c);
   if (size == 0) {
-    fprintf(stderr, "The memory of the card is not set up. Boot it with its "
-            "BIOS, or by starting a Glide program.\n");
+    fprintf(stderr, "The memory of the card is not set up.\n");
     return EXIT_ERROR;
   }
   if (size > c.fbSize)
