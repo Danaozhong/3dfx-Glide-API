@@ -170,6 +170,14 @@ cmake --build .
 ```
 Mesa's `tdfx_dri.so` loads `libglide3-v5.so` (Voodoo4/5) or `libglide3.so`, so install the built `glide3x/h5/libGlide3x.so` under one of these names. The CI only compiles the DRI build, but I have never tested it with Mesa.
 
+### Memory Test (Linux)
+
+The Linux builds also build `tools/memtest/voodoo_memtest`, which tests the frame buffer memory of a Voodoo3/4/5. It tests the data and address lines, then fills the whole memory with several patterns, and reports which data lines or address bits failed:
+```sh
+sudo ./tools/memtest/voodoo_memtest --passes 3
+```
+The memory has to be set up already, by the video BIOS or by running a Glide program once. The content of the memory is restored after the test. On a Voodoo5 5500, only the memory of the first chip is tested.
+
 ## Where to Download?
 The libraries are automatically built by the CI for every commit, so you can also use the CI builds (see the "Actions" tab https://github.com/Danaozhong/3dfx-Glide-API/actions for the download link).
 
