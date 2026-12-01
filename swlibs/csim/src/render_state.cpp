@@ -1,5 +1,5 @@
-#include "fixed_point.hpp"
-#include "render_state.hpp"
+#include "fixed_point.h"
+#include "render_state.h"
 
 namespace csim {
 

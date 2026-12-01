@@ -10,7 +10,7 @@
 #include <cstddef>
 #include <initializer_list>
 
-#include "board.hpp"
+#include "board.h"
 
 namespace csim {
 

@@ -42,7 +42,7 @@ target_compile_definitions(csim PRIVATE
 )
 set_target_properties(csim PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
-# The window that shows the swapped images, see src/display.hpp. Windows has
+# The window that shows the swapped images, see src/display.h. Windows has
 # it built in; elsewhere it needs Qt (Gui is enough).
 if(WIN32)
     target_sources(csim PRIVATE src/display_win32.cpp)

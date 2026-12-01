@@ -6,13 +6,13 @@
  * If the environment variable CSIM_DUMP is set, every swapped image is also
  * written to "<CSIM_DUMP><n>.ppm", n counting from 0.
  */
-#ifndef CSIM_FRAME_BUFFER_HPP
-#define CSIM_FRAME_BUFFER_HPP
+#ifndef CSIM_FRAME_BUFFER_H
+#define CSIM_FRAME_BUFFER_H
 
 #include <vector>
 
-#include "chip_context.hpp"
-#include "render_state.hpp"
+#include "chip_context.h"
+#include "render_state.h"
 
 namespace csim {
 
@@ -89,4 +89,4 @@ private:
 
 }  // namespace csim
 
-#endif  // CSIM_FRAME_BUFFER_HPP
+#endif  // CSIM_FRAME_BUFFER_H

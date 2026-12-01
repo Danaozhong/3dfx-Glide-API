@@ -7,7 +7,7 @@
 ** implement it with a simulated board: the board address space is plain
 ** memory, register reads return what was written, the chip reports itself
 ** idle and executes the command FIFO as soon as it is written. The chip
-** renders triangles (see src/chip.hpp), so Glide can be tested without
+** renders triangles (see src/chip.h), so Glide can be tested without
 ** hardware.
 **
 ** Glide sets the simulated boards up through the fxHal* functions of
@@ -18,9 +18,9 @@
 ** - CSIM_TRACE: a file name; all writes into board memory are logged there
 **   as "W <board> <offset> <value>".
 ** - CSIM_DUMP: a file name prefix; the swapped images are written to
-**   "<CSIM_DUMP><n>.ppm", see src/frame_buffer.hpp.
+**   "<CSIM_DUMP><n>.ppm", see src/frame_buffer.h.
 ** - CSIM_WINDOW: 0 disables the window that shows the swapped images, see
-**   src/display.hpp.
+**   src/display.h.
 **
 */
 #ifndef __CSIM_H__

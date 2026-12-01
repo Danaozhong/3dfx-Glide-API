@@ -5,10 +5,10 @@
  * The FBI and the TMUs have the same units, with the mode bits in the TMU
  * layout (SST_TC_*, SST_TCA_*). Colors are FxU8[4] in r, g, b, a order.
  */
-#ifndef CSIM_COLOR_COMBINE_HPP
-#define CSIM_COLOR_COMBINE_HPP
+#ifndef CSIM_COLOR_COMBINE_H
+#define CSIM_COLOR_COMBINE_H
 
-#include "render_state.hpp"
+#include "render_state.h"
 
 namespace csim {
 
@@ -57,4 +57,4 @@ void combineAlpha(FxU8 local[4], const FxU8 other[4], const CombineInputs &input
 
 }  // namespace csim
 
-#endif  // CSIM_COLOR_COMBINE_HPP
+#endif  // CSIM_COLOR_COMBINE_H

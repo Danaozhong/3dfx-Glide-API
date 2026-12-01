@@ -1,0 +1,84 @@
+#include <gtest/gtest.h>
+
+#include <vector>
+
+#include "hwcboot.h"
+#include "test_rom.h"
+
+using namespace test_rom;
+
+namespace {
+
+// The I/O registers of a card that was not booted, in RAM
+struct Registers {
+    alignas(4) unsigned char storage[sizeof(SstIORegs)] = {};
+    SstIORegs *io = reinterpret_cast<SstIORegs *>(storage);
+};
+
+hwcBootResult boot(Registers &regs, const std::vector<FxU8> &rom, bool isNapalm)
+{
+    return hwcBootFromRom(regs.io, rom.data(), static_cast<FxU32>(rom.size()),
+                          isNapalm ? FXTRUE : FXFALSE);
+}
+
+} // namespace
+
+TEST(Boot, ProgramsTheRegistersOfTheTable)
+{
+    Registers regs;
+
+    EXPECT_EQ(boot(regs, makeRom(), false), HWC_BOOT_DONE);
+    EXPECT_EQ(regs.io->pciInit0, 0x01841320u);
+    EXPECT_EQ(regs.io->agpInit, 0x33333333u);
+    EXPECT_EQ(regs.io->pllCtrl1, kPll166MHz);
+    EXPECT_EQ(regs.io->pllCtrl2, 0u);
+    EXPECT_EQ(regs.io->miscInit1, 0x22222222u);
+    EXPECT_EQ(regs.io->dramInit0, 0x001ea9b9u);
+    EXPECT_EQ(regs.io->dramInit1, 0x00240031u);
+    EXPECT_EQ(regs.io->dramData, 0x37u);
+    EXPECT_EQ(regs.io->dramCommand, 0x10du);
+    EXPECT_EQ(regs.io->lfbMemoryConfig, 0x1fffu);
+    EXPECT_EQ(regs.io->miscInit0, 0x11111111u);
+    EXPECT_EQ(regs.io->tmuGbeInit, 0u);
+}
+
+TEST(Boot, ProgramsTheSecondPllIfTheTableSetsIt)
+{
+    Registers regs;
+    auto rom = makeRom();
+    putLe32(rom, kOemCfg + HWC_BIOS_CFG_PLLCTRL2, kPll143MHz);
+
+    EXPECT_EQ(boot(regs, rom, false), HWC_BOOT_DONE);
+    EXPECT_EQ(regs.io->pllCtrl2, kPll143MHz);
+}
+
+TEST(Boot, KeepsTheMemoryTypeStrapsOfTmuGbeInit)
+{
+    Registers regs;
+    regs.io->tmuGbeInit = 0x0e000005;
+
+    EXPECT_EQ(boot(regs, makeRom(), true), HWC_BOOT_DONE);
+    EXPECT_EQ(regs.io->tmuGbeInit, 0x0e0a0f00u);
+}
+
+TEST(Boot, LeavesACardBootedByItsBiosAlone)
+{
+    Registers regs;
+    regs.io->dramInit0 = 0x001ea9b9;
+    regs.io->pllCtrl1 = 0x1234;
+
+    EXPECT_EQ(boot(regs, makeRom(), false), HWC_BOOT_NOT_NEEDED);
+    EXPECT_EQ(regs.io->pllCtrl1, 0x1234u);
+    EXPECT_EQ(regs.io->miscInit0, 0u);
+}
+
+TEST(Boot, DoesNothingWithoutATable)
+{
+    Registers regs;
+    auto rom = makeRom();
+    rom[0] = 0;
+
+    EXPECT_EQ(boot(regs, rom, false), HWC_BOOT_NO_TABLE);
+    EXPECT_EQ(regs.io->pllCtrl1, 0u);
+    EXPECT_EQ(regs.io->dramInit0, 0u);
+}

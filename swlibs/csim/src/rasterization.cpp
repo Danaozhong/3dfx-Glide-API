@@ -1,7 +1,7 @@
 #include <algorithm>
 
-#include "fixed_point.hpp"
-#include "rasterization.hpp"
+#include "fixed_point.h"
+#include "rasterization.h"
 
 namespace csim {
 

@@ -2,12 +2,12 @@
 // floor with the shadow of the teapot, and the teapot, lit per vertex on the
 // CPU like every Glide application does. Everything is Gouraud shaded and
 // depth buffered, without textures, fog or alpha blending.
-#ifndef CSIM_TEAPOT_SCENE_HPP
-#define CSIM_TEAPOT_SCENE_HPP
+#ifndef CSIM_TEAPOT_SCENE_H
+#define CSIM_TEAPOT_SCENE_H
 
 #include <vector>
 
-#include "teapot.hpp"
+#include "teapot.h"
 
 namespace teapot {
 
@@ -39,4 +39,4 @@ private:
 
 }  // namespace teapot
 
-#endif  // CSIM_TEAPOT_SCENE_HPP
+#endif  // CSIM_TEAPOT_SCENE_H

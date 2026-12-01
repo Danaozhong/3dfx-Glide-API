@@ -3,8 +3,8 @@
 #include <cstring>
 #include <string>
 
-#include "display.hpp"
-#include "frame_buffer.hpp"
+#include "display.h"
+#include "frame_buffer.h"
 
 namespace csim {
 

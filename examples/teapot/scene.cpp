@@ -1,4 +1,4 @@
-#include "scene.hpp"
+#include "scene.h"
 
 #include <algorithm>
 #include <cmath>

@@ -2,10 +2,10 @@
  * @file
  * @brief The board memory that the units of a chip work on.
  */
-#ifndef CSIM_CHIP_CONTEXT_HPP
-#define CSIM_CHIP_CONTEXT_HPP
+#ifndef CSIM_CHIP_CONTEXT_H
+#define CSIM_CHIP_CONTEXT_H
 
-#include "glide.hpp"
+#include "glide_headers.h"
 
 namespace csim {
 
@@ -48,4 +48,4 @@ struct ChipContext {
 
 }  // namespace csim
 
-#endif  // CSIM_CHIP_CONTEXT_HPP
+#endif  // CSIM_CHIP_CONTEXT_H

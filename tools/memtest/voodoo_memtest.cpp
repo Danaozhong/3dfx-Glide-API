@@ -1,0 +1,505 @@
+/**
+ * @file
+ * @brief Tests the frame buffer memory of a Voodoo3/4/5 (Linux).
+ *
+ * The card is accessed through sysfs, which needs root rights, but neither
+ * Glide nor a kernel driver. If the video BIOS did not boot the card, it is
+ * booted with the configuration table of its BIOS (voodoo_hwinit), like
+ * Glide does. The test changes the memory, its content is saved before and
+ * restored after.
+ *
+ * On a Voodoo5 5500, only the memory of the first chip is tested.
+ */
+#include <algorithm>
+#include <array>
+#include <csignal>
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iomanip>
+#include <iostream>
+#include <optional>
+#include <sstream>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include <fcntl.h>
+#include <getopt.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <3dfx.h>
+#include <h3defs.h>
+#include <h3regs.h>
+
+#include "hwcsysfs.h"
+#include "memtest.h"
+
+namespace {
+
+namespace fs = std::filesystem;
+
+constexpr std::uint32_t kVendor3dfx = 0x121a;
+
+/// PCI device IDs of the chips with this memory controller
+constexpr std::uint32_t kDeviceBanshee = 0x0003;
+constexpr std::uint32_t kDeviceNapalmMin = 0x0006;
+constexpr std::uint32_t kDeviceNapalmMax = 0x000f;
+
+/// Kernel drivers that use the frame buffer themselves. The 3dfx driver of
+/// Device3Dfx only maps the card for Glide.
+constexpr std::array<std::string_view, 2> kFrameBufferDrivers{"tdfxfb", "tdfx"};
+
+/// lfbMemoryConfig with the tiled region beginning at the last page, so that
+/// the whole frame buffer aperture is linear. Voodoo3 has 13 bits for it.
+constexpr std::uint32_t kLinearLfbNapalm = SST_RAW_LFB_TILE_BEGIN_PAGE;
+constexpr std::uint32_t kLinearLfbVoodoo3 = SST_RAW_LFB_TILE_BEGIN_PAGE & 0x1fff;
+
+enum ExitCode : int {
+  kExitPassed = 0,
+  kExitFailed = 1,
+  kExitError = 2,
+};
+
+volatile std::sig_atomic_t interrupted = 0;
+
+void onInterrupt(int) { interrupted = 1; }
+
+std::string hex(std::uint32_t value)
+{
+  std::ostringstream out;
+  out << "0x" << std::hex << std::setw(8) << std::setfill('0') << value;
+  return out.str();
+}
+
+std::optional<unsigned long long> readSysfsHex(const fs::path &dir, const char *name)
+{
+  unsigned long long value = 0;
+  if (!hwcSysfsReadHex(dir.c_str(), name, &value))
+    return std::nullopt;
+  return value;
+}
+
+/// @brief A BAR of a card, mapped through its sysfs resource file.
+class Mapping {
+public:
+  /**
+   * @brief Maps a sysfs resource file.
+   * @param[in] file The file, e.g. /sys/bus/pci/devices/0000:01:00.0/resource1.
+   * @return The mapping, no value on failure.
+   */
+  static std::optional<Mapping> open(const fs::path &file)
+  {
+    int fd = ::open(file.c_str(), O_RDWR | O_SYNC);
+    if (fd < 0) {
+      std::cerr << file.string() << ": " << std::strerror(errno) << '\n';
+      return std::nullopt;
+    }
+
+    struct stat st{};
+    void *addr = MAP_FAILED;
+    std::size_t size = 0;
+    if (fstat(fd, &st) == 0 && st.st_size > 0) {
+      size = static_cast<std::size_t>(st.st_size);
+      addr = mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    }
+    ::close(fd);
+    if (addr == MAP_FAILED) {
+      std::cerr << file.string() << ": can not map: " << std::strerror(errno) << '\n';
+      return std::nullopt;
+    }
+    return Mapping(addr, size);
+  }
+
+  Mapping(Mapping &&other) noexcept
+      : addr_(std::exchange(other.addr_, nullptr)), size_(std::exchange(other.size_, 0))
+  {
+  }
+  Mapping &operator=(Mapping &&other) noexcept
+  {
+    std::swap(addr_, other.addr_);
+    std::swap(size_, other.size_);
+    return *this;
+  }
+  Mapping(const Mapping &) = delete;
+  Mapping &operator=(const Mapping &) = delete;
+
+  ~Mapping()
+  {
+    if (addr_)
+      munmap(addr_, size_);
+  }
+
+  volatile std::uint32_t *words() const { return static_cast<volatile std::uint32_t *>(addr_); }
+  std::size_t size() const { return size_; }
+
+private:
+  Mapping(void *addr, std::size_t size) : addr_(addr), size_(size) {}
+
+  void *addr_ = nullptr;
+  std::size_t size_ = 0;
+};
+
+/// @brief A Voodoo3/4/5, with its registers and frame buffer mapped.
+class Card {
+public:
+  /**
+   * @brief Finds a card.
+   *
+   * Checks the PCI devices one by one, for the first function of a supported
+   * 3dfx chip; the second chip of a Voodoo5 is function 1.
+   *
+   * @param[in] name The PCI address, e.g. 0000:01:00.0, or no value for the
+   * first card.
+   * @return The card, not mapped yet.
+   */
+  static std::optional<Card> find(const std::optional<std::string> &name)
+  {
+    std::error_code error;
+    for (const auto &entry : fs::directory_iterator(HWC_SYSFS_PCI_DEVICES, error)) {
+      std::string device = entry.path().filename().string();
+      if (name ? device != *name : !isFirstFunction(device))
+        continue;
+
+      auto vendor = readSysfsHex(entry.path(), "vendor");
+      auto deviceId = readSysfsHex(entry.path(), "device");
+      if (vendor == kVendor3dfx && deviceId && isSupported(static_cast<std::uint32_t>(*deviceId)))
+        return Card(entry.path(), static_cast<std::uint32_t>(*deviceId));
+    }
+    if (error)
+      std::cerr << HWC_SYSFS_PCI_DEVICES << ": " << error.message() << '\n';
+    return std::nullopt;
+  }
+
+  std::string name() const { return dir_.filename().string(); }
+  std::uint32_t deviceId() const { return deviceId_; }
+  bool isNapalm() const { return deviceId_ >= kDeviceNapalmMin && deviceId_ <= kDeviceNapalmMax; }
+
+  /// @return The kernel driver of the card, empty if no driver is bound.
+  std::string driver() const
+  {
+    std::error_code error;
+    fs::path link = fs::read_symlink(dir_ / "driver", error);
+    return error ? std::string() : link.filename().string();
+  }
+
+  /// @brief Maps the registers and the frame buffer, and enables the memory
+  /// decoding if the firmware left it disabled.
+  /// @return False on failure.
+  bool map()
+  {
+    if (readSysfsHex(dir_, "enable") == 0ull)
+      std::ofstream(dir_ / "enable") << '1';
+
+    io_ = Mapping::open(dir_ / "resource0");
+    frameBuffer_ = Mapping::open(dir_ / "resource1");
+    return io_ && frameBuffer_ && io_->size() >= sizeof(SstIORegs);
+  }
+
+  SstIORegs &regs() const { return *reinterpret_cast<SstIORegs *>(io_->words()); }
+  volatile std::uint32_t *frameBuffer() const { return frameBuffer_->words(); }
+  std::size_t frameBufferSize() const { return frameBuffer_->size(); }
+
+  /// @brief Boots the card with the configuration table of its BIOS, if the
+  /// BIOS did not do it.
+  /// @return What was done.
+  hwcBootResult boot() const { return hwcSysfsBoot(dir_.c_str(), &regs(), isNapalm()); }
+
+  /**
+   * @brief Memory size per chip, from the strapping of the memory controller.
+   * @return The size in bytes, 0 if the memory is not set up.
+   */
+  std::uint32_t memorySize() const
+  {
+    const SstIORegs &io = regs();
+    std::uint32_t dramInit0 = io.dramInit0;
+    std::uint32_t dramInit1 = io.dramInit1;
+    std::uint32_t chips = (dramInit0 & SST_SGRAM_NUM_CHIPSETS) ? 8 : 4;
+    std::uint32_t mbits = 0;
+
+    if (isNapalm()) {
+      switch (dramInit0 & SST_H5_SGRAM_TYPE) {
+      case SST_SGRAM_TYPE_8MBIT: mbits = 8; break;
+      case SST_SGRAM_TYPE_16MBIT: mbits = 16; break;
+      case SST_SGRAM_TYPE_32MBIT: mbits = 32; break;
+      case SST_SGRAM_TYPE_64MBIT: mbits = 64; break;
+      case SST_SGRAM_TYPE_128MBIT: mbits = 128; break;
+      default: return 0;
+      }
+    } else if (dramInit1 & SST_MCTL_TYPE_SDRAM) {
+      chips = 8;
+      mbits = 16;
+    } else {
+      switch (dramInit0 & SST_SGRAM_TYPE) {
+      case SST_SGRAM_TYPE_8MBIT: mbits = 8; break;
+      case SST_SGRAM_TYPE_16MBIT: mbits = 16; break;
+      default: return 0;
+      }
+    }
+    return chips * mbits / 8 << 20;
+  }
+
+private:
+  Card(fs::path dir, std::uint32_t deviceId) : dir_(std::move(dir)), deviceId_(deviceId) {}
+
+  static bool isFirstFunction(const std::string &device)
+  {
+    return device.size() >= 2 && device.compare(device.size() - 2, 2, ".0") == 0;
+  }
+
+  static bool isSupported(std::uint32_t deviceId)
+  {
+    return deviceId >= kDeviceBanshee && deviceId <= kDeviceNapalmMax;
+  }
+
+  fs::path dir_;
+  std::uint32_t deviceId_;
+  std::optional<Mapping> io_;
+  std::optional<Mapping> frameBuffer_;
+};
+
+/// @brief The frame buffer of a card, as memory under test.
+class FrameBufferMemory : public memtest::Memory {
+public:
+  FrameBufferMemory(volatile std::uint32_t *words, std::uint32_t size) : words_(words), size_(size) {}
+
+  std::uint32_t size() const override { return size_; }
+  std::uint32_t read(std::uint32_t offset) override { return words_[offset / 4]; }
+  void write(std::uint32_t offset, std::uint32_t value) override { words_[offset / 4] = value; }
+
+private:
+  volatile std::uint32_t *words_;
+  std::uint32_t size_;
+};
+
+/// @brief Makes the whole frame buffer aperture linear while it exists.
+class LinearFrameBuffer {
+public:
+  LinearFrameBuffer(SstIORegs &regs, bool isNapalm) : regs_(regs), saved_(regs.lfbMemoryConfig)
+  {
+    regs_.lfbMemoryConfig = isNapalm ? kLinearLfbNapalm : kLinearLfbVoodoo3;
+  }
+  ~LinearFrameBuffer() { regs_.lfbMemoryConfig = saved_; }
+
+  LinearFrameBuffer(const LinearFrameBuffer &) = delete;
+  LinearFrameBuffer &operator=(const LinearFrameBuffer &) = delete;
+
+private:
+  SstIORegs &regs_;
+  std::uint32_t saved_;
+};
+
+/// @brief Saves the content of the memory, and restores it when destroyed.
+class SavedContent {
+public:
+  SavedContent(volatile std::uint32_t *words, std::uint32_t size) : words_(words), saved_(size / 4)
+  {
+    for (std::size_t i = 0; i < saved_.size(); i++)
+      saved_[i] = words_[i];
+  }
+  ~SavedContent()
+  {
+    for (std::size_t i = 0; i < saved_.size(); i++)
+      words_[i] = saved_[i];
+  }
+
+  SavedContent(const SavedContent &) = delete;
+  SavedContent &operator=(const SavedContent &) = delete;
+
+private:
+  volatile std::uint32_t *words_;
+  std::vector<std::uint32_t> saved_;
+};
+
+struct Options {
+  std::optional<std::string> device;
+  std::uint32_t passes = 1;
+  std::uint32_t seed = 1;
+  bool force = false;
+  bool boot = true;
+  bool help = false;
+};
+
+void printUsage(const char *program)
+{
+  std::cout
+      << "Usage: " << program << " [options]\n"
+      << "Tests the frame buffer memory of a Voodoo3/4/5. Needs root rights.\n"
+      << "\n"
+      << "  -d, --device <pci address>  the card, e.g. 0000:01:00.0, default is the first\n"
+      << "  -n, --passes <n>            repeats the tests, default 1\n"
+      << "  -s, --seed <n>              seed of the random pattern, default 1, changes per pass\n"
+      << "  -f, --force                 runs even if a frame buffer driver uses the card\n"
+      << "  -b, --no-boot               does not boot a card that its BIOS did not boot\n"
+      << "  -h, --help                  this help\n"
+      << "\n"
+      << "Exit code 0 if the memory passed, 1 if it failed, 2 on other errors.\n";
+}
+
+/// @return The options, no value if they are invalid.
+std::optional<Options> parseOptions(int argc, char **argv)
+{
+  static const option longOptions[] = {
+      {"device", required_argument, nullptr, 'd'},
+      {"passes", required_argument, nullptr, 'n'},
+      {"seed", required_argument, nullptr, 's'},
+      {"force", no_argument, nullptr, 'f'},
+      {"no-boot", no_argument, nullptr, 'b'},
+      {"help", no_argument, nullptr, 'h'},
+      {nullptr, 0, nullptr, 0},
+  };
+  Options options;
+  int opt = 0;
+
+  while ((opt = getopt_long(argc, argv, "d:n:s:fbh", longOptions, nullptr)) != -1) {
+    switch (opt) {
+    case 'd': options.device = optarg; break;
+    case 'n': options.passes = static_cast<std::uint32_t>(std::strtoul(optarg, nullptr, 0)); break;
+    case 's': options.seed = static_cast<std::uint32_t>(std::strtoul(optarg, nullptr, 0)); break;
+    case 'f': options.force = true; break;
+    case 'b': options.boot = false; break;
+    case 'h': options.help = true; break;
+    default: return std::nullopt;
+    }
+  }
+  return options;
+}
+
+void printBootResult(hwcBootResult result)
+{
+  std::cout << "Boot:        ";
+  switch (result) {
+  case HWC_BOOT_DONE:
+    std::cout << "booted with the configuration table of the BIOS\n";
+    break;
+  case HWC_BOOT_NOT_NEEDED:
+    std::cout << "already booted by the BIOS\n";
+    break;
+  case HWC_BOOT_NO_ROM:
+    std::cout << "can not read the ROM, the card is used as it is\n";
+    break;
+  case HWC_BOOT_NO_TABLE:
+  default:
+    std::cout << "no usable configuration table in the ROM, the card is used as it is\n";
+    break;
+  }
+}
+
+void printResult(const memtest::Result &result)
+{
+  std::cout << "    " << result.errorCount << " errors at " << hex(result.firstOffset) << " to "
+            << hex(result.lastOffset) << '\n';
+  for (const auto &error : result.reported)
+    std::cout << "    " << hex(error.offset) << ": wrote " << hex(error.expected) << ", read "
+              << hex(error.actual) << '\n';
+  for (std::uint32_t word = 0; word < memtest::kBusWords; word++)
+    if (result.dataBits[word])
+      std::cout << "    data lines " << std::setw(3) << word * 32 << '-' << std::setw(3)
+                << word * 32 + 31 << ": " << hex(result.dataBits[word]) << " failed\n";
+  if (result.addressBits)
+    std::cout << "    address bits: " << hex(result.addressBits) << " failed\n";
+}
+
+/// @return The number of failed tests.
+std::uint32_t runTests(memtest::Memory &memory, const Options &options)
+{
+  std::uint32_t failed = 0;
+
+  for (std::uint32_t pass = 0; pass < options.passes && !interrupted; pass++) {
+    if (options.passes > 1)
+      std::cout << "Pass " << pass + 1 << " of " << options.passes << '\n';
+
+    for (const auto &step : memtest::defaultSteps(options.seed + pass)) {
+      if (interrupted)
+        break;
+      std::cout << "  " << std::left << std::setw(22) << step.name << std::right << ' '
+                << std::flush;
+      memtest::Result result = memtest::run(memory, step);
+      if (result.passed()) {
+        std::cout << "passed\n";
+      } else {
+        std::cout << "FAILED\n";
+        printResult(result);
+        failed++;
+      }
+    }
+  }
+  return failed;
+}
+
+} // namespace
+
+int main(int argc, char **argv)
+{
+  std::optional<Options> options = parseOptions(argc, argv);
+  if (!options || options->help) {
+    printUsage(argv[0]);
+    return options ? kExitPassed : kExitError;
+  }
+
+  std::optional<Card> card = Card::find(options->device);
+  if (!card) {
+    std::cerr << "No Voodoo3/4/5 found" << (options->device ? " at " + *options->device : "")
+              << '\n';
+    return kExitError;
+  }
+
+  std::string driver = card->driver();
+  bool driverUsesFrameBuffer =
+      std::find(kFrameBufferDrivers.begin(), kFrameBufferDrivers.end(), driver) !=
+      kFrameBufferDrivers.end();
+  if (driverUsesFrameBuffer && !options->force) {
+    std::cerr << "The " << driver << " driver uses the frame buffer of the card. Unload it, "
+              << "or use --force.\n";
+    return kExitError;
+  }
+
+  if (!card->map())
+    return kExitError;
+  SstIORegs &regs = card->regs();
+
+  std::cout << "Card:        " << card->name() << ", device " << hex(card->deviceId())
+            << (driver.empty() ? "" : ", driver " + driver) << '\n';
+  if (regs.dramInit0 == 0xffffffff) {
+    std::cerr << "The card does not respond.\n";
+    return kExitError;
+  }
+  if (options->boot)
+    printBootResult(card->boot());
+  std::cout << "dramInit0:   " << hex(regs.dramInit0) << '\n'
+            << "dramInit1:   " << hex(regs.dramInit1) << '\n'
+            << "strapInfo:   " << hex(regs.strapInfo) << '\n'
+            << "Memory:      " << (regs.dramInit1 & SST_MCTL_TYPE_SDRAM ? "SDRAM" : "SGRAM")
+            << ", " << hwcBiosPllToKHz(regs.pllCtrl1) << " kHz\n";
+
+  std::uint32_t size = card->memorySize();
+  if (size == 0) {
+    std::cerr << "The memory of the card is not set up.\n";
+    return kExitError;
+  }
+  size = static_cast<std::uint32_t>(std::min<std::size_t>(size, card->frameBufferSize()));
+  std::cout << "Memory size: " << (size >> 20) << " MB\n\n";
+
+  std::signal(SIGINT, onInterrupt);
+  std::signal(SIGTERM, onInterrupt);
+
+  std::uint32_t failed = 0;
+  {
+    LinearFrameBuffer linear(regs, card->isNapalm());
+    SavedContent saved(card->frameBuffer(), size);
+    FrameBufferMemory memory(card->frameBuffer(), size);
+    failed = runTests(memory, *options);
+  }
+
+  if (interrupted) {
+    std::cout << "\nInterrupted\n";
+    return kExitError;
+  }
+  std::cout << '\n' << (failed ? "FAILED" : "PASSED") << '\n';
+  return failed ? kExitFailed : kExitPassed;
+}

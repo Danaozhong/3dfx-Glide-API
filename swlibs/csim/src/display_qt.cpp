@@ -6,7 +6,7 @@
 #include <QRasterWindow>
 #include <QThread>
 
-#include "display.hpp"
+#include "display.h"
 
 namespace csim {
 

@@ -773,6 +773,8 @@ void hwcCalcSipValue(hwcBoardInfo *bInfo, FxU32 chipNum, FxU32 *nandChain, FxU32
  * the memory timings already match the table, the BIOS ran, and the board is
  * left alone. Setting FX_GLIDE_NO_BIOS_BOOT=1 disables this.
  *
+ * The boot is done by the voodoo_hwinit library (glide3x/h5/hwinit).
+ *
  * @param[in,out] bInfo The board, its sdRAM is updated after a boot.
  * @return FXFALSE if the ROM can not be read or has no usable table.
  */

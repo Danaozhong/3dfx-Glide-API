@@ -4,8 +4,8 @@
  *
  * They are C headers, and most of them do not declare C linkage themselves.
  */
-#ifndef CSIM_GLIDE_HPP
-#define CSIM_GLIDE_HPP
+#ifndef CSIM_GLIDE_HEADERS_H
+#define CSIM_GLIDE_HEADERS_H
 
 extern "C" {
 #include <3dfx.h>
@@ -17,4 +17,4 @@ extern "C" {
 #include <h3gdefs.h>
 }
 
-#endif  // CSIM_GLIDE_HPP
+#endif  // CSIM_GLIDE_HEADERS_H

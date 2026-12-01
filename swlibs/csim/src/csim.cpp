@@ -5,8 +5,8 @@
 #include <cstring>
 #include <memory>
 
-#include "board.hpp"
-#include "display.hpp"
+#include "board.h"
+#include "display.h"
 
 namespace csim {
 namespace {

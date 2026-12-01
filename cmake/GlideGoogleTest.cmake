@@ -38,6 +38,10 @@ function(glide_add_gtest target)
     add_executable(${target} ${ARG_SOURCES})
     target_compile_features(${target} PRIVATE cxx_std_14)
     target_link_libraries(${target} PRIVATE ${ARG_LIBRARIES} GTest::gtest_main)
+    if(MINGW)
+        # Runs without the DLLs of the MinGW runtime, e.g. with Wine.
+        target_link_options(${target} PRIVATE -static)
+    endif()
 
     if(WIN32)
         foreach(library IN LISTS ARG_LIBRARIES)
