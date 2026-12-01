@@ -129,19 +129,6 @@ std::uint32_t rgb555To565(std::uint32_t color, std::uint32_t greenLsb)
 }
 
 /**
- * @brief Interpolates linearly between two channel values, rounded towards
- * @p from.
- * @param[in] from The value at position 0.
- * @param[in] to The value at position @p intervals.
- * @param[in] position The position, 0 to @p intervals.
- * @param[in] intervals The number of equal intervals between @p from and @p to.
- */
-constexpr int interpolateLinear(int from, int to, int position, int intervals)
-{
-  return from + (to - from) * position / intervals;
-}
-
-/**
  * @brief Interpolates linearly between two colors, each channel rounded
  * towards @p from: the color at @p position of @p intervals equal intervals
  * from @p from to @p to.
@@ -152,8 +139,8 @@ constexpr int interpolateLinear(int from, int to, int position, int intervals)
  */
 Rgba interpolateLinear(const Rgba &from, const Rgba &to, int position, int intervals)
 {
-  return {interpolateLinear(from.r, to.r, position, intervals), interpolateLinear(from.g, to.g, position, intervals),
-          interpolateLinear(from.b, to.b, position, intervals), interpolateLinear(from.a, to.a, position, intervals)};
+  auto channel = [&](int a, int b) { return a + (b - a) * position / intervals; };
+  return {channel(from.r, to.r), channel(from.g, to.g), channel(from.b, to.b), channel(from.a, to.a)};
 }
 
 /**
@@ -325,13 +312,16 @@ int dxt5Alpha(const std::uint8_t *p, int texel)
   for (int i = 0; i < kDxt5IndicesBytes; i++) indices |= std::uint64_t{p[kDxt5IndicesOffset + i]} << (8 * i);
   const auto index = static_cast<int>((indices >> (kDxt5IndexBits * texel)) & lowBits(kDxt5IndexBits));
   const int a0 = p[0], a1 = p[1];
+  // Index 2 and up are the alphas between alpha 0 and alpha 1, rounded
+  // towards alpha 0.
+  auto between = [&](int intervals) { return a0 + (a1 - a0) * (index - 1) / intervals; };
 
   if (index == 0) return a0;
   if (index == 1) return a1;
-  if (a0 > a1) return interpolateLinear(a0, a1, index - 1, kDxt5Intervals);
+  if (a0 > a1) return between(kDxt5Intervals);
   if (index == kDxt5ZeroIndex) return 0;
   if (index == kDxt5FullIndex) return kChannelMax;
-  return interpolateLinear(a0, a1, index - 1, kDxt5ShortIntervals);
+  return between(kDxt5ShortIntervals);
 }
 
 }  // namespace

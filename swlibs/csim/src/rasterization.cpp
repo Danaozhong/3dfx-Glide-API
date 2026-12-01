@@ -287,12 +287,12 @@ void Rasterizer::span(int y, const Edge &edge1, const RenderState &state)
         f.tmu[i].t = iterateTexture(start_.tmu[i].t, t.dtdx, t.dtdy, dx, dy);
         f.tmu[i].w = iterateTexture(start_.tmu[i].w, t.dwdx, t.dwdy, dx, dy);
       }
-      const FxU8 iterated[4] = {clampIterator(f.r, state.clampIterators),
+      const FxU8 iterated[kNumChannelsRgba] = {clampIterator(f.r, state.clampIterators),
                                 clampIterator(f.g, state.clampIterators),
                                 clampIterator(f.b, state.clampIterators),
                                 clampIterator(f.a, state.clampIterators)};
-      constexpr FxU8 kNoUpstream[4] = {};
-      FxU8 tmu1Color[4] = {};
+      constexpr FxU8 kNoUpstream[kNumChannelsRgba] = {};
+      FxU8 tmu1Color[kNumChannelsRgba] = {};
       if (tmu1Chained_) tmu1_.shade(f.tmu[1], iterated, kNoUpstream, tmu1Color);
       tmu0_.shade(f.tmu[0], iterated, tmu1Color, f.texture);
     }
