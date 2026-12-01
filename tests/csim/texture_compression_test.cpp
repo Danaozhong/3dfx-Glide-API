@@ -12,6 +12,7 @@
 namespace {
 
 using csim::CompressedFormat;
+using csim::Fxt1Mode;
 using Block = std::array<std::uint8_t, csim::kCompressedBlockBytes>;
 
 // Sets a field of a block, bit 0 is the low bit of byte 0.
@@ -31,7 +32,7 @@ void setBits(Block &block, int position, int count, std::uint32_t value)
 // The decoded texel as 0xAARRGGBB.
 std::uint32_t decode(CompressedFormat format, const Block &block, int x, int y)
 {
-  std::uint8_t out[4];
+  std::uint8_t out[csim::kNumChannelsRgba];
   csim::decodeCompressedTexel(format, block.data(), x, y, out);
   return (std::uint32_t{out[3]} << 24) | (std::uint32_t{out[0]} << 16) | (std::uint32_t{out[1]} << 8) | out[2];
 }
@@ -44,10 +45,29 @@ std::uint32_t gray(std::uint32_t value, std::uint32_t alpha = 0xFF)
 // An FXT1 texel, 0 to 15 in the left half and 16 to 31 in the right half.
 int fxt1Texel(int x, int y) { return (x & 3) + 4 * y + 16 * (x >> 2); }
 
-// FXT1 mode field, bits 127 to 125.
-constexpr std::uint32_t kFxt1Chroma = 0x2;
-constexpr std::uint32_t kFxt1Alpha = 0x3;
-constexpr std::uint32_t kFxt1Mixed = 0x4;
+constexpr int kFxt1Texels = 32;
+
+// Sets the mode bits of an FXT1 block, with the low bits that CC_MIXED
+// leaves to other fields.
+void setFxt1Mode(Block &block, Fxt1Mode mode, std::uint32_t lowBits = 0)
+{
+  setBits(block, csim::kFxt1ModePosition, csim::kFxt1ModeBits, static_cast<std::uint32_t>(mode) | lowBits);
+}
+
+// Sets color i of an FXT1 block in all modes but CC_HI.
+void setFxt1Color(Block &block, int i, std::uint32_t rgb555)
+{
+  setBits(block, csim::kFxt1ColorPosition + csim::kFxt1ColorBits * i, csim::kFxt1ColorBits, rgb555);
+}
+
+// Sets the index of every texel of an FXT1 block to its number modulo the
+// number of indices, with bits per index.
+void setFxt1IndexRamp(Block &block, int bits)
+{
+  for (int t = 0; t < kFxt1Texels; t++) {
+    setBits(block, bits * t, bits, static_cast<std::uint32_t>(t % (1 << bits)));
+  }
+}
 
 constexpr std::uint32_t kWhite555 = 0x7FFF;
 
@@ -56,9 +76,9 @@ TEST(TextureCompression, Fxt1HiInterpolatesSevenStepsWithIndex7Transparent)
   // Black at bit 96, white at bit 111; its top bit is bit 125, which is why
   // CC_HI is mode 00x.
   Block block{};
-  setBits(block, 96, 15, 0x0000);
-  setBits(block, 111, 15, kWhite555);
-  for (int t = 0; t < 32; t++) setBits(block, 3 * t, 3, static_cast<std::uint32_t>(t % 8));
+  setBits(block, csim::kFxt1HiColorPosition, csim::kFxt1ColorBits, 0x0000);
+  setBits(block, csim::kFxt1HiColorPosition + csim::kFxt1ColorBits, csim::kFxt1ColorBits, kWhite555);
+  setFxt1IndexRamp(block, csim::kFxt1HiIndexBits);
 
   for (int y = 0; y < 4; y++) {
     for (int x = 0; x < 8; x++) {
@@ -72,10 +92,10 @@ TEST(TextureCompression, Fxt1HiInterpolatesSevenStepsWithIndex7Transparent)
 TEST(TextureCompression, Fxt1ChromaSelectsOneOfFourColors)
 {
   Block block{};
-  setBits(block, 125, 3, kFxt1Chroma);
+  setFxt1Mode(block, Fxt1Mode::Chroma);
   const std::uint32_t colors[4] = {0x7C00, 0x03E0, 0x001F, 0x4210};
-  for (int i = 0; i < 4; i++) setBits(block, 64 + 15 * i, 15, colors[i]);
-  for (int t = 0; t < 32; t++) setBits(block, 2 * t, 2, static_cast<std::uint32_t>(t % 4));
+  for (int i = 0; i < 4; i++) setFxt1Color(block, i, colors[i]);
+  setFxt1IndexRamp(block, csim::kFxt1IndexBits);
 
   const std::uint32_t expected[4] = {0xFFFF0000, 0xFF00FF00, 0xFF0000FF, 0xFF848484};
   for (int y = 0; y < 4; y++) {
@@ -91,12 +111,12 @@ TEST(TextureCompression, Fxt1MixedOpaqueHasRgb565ColorsPerHalf)
   // green bit of white is bit 125, that of black bit 125 xor the high index
   // bit of texel 0.
   Block block{};
-  setBits(block, 125, 3, kFxt1Mixed | 0x1);
-  setBits(block, 64, 15, 0x0000);
-  setBits(block, 79, 15, kWhite555);
-  setBits(block, 94, 15, 0x7C00);
-  setBits(block, 109, 15, 0x001F);
-  for (int t = 0; t < 32; t++) setBits(block, 2 * t, 2, static_cast<std::uint32_t>(t % 4));
+  setFxt1Mode(block, Fxt1Mode::Mixed, 0x1);
+  setFxt1Color(block, 0, 0x0000);
+  setFxt1Color(block, 1, kWhite555);
+  setFxt1Color(block, 2, 0x7C00);
+  setFxt1Color(block, 3, 0x001F);
+  setFxt1IndexRamp(block, csim::kFxt1IndexBits);
 
   // Black has green 000001 of 6 bits, 4 in 8 bits.
   EXPECT_EQ(decode(CompressedFormat::Fxt1, block, 0, 0), 0xFF000400u);
@@ -118,13 +138,13 @@ TEST(TextureCompression, Fxt1MixedOpaqueHasRgb565ColorsPerHalf)
 TEST(TextureCompression, Fxt1MixedWithAlphaHasHalfwayAndTransparent)
 {
   Block block{};
-  setBits(block, 125, 3, kFxt1Mixed);
-  setBits(block, 124, 1, 1);
-  setBits(block, 64, 15, 0x0000);
-  setBits(block, 79, 15, kWhite555);
-  setBits(block, 94, 15, 0x7C00);
-  setBits(block, 109, 15, 0x001F);
-  for (int t = 0; t < 32; t++) setBits(block, 2 * t, 2, static_cast<std::uint32_t>(t % 4));
+  setFxt1Mode(block, Fxt1Mode::Mixed);
+  setBits(block, csim::kFxt1FlagPosition, 1, 1);
+  setFxt1Color(block, 0, 0x0000);
+  setFxt1Color(block, 1, kWhite555);
+  setFxt1Color(block, 2, 0x7C00);
+  setFxt1Color(block, 3, 0x001F);
+  setFxt1IndexRamp(block, csim::kFxt1IndexBits);
 
   EXPECT_EQ(decode(CompressedFormat::Fxt1, block, 0, 0), 0xFF000000u);
   EXPECT_EQ(decode(CompressedFormat::Fxt1, block, 1, 0), 0xFF7F7F7Fu);
@@ -138,14 +158,15 @@ TEST(TextureCompression, Fxt1AlphaHasColorsWithAlpha)
 {
   // Red with alpha 0, white with alpha 31, blue with alpha 16.
   Block block{};
-  setBits(block, 125, 3, kFxt1Alpha);
-  setBits(block, 64, 15, 0x7C00);
-  setBits(block, 79, 15, kWhite555);
-  setBits(block, 94, 15, 0x001F);
-  setBits(block, 109, 5, 0);
-  setBits(block, 114, 5, 31);
-  setBits(block, 119, 5, 16);
-  for (int t = 0; t < 32; t++) setBits(block, 2 * t, 2, static_cast<std::uint32_t>(t % 4));
+  setFxt1Mode(block, Fxt1Mode::Alpha);
+  setFxt1Color(block, 0, 0x7C00);
+  setFxt1Color(block, 1, kWhite555);
+  setFxt1Color(block, 2, 0x001F);
+  const std::uint32_t alphas[3] = {0, 31, 16};
+  for (int i = 0; i < 3; i++) {
+    setBits(block, csim::kFxt1AlphaPosition + csim::kFxt1AlphaBits * i, csim::kFxt1AlphaBits, alphas[i]);
+  }
+  setFxt1IndexRamp(block, csim::kFxt1IndexBits);
 
   EXPECT_EQ(decode(CompressedFormat::Fxt1, block, 0, 0), 0x00FF0000u);
   EXPECT_EQ(decode(CompressedFormat::Fxt1, block, 1, 0), 0xFFFFFFFFu);
@@ -154,7 +175,7 @@ TEST(TextureCompression, Fxt1AlphaHasColorsWithAlpha)
   EXPECT_EQ(decode(CompressedFormat::Fxt1, block, 6, 2), 0x840000FFu);
 
   // Interpolated: 3 steps from color 0 (left) or color 2 (right) to color 1.
-  setBits(block, 124, 1, 1);
+  setBits(block, csim::kFxt1FlagPosition, 1, 1);
   EXPECT_EQ(decode(CompressedFormat::Fxt1, block, 0, 0), 0x00FF0000u);
   EXPECT_EQ(decode(CompressedFormat::Fxt1, block, 1, 0), 0x55FF5555u);
   EXPECT_EQ(decode(CompressedFormat::Fxt1, block, 3, 0), 0xFFFFFFFFu);

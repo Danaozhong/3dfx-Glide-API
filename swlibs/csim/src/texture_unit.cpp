@@ -19,6 +19,8 @@ constexpr double kCoordinateLimit = 1099511627776.0;  // 2^40
 constexpr double kStUnit = 1.0 / (1 << SST_ST_FRACBITS);
 /// @brief Value of one unit of the W iterator.
 constexpr double kWUnit = 1.0 / (1 << SST_W_FRACBITS);
+/// @brief Texels that bilinear filtering blends: the four around the sample point.
+constexpr int kBilinearTexels = 4;
 
 /**
  * @brief A texture format of textureMode, shifted down.
@@ -81,9 +83,9 @@ FxI64 subTexels(double texels)
  * @param[in] alpha Copy the alpha into all three channels.
  * @param[out] out Receives r, g and b.
  */
-void rgbOf(const FxU8 color[4], bool alpha, FxU8 out[3])
+void rgbOf(const FxU8 color[kNumChannelsRgba], bool alpha, FxU8 out[kNumChannelsRgb])
 {
-  for (int i = 0; i < 3; i++) out[i] = alpha ? color[3] : color[i];
+  for (int i = 0; i < kNumChannelsRgb; i++) out[i] = alpha ? color[3] : color[i];
 }
 
 }  // namespace
@@ -182,7 +184,7 @@ void TextureUnit::beginTriangle()
       const int y = static_cast<int>((ncc[i >> 6] >> (8 * ((i >> 4) & 3))) & 0xFF);
       const FxU32 iq[2] = {ncc[4 + ((i >> 2) & 3)], ncc[8 + (i & 3)]};
       FxU32 color = 0;
-      for (int c = 0; c < 3; c++) {
+      for (int c = 0; c < kNumChannelsRgb; c++) {
         const int shift = 18 - 9 * c;
         const int value = y + signExtend(iq[0] >> shift, 9) + signExtend(iq[1] >> shift, 9);
         color |= static_cast<FxU32>(std::clamp(value, 0, 255)) << (16 - 8 * c);
@@ -224,7 +226,7 @@ TextureUnit::Level TextureUnit::level(int lod) const
   return result;
 }
 
-void TextureUnit::compressedTexel(const Level &level, int col, int row, FxU8 out[4]) const
+void TextureUnit::compressedTexel(const Level &level, int col, int row, FxU8 out[kNumChannelsRgba]) const
 {
   const auto format = static_cast<CompressedFormat>(state_.format);
   const int blockWidth = compressedBlockWidth(format);
@@ -240,7 +242,7 @@ void TextureUnit::compressedTexel(const Level &level, int col, int row, FxU8 out
   decodeCompressedTexel(format, block, col % blockWidth, row % kCompressedBlockHeight, out);
 }
 
-void TextureUnit::texel(const Level &level, FxI64 s, FxI64 t, FxU8 out[4]) const
+void TextureUnit::texel(const Level &level, FxI64 s, FxI64 t, FxU8 out[kNumChannelsRgba]) const
 {
   const int col = wrapCoordinate(s, level.width, state_.clampS, state_.mirrorS);
   const int row = wrapCoordinate(t, level.height, state_.clampT, state_.mirrorT);
@@ -260,7 +262,7 @@ void TextureUnit::texel(const Level &level, FxI64 s, FxI64 t, FxU8 out[4]) const
   decode(raw, out);
 }
 
-void TextureUnit::decode(FxU32 raw, FxU8 out[4]) const
+void TextureUnit::decode(FxU32 raw, FxU8 out[kNumChannelsRgba]) const
 {
   FxU32 a = 0xFF, r = 0, g = 0, b = 0;
   auto rgb = [&](FxU32 color) {
@@ -339,8 +341,8 @@ void TextureUnit::decode(FxU32 raw, FxU8 out[4]) const
   out[3] = static_cast<FxU8>(a);
 }
 
-void TextureUnit::shade(const TexCoords &coords, const FxU8 iterated[4], const FxU8 other[4],
-                        FxU8 out[4]) const
+void TextureUnit::shade(const TexCoords &coords, const FxU8 iterated[kNumChannelsRgba],
+                        const FxU8 other[kNumChannelsRgba], FxU8 out[kNumChannelsRgba]) const
 {
   // The texel position and its steps to the next pixel in x and y, in texels
   // of LOD 0.
@@ -363,7 +365,10 @@ void TextureUnit::shade(const TexCoords &coords, const FxU8 iterated[4], const F
     }
   }
 
-  // The LOD is log2 of the larger step, with 8 fraction bits.
+  // The LOD (level of detail) is log2 of how many texels of LOD 0 one pixel
+  // steps over, along x or y, whichever is more. rho2 is the square of that
+  // step, so log2 of the step is log2(rho2) / 2, which is 128 * log2(rho2) in
+  // 1/256 levels, the 8 fraction bits of the hardware.
   const double rho2 = std::max(dsdx * dsdx + dtdx * dtdx, dsdy * dsdy + dtdy * dtdy);
   int lod = -kLodLimit;
   if (rho2 > 0) {
@@ -372,14 +377,27 @@ void TextureUnit::shade(const TexCoords &coords, const FxU8 iterated[4], const F
                    static_cast<double>(kLodLimit)));
   }
   lod += state_.lodBias;
+  // Below the smallest LOD the texture is magnified, with the magnification
+  // filter, else minified. The LOD is clamped to the levels in memory: its
+  // integer part selects the level, its fraction blends to the next one with
+  // trilinear filtering.
   const bool magnify = lod < state_.lodMin;
   const int clamped = std::min(std::max(lod, state_.lodMin), state_.lodMax);
   int lodLevel = clamped >> 8;
   auto lodFrac = static_cast<FxU8>(clamped & 0xFF);
+  // In trilinear filtering, one TMU samples the even levels and the other
+  // the odd ones, and the combine unit blends the two by lodFrac. The blend
+  // factor has to weigh the same TMU's level whether the LOD lies above an
+  // even or an odd level, so it is reversed on odd levels.
   if (state_.trilinear && (lodLevel & 1)) lodFrac ^= 0xFF;
+  // A TMU that holds only the levels of one parity (trilinear, or the
+  // levels split between the TMUs) takes the next smaller level of its
+  // parity when the LOD selects a level of the other parity.
   if ((state_.trilinear || state_.splitLevels) && ((lodLevel & 1) != static_cast<int>(state_.oddLevels))) {
     lodLevel = std::min(lodLevel + 1, kLod0Log2);
   }
+  // The blend factor of detail textures: (bias - LOD) << scale, at most the
+  // maximum, with the LOD in 1/4 levels (lod >> 6).
   const auto detail = static_cast<FxU8>(std::clamp(
       (state_.detailBias - (lod >> 6)) * (1 << state_.detailScale), 0, state_.detailMax));
 
@@ -389,37 +407,37 @@ void TextureUnit::shade(const TexCoords &coords, const FxU8 iterated[4], const F
   const FxI64 v = subTexels(t) >> lodLevel;
   const bool bilinearRgb = magnify ? state_.magBilinearRgb : state_.minBilinearRgb;
   const bool bilinearAlpha = magnify ? state_.magBilinearAlpha : state_.minBilinearAlpha;
-  FxU8 tex[4] = {};
+  FxU8 tex[kNumChannelsRgba] = {};
   if (bilinearRgb || bilinearAlpha) {
     const FxI64 u0 = u - 128, v0 = v - 128;
     const FxI64 i = u0 >> 8, j = v0 >> 8;
     const int fu = static_cast<int>(u0 & 0xFF), fv = static_cast<int>(v0 & 0xFF);
-    FxU8 c[4][4];
+    FxU8 c[kBilinearTexels][kNumChannelsRgba];
     texel(lv, i, j, c[0]);
     texel(lv, i + 1, j, c[1]);
     texel(lv, i, j + 1, c[2]);
     texel(lv, i + 1, j + 1, c[3]);
-    for (int k = 0; k < 4; k++) {
+    for (int k = 0; k < kNumChannelsRgba; k++) {
       const int top = c[0][k] * (256 - fu) + c[1][k] * fu;
       const int bottom = c[2][k] * (256 - fu) + c[3][k] * fu;
       tex[k] = static_cast<FxU8>((top * (256 - fv) + bottom * fv) >> 16);
     }
   }
   if (!bilinearRgb || !bilinearAlpha) {
-    FxU8 p[4];
+    FxU8 p[kNumChannelsRgba];
     texel(lv, u >> 8, v >> 8, p);
     if (!bilinearRgb) rgbOf(p, false, tex);
     if (!bilinearAlpha) tex[3] = p[3];
   }
 
   // The texture combine unit.
-  FxU8 local[4] = {tex[0], tex[1], tex[2], tex[3]};
-  FxU8 otherColor[4] = {other[0], other[1], other[2], other[3]};
+  FxU8 local[kNumChannelsRgba] = {tex[0], tex[1], tex[2], tex[3]};
+  FxU8 otherColor[kNumChannelsRgba] = {other[0], other[1], other[2], other[3]};
   CombineInputs inputs;
   rgbOf(tex, false, inputs.mselect7);
   if (state_.useCombineMode) {
     // Chroma key and chroma range inputs read as 0.
-    static constexpr FxU8 kZero[4] = {};
+    static constexpr FxU8 kZero[kNumChannelsRgba] = {};
     const FxU32 cm = state_.combine.combineMode;
     switch (cm & SST_CM_TC_LOCALSELECT) {
     case SST_CM_TC_LOCALSELECT_LOCAL_TRGB: rgbOf(tex, false, local); break;
@@ -459,7 +477,7 @@ void TextureUnit::shade(const TexCoords &coords, const FxU8 iterated[4], const F
     default: otherColor[3] = 0; break;
     }
   }
-  for (int i = 0; i < 3; i++) {
+  for (int i = 0; i < kNumChannelsRgb; i++) {
     inputs.mlod[i] = detail;
     inputs.mlodFrac[i] = lodFrac;
     inputs.addBoth[i] = iterated[i];
@@ -471,7 +489,7 @@ void TextureUnit::shade(const TexCoords &coords, const FxU8 iterated[4], const F
 
   combineColor(local, otherColor, inputs, state_.combine);
   combineAlpha(local, otherColor, inputs, state_.combine);
-  for (int i = 0; i < 4; i++) out[i] = local[i];
+  for (int i = 0; i < kNumChannelsRgba; i++) out[i] = local[i];
 }
 
 }  // namespace csim

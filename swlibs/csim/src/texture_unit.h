@@ -23,6 +23,7 @@
 #include "chip_context.h"
 #include "color_combine.h"
 #include "fragment.h"
+#include "texture_compression.h"
 
 namespace csim {
 
@@ -137,7 +138,8 @@ public:
    * @param[in] other The color of the upstream TMU.
    * @param[out] out The combined color.
    */
-  void shade(const TexCoords &coords, const FxU8 iterated[4], const FxU8 other[4], FxU8 out[4]) const;
+  void shade(const TexCoords &coords, const FxU8 iterated[kNumChannelsRgba], const FxU8 other[kNumChannelsRgba],
+             FxU8 out[kNumChannelsRgba]) const;
 
 private:
   /// @brief A mipmap level.
@@ -171,7 +173,7 @@ private:
    * @param[in] row Row of the texel in the level.
    * @param[out] out The texel as r, g, b, a.
    */
-  void compressedTexel(const Level &level, int col, int row, FxU8 out[4]) const;
+  void compressedTexel(const Level &level, int col, int row, FxU8 out[kNumChannelsRgba]) const;
   /**
    * @brief Reads and decodes a texel, applying the wrap, clamp or mirror
    * mode to its coordinates.
@@ -180,13 +182,13 @@ private:
    * @param[in] t Row of the texel, outside of the level as well.
    * @param[out] out The texel as r, g, b, a.
    */
-  void texel(const Level &level, FxI64 s, FxI64 t, FxU8 out[4]) const;
+  void texel(const Level &level, FxI64 s, FxI64 t, FxU8 out[kNumChannelsRgba]) const;
   /**
    * @brief Decodes a texel.
    * @param[in] raw The texel as stored.
    * @param[out] out The texel as r, g, b, a.
    */
-  void decode(FxU32 raw, FxU8 out[4]) const;
+  void decode(FxU32 raw, FxU8 out[kNumChannelsRgba]) const;
 
   const ChipContext &context_;
   int index_;
