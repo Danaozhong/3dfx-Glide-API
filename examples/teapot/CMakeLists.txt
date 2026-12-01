@@ -8,11 +8,7 @@ target_include_directories(teapot_scene PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(teapot_scene PUBLIC ${CMAKE_PROJECT_NAME})
 
 add_executable(teapot main.cpp)
-target_link_libraries(teapot PRIVATE teapot_scene)
-# On the simulator, the program shows the frames in its window.
-if(BUILD_HAL_CSIM)
-    target_compile_definitions(teapot PRIVATE TEAPOT_CSIM)
-endif()
+target_link_libraries(teapot PRIVATE teapot_scene example_common)
 
 # The Glide DLL has to be next to the program on Windows.
 if(WIN32)
