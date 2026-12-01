@@ -63,6 +63,12 @@ The chip simulator is not a Glide emulator: it does not wrap the Glide calls to 
 
 The simulator is very slow, but speed was not the goal. Instead, `CSIM` was developed to replicate the real 3dfx hardware as accurately as possible. Although not implemented yet, it will include all the original features and quirks, such as T-Buffer effects, RGSS anti-aliasing, and SLI artifacts.
 
+### LibreQuake
+
+![A map of LibreQuake rendered on the chip simulator](docs/quake_sample_render.png)
+
+`examples/quake` draws a map of [LibreQuake](https://github.com/lavenderdotpet/LibreQuake), the free replacement of the Quake data, like GLQuake did on a Voodoo2: palette textures with mipmaps on TMU0, multiplied with the lightmaps on TMU1 in one pass. `quake` shows the views of the map, `quake 2` writes them as images. `tests/csim` compares them with golden thumbnails. The map and its license are in `examples/quake/data`.
+
 ### The 3dfx SDK Examples
 `examples/3dfx` contains the original test programs of the 3dfx Glide3 SDK (`test00` to `test49`, `sbench` and `display`), each showing one Glide feature. They are built with `-DGLIDE_BUILD_3DFX_EXAMPLES=ON`. With `-DBUILD_HAL_CSIM=ON`, they run on the chip simulator.
 
