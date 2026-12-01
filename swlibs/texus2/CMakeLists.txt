@@ -25,3 +25,5 @@ add_library(texus2
 )
 
 target_link_libraries(texus2 PUBLIC fxmisc)
+# Glide built with texus2 returns its functions from grGetProcAddress.
+target_compile_definitions(texus2 INTERFACE HAVE_TEXUS2)

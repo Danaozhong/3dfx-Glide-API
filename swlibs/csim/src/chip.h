@@ -7,24 +7,25 @@
  * The chip is a pipeline of units, in the layout of the 3dfx chip simulator
  * and with its fixed point formats (fixed_point.h):
  *
- * | Source                 | Unit                                                 |
- * |------------------------|------------------------------------------------------|
- * | command_fifo.cpp       | CommandFifo: packets to register writes              |
- * | registers.cpp          | Chip: register writes and commands                   |
- * | triangle_setup.cpp     | SetupUnit: float vertices to gradients               |
- * | rasterization.cpp      | Rasterizer: edge walking and iteration               |
- * | texture_unit.cpp       | TextureUnit: texel fetch, filtering, texture combine |
- * | fbi_pixel_pipeline.cpp | FbiPixelPipeline: color select, tests, dither, write |
- * | color_combine.cpp      | color and alpha combine units                        |
- * | frame_buffer.cpp       | FrameBuffer: pixel addresses, swapped images         |
- * | lfb.cpp                | Chip: 3D LFB writes in the formats of lfbMode        |
+ * | Source                  | Unit                                                 |
+ * |-------------------------|------------------------------------------------------|
+ * | command_fifo.cpp        | CommandFifo: packets to register writes              |
+ * | registers.cpp           | Chip: register writes and commands                   |
+ * | triangle_setup.cpp      | SetupUnit: float vertices to gradients               |
+ * | rasterization.cpp       | Rasterizer: edge walking and iteration               |
+ * | texture_unit.cpp        | TextureUnit: texel fetch, filtering, texture combine |
+ * | texture_compression.cpp | FXT1 and DXT texel decoders                          |
+ * | fbi_pixel_pipeline.cpp  | FbiPixelPipeline: color select, tests, dither, write |
+ * | color_combine.cpp       | color and alpha combine units                        |
+ * | frame_buffer.cpp        | FrameBuffer: pixel addresses, swapped images         |
+ * | lfb.cpp                 | Chip: 3D LFB writes in the formats of lfbMode        |
  *
  * The units get the mode registers decoded once per command, as a
  * RenderState (render_state.h), and pass pixels on as Fragments.
  *
- * Only TMU0 textures; TMU1 is assumed to pass on 0. Not simulated are also
- * compressed, tiled and big textures, trilinear filtering, LOD dither, fog,
- * alpha blending, stencil, W-buffering, stipple, anti-aliasing and SLI.
+ * TMU1 textures before TMU0 if TMU0 combines its color, else it passes on
+ * 0. Not simulated are tiled and big textures, LOD dither, fog, alpha
+ * blending, stencil, W-buffering, stipple, anti-aliasing and SLI.
  * Pixels that would need any of them are counted in CsimStats.unsimulated
  * and drawn without it. 3D LFB writes through the pixel pipeline are
  * dithered and masked, but not combined or tested.
@@ -149,7 +150,7 @@ private:
   FrameBuffer frameBuffer_{context_};
   FbiPixelPipeline fbiPixelPipeline_{context_, frameBuffer_};
   TextureUnit textureUnits_[kNumTmus] = {{context_, 0}, {context_, 1}};
-  Rasterizer rasterizer_{context_, textureUnits_[0], fbiPixelPipeline_};
+  Rasterizer rasterizer_{context_, textureUnits_[0], textureUnits_[1], fbiPixelPipeline_};
   SetupUnit setupUnit_{context_};
   CommandFifo commandFifo_{context_, *this};
 

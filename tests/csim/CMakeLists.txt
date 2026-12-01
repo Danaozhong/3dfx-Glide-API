@@ -9,3 +9,16 @@ glide_add_gtest(csim_smoke_test
     SOURCES csim_smoke_test.cpp
     LIBRARIES ${CMAKE_PROJECT_NAME} teapot_scene
 )
+# The images that the tests expect, and their input data, see
+# CompressesSampleTexturesLikeTheGoldenImage.
+target_compile_definitions(csim_smoke_test PRIVATE
+    CSIM_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/golden"
+    CSIM_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data"
+)
+
+# Unit tests of the texture decoders, built from their source file alone.
+glide_add_gtest(csim_texture_compression_test
+    SOURCES texture_compression_test.cpp ${CMAKE_SOURCE_DIR}/swlibs/csim/src/texture_compression.cpp
+)
+target_include_directories(csim_texture_compression_test PRIVATE ${CMAKE_SOURCE_DIR}/swlibs/csim/src)
+target_compile_features(csim_texture_compression_test PRIVATE cxx_std_17)

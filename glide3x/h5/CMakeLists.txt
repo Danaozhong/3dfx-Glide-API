@@ -374,6 +374,8 @@ if (${EMBED_TEXUS2})
     target_link_libraries(${CMAKE_PROJECT_NAME} PUBLIC
         texus2
     )
+    # HAVE_TEXUS2 of texus2 for diget.c.
+    target_link_libraries(glide_objects PRIVATE texus2)
 endif()
 
 #if(MSVC)

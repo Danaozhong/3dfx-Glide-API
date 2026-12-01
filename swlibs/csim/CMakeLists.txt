@@ -17,6 +17,7 @@ add_library(csim STATIC
     src/rasterization.cpp
     src/registers.cpp
     src/render_state.cpp
+    src/texture_compression.cpp
     src/texture_unit.cpp
     src/triangle_setup.cpp
 )
