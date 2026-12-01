@@ -115,7 +115,8 @@ void clip(std::vector<ClipVertex> &polygon, std::vector<ClipVertex> &scratch, Di
       const float f = da / (da - db);
       auto mix = [f](float x, float y) { return x + f * (y - x); };
       scratch.push_back({mix(a.right, b.right), mix(a.up, b.up), mix(a.depth, b.depth), mix(a.s, b.s),
-                         mix(a.t, b.t), mix(a.ls, b.ls), mix(a.lt, b.lt)});
+                         mix(a.t, b.t), mix(a.ls, b.ls), mix(a.lt, b.lt), mix(a.r, b.r), mix(a.g, b.g),
+                         mix(a.b, b.b)});
     }
   }
   polygon.swap(scratch);
@@ -123,10 +124,16 @@ void clip(std::vector<ClipVertex> &polygon, std::vector<ClipVertex> &scratch, Di
 
 }  // namespace
 
-bool Scene::load(const Map &map, const Palette &palette, std::string &error)
+bool Scene::load(const Map &map, const Palette &palette, std::string &error, Detail detail)
 {
   map_ = &map;
-  if (!loadTextures(palette, error) || !loadLightmaps(error)) return false;
+  detail_ = detail;
+  if (!loadTextures(palette, error)) return false;
+  if (detail == Detail::kTwoTmus) {
+    if (!loadLightmaps(error)) return false;
+  } else {
+    placements_.assign(map.faces.size(), FacePlacement{});
+  }
 
   order_.clear();
   for (std::size_t i = 0; i < map.faces.size(); i++) {
@@ -141,14 +148,16 @@ bool Scene::load(const Map &map, const Palette &palette, std::string &error)
 }
 
 // The textures as palette indices, resampled to sides that are powers of 2
-// where they are not, with the 4 levels of the map as the mipmaps.
+// where they are not, with the 4 levels of the map as the mipmaps. Only
+// their average colors with kGouraud.
 bool Scene::loadTextures(const Palette &palette, std::string &error)
 {
+  const bool download = detail_ != Detail::kGouraud;
   GuTexPalette table;
   for (int i = 0; i < 256; i++) {
     table.data[i] = 0xFF000000u | (FxU32(palette[3 * i]) << 16) | (FxU32(palette[3 * i + 1]) << 8) | palette[3 * i + 2];
   }
-  grTexDownloadTable(GR_TEXTABLE_PALETTE, &table);
+  if (download) grTexDownloadTable(GR_TEXTABLE_PALETTE, &table);
 
   textures_.clear();
   FxU32 address = grTexMinAddress(GR_TMU0);
@@ -160,6 +169,16 @@ bool Scene::loadTextures(const Palette &palette, std::string &error)
     t.hidden = endsWith(original.name, "skip") || startsWith(original.name, "trigger") ||
                startsWith(original.name, "clip");
     const Texture texture = t.sky ? combinedSky(original) : original;
+    double r = 0, g = 0, b = 0;
+    for (std::uint8_t index : texture.levels[0]) {
+      r += palette[3 * index];
+      g += palette[3 * index + 1];
+      b += palette[3 * index + 2];
+    }
+    const double texels = static_cast<double>(texture.levels[0].size());
+    t.r = static_cast<float>(r / texels);
+    t.g = static_cast<float>(g / texels);
+    t.b = static_cast<float>(b / texels);
 
     int width = std::min(1 << log2Of(texture.width), kMaxSide);
     int height = std::min(1 << log2Of(texture.height), kMaxSide);
@@ -187,6 +206,11 @@ bool Scene::loadTextures(const Palette &palette, std::string &error)
     t.sScale = unit * static_cast<float>(width) / static_cast<float>(texture.width);
     t.tScale = unit * static_cast<float>(height) / static_cast<float>(texture.height);
 
+    if (!download) {
+      t.info.data = nullptr;
+      textures_.push_back(t);
+      continue;
+    }
     const FxU32 size = grTexTextureMemRequired(GR_MIPMAPLEVELMASK_BOTH, &t.info);
     if (address + size > end) {
       error = "the textures need more than the " + std::to_string((end - grTexMinAddress(GR_TMU0)) >> 10) +
@@ -275,27 +299,45 @@ bool Scene::loadLightmaps(std::string &error)
 
 void Scene::setupState() const
 {
+  const bool textured = detail_ != Detail::kGouraud, lightmapped = detail_ == Detail::kTwoTmus;
+  auto enable = [](bool on) { return on ? GR_PARAM_ENABLE : GR_PARAM_DISABLE; };
   grVertexLayout(GR_PARAM_XY, offsetof(Vertex, x), GR_PARAM_ENABLE);
   grVertexLayout(GR_PARAM_Z, offsetof(Vertex, ooz), GR_PARAM_ENABLE);
-  grVertexLayout(GR_PARAM_Q, offsetof(Vertex, oow), GR_PARAM_ENABLE);
-  grVertexLayout(GR_PARAM_ST0, offsetof(Vertex, sow0), GR_PARAM_ENABLE);
-  grVertexLayout(GR_PARAM_ST1, offsetof(Vertex, sow1), GR_PARAM_ENABLE);
+  grVertexLayout(GR_PARAM_Q, offsetof(Vertex, oow), enable(textured));
+  grVertexLayout(GR_PARAM_ST0, offsetof(Vertex, sow0), enable(textured));
+  grVertexLayout(GR_PARAM_ST1, offsetof(Vertex, sow1), enable(lightmapped));
+  grVertexLayout(GR_PARAM_RGB, offsetof(Vertex, r), enable(!lightmapped));
 
-  // The texture of TMU0 times the lightmap of TMU1.
-  grColorCombine(GR_COMBINE_FUNCTION_SCALE_OTHER, GR_COMBINE_FACTOR_ONE, GR_COMBINE_LOCAL_NONE,
-                 GR_COMBINE_OTHER_TEXTURE, FXFALSE);
-  grTexCombine(GR_TMU1, GR_COMBINE_FUNCTION_LOCAL, GR_COMBINE_FACTOR_NONE, GR_COMBINE_FUNCTION_LOCAL,
-               GR_COMBINE_FACTOR_NONE, FXFALSE, FXFALSE);
-  grTexCombine(GR_TMU0, GR_COMBINE_FUNCTION_SCALE_OTHER, GR_COMBINE_FACTOR_LOCAL, GR_COMBINE_FUNCTION_LOCAL,
-               GR_COMBINE_FACTOR_NONE, FXFALSE, FXFALSE);
+  if (lightmapped) {
+    // The texture of TMU0 times the lightmap of TMU1.
+    grColorCombine(GR_COMBINE_FUNCTION_SCALE_OTHER, GR_COMBINE_FACTOR_ONE, GR_COMBINE_LOCAL_NONE,
+                   GR_COMBINE_OTHER_TEXTURE, FXFALSE);
+    grTexCombine(GR_TMU1, GR_COMBINE_FUNCTION_LOCAL, GR_COMBINE_FACTOR_NONE, GR_COMBINE_FUNCTION_LOCAL,
+                 GR_COMBINE_FACTOR_NONE, FXFALSE, FXFALSE);
+    grTexCombine(GR_TMU0, GR_COMBINE_FUNCTION_SCALE_OTHER, GR_COMBINE_FACTOR_LOCAL, GR_COMBINE_FUNCTION_LOCAL,
+                 GR_COMBINE_FACTOR_NONE, FXFALSE, FXFALSE);
+  } else if (textured) {
+    // The texture times the color of the vertices.
+    grColorCombine(GR_COMBINE_FUNCTION_SCALE_OTHER, GR_COMBINE_FACTOR_LOCAL, GR_COMBINE_LOCAL_ITERATED,
+                   GR_COMBINE_OTHER_TEXTURE, FXFALSE);
+    grTexCombine(GR_TMU0, GR_COMBINE_FUNCTION_LOCAL, GR_COMBINE_FACTOR_NONE, GR_COMBINE_FUNCTION_LOCAL,
+                 GR_COMBINE_FACTOR_NONE, FXFALSE, FXFALSE);
+  } else {
+    grColorCombine(GR_COMBINE_FUNCTION_LOCAL, GR_COMBINE_FACTOR_NONE, GR_COMBINE_LOCAL_ITERATED,
+                   GR_COMBINE_OTHER_NONE, FXFALSE);
+  }
 
-  grTexFilterMode(GR_TMU0, GR_TEXTUREFILTER_BILINEAR, GR_TEXTUREFILTER_BILINEAR);
-  grTexClampMode(GR_TMU0, GR_TEXTURECLAMP_WRAP, GR_TEXTURECLAMP_WRAP);
-  grTexMipMapMode(GR_TMU0, GR_MIPMAP_NEAREST, FXFALSE);
-  grTexLodBiasValue(GR_TMU0, 0.0f);
-  grTexFilterMode(GR_TMU1, GR_TEXTUREFILTER_BILINEAR, GR_TEXTUREFILTER_BILINEAR);
-  grTexClampMode(GR_TMU1, GR_TEXTURECLAMP_CLAMP, GR_TEXTURECLAMP_CLAMP);
-  grTexMipMapMode(GR_TMU1, GR_MIPMAP_DISABLE, FXFALSE);
+  if (textured) {
+    grTexFilterMode(GR_TMU0, GR_TEXTUREFILTER_BILINEAR, GR_TEXTUREFILTER_BILINEAR);
+    grTexClampMode(GR_TMU0, GR_TEXTURECLAMP_WRAP, GR_TEXTURECLAMP_WRAP);
+    grTexMipMapMode(GR_TMU0, GR_MIPMAP_NEAREST, FXFALSE);
+    grTexLodBiasValue(GR_TMU0, 0.0f);
+  }
+  if (lightmapped) {
+    grTexFilterMode(GR_TMU1, GR_TEXTUREFILTER_BILINEAR, GR_TEXTUREFILTER_BILINEAR);
+    grTexClampMode(GR_TMU1, GR_TEXTURECLAMP_CLAMP, GR_TEXTURECLAMP_CLAMP);
+    grTexMipMapMode(GR_TMU1, GR_MIPMAP_DISABLE, FXFALSE);
+  }
 
   grCullMode(GR_CULL_DISABLE);  // the faces are culled on the CPU
   grDepthBufferMode(GR_DEPTHBUFFER_ZBUFFER);
@@ -322,12 +364,12 @@ void Scene::draw(const Camera &camera, float width, float height)
   int texture = -1, page = -1;
   for (std::size_t i : order_) {
     const int t = map_->faces[i].texture;
-    if (t != texture) {
+    if (t != texture && detail_ != Detail::kGouraud) {
       texture = t;
       TextureInfo &info = textures_[static_cast<std::size_t>(t)];
       grTexSource(GR_TMU0, info.address, GR_MIPMAPLEVELMASK_BOTH, &info.info);
     }
-    if (placements_[i].page != page) {
+    if (placements_[i].page != page && detail_ == Detail::kTwoTmus) {
       page = placements_[i].page;
       GrTexInfo info{};
       info.largeLodLog2 = info.smallLodLog2 = log2Of(kPageSide);
@@ -377,6 +419,7 @@ void Scene::drawFace(std::size_t index)
       v.ls = placement.s + (s - face.lightmapS) / kLuxel + 0.5f;
       v.lt = placement.t + (t - face.lightmapT) / kLuxel + 0.5f;
     }
+    light(v, face, info, s, t);
     polygon_.push_back(v);
   }
   drawPolygon(polygon_);
@@ -401,10 +444,35 @@ void Scene::drawSky(const Face &face, const TextureInfo &info)
       v.t = direction.y * scale * info.tScale;
       v.ls = unlit_.s;
       v.lt = unlit_.t;
+      light(v, face, info, 0.0f, 0.0f);
       polygon_.push_back(v);
     }
     drawPolygon(polygon_);
   }
+}
+
+// The lightmap bilinear filtered at the vertex, with the brightness of
+// loadLightmaps.
+void Scene::light(ClipVertex &v, const Face &face, const TextureInfo &info, float s, float t) const
+{
+  float brightness = 1.0f;
+  if (!face.lightmap.empty()) {
+    const float x = std::clamp((s - face.lightmapS) / kLuxel, 0.0f, static_cast<float>(face.lightmapWidth - 1));
+    const float y = std::clamp((t - face.lightmapT) / kLuxel, 0.0f, static_cast<float>(face.lightmapHeight - 1));
+    const int x0 = static_cast<int>(x), y0 = static_cast<int>(y);
+    const int x1 = std::min(x0 + 1, face.lightmapWidth - 1), y1 = std::min(y0 + 1, face.lightmapHeight - 1);
+    auto at = [&face](int column, int row) {
+      return static_cast<float>(face.lightmap[static_cast<std::size_t>(row * face.lightmapWidth + column)]);
+    };
+    const float fx = x - static_cast<float>(x0), fy = y - static_cast<float>(y0);
+    const float top = at(x0, y0) + fx * (at(x1, y0) - at(x0, y0));
+    const float bottom = at(x0, y1) + fx * (at(x1, y1) - at(x0, y1));
+    brightness = std::min(2.0f * (top + fy * (bottom - top)) / 255.0f, 1.0f);
+  }
+  const bool gouraud = detail_ == Detail::kGouraud;
+  v.r = brightness * (gouraud ? info.r : 255.0f);
+  v.g = brightness * (gouraud ? info.g : 255.0f);
+  v.b = brightness * (gouraud ? info.b : 255.0f);
 }
 
 void Scene::drawPolygon(std::vector<ClipVertex> &polygon)
@@ -429,6 +497,9 @@ void Scene::drawPolygon(std::vector<ClipVertex> &polygon)
     v.tow0 = c.t * oow;
     v.sow1 = c.ls * oow;
     v.tow1 = c.lt * oow;
+    v.r = c.r;
+    v.g = c.g;
+    v.b = c.b;
     vertices_.push_back(v);
   }
   grDrawVertexArrayContiguous(GR_TRIANGLE_FAN, static_cast<FxU32>(vertices_.size()), vertices_.data(), sizeof(Vertex));

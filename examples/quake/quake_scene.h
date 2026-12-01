@@ -1,8 +1,9 @@
 // A Quake map drawn with Glide, like GLQuake drew it on a Voodoo2: the
 // textures on TMU0, bilinear filtered with mipmaps, and the lightmaps on
-// TMU1, multiplied with them in one pass. The faces are
-// clipped to the view on the CPU, since Glide does not clip, and drawn with
-// the depth buffer, without sorting.
+// TMU1, multiplied with them in one pass. With less detail, for boards with
+// fewer TMUs or simulators with fewer features, the lightmaps light the
+// vertices instead. The faces are clipped to the view on the CPU, since Glide
+// does not clip, and drawn with the depth buffer, without sorting.
 #ifndef QUAKE_SCENE_H
 #define QUAKE_SCENE_H
 
@@ -15,12 +16,23 @@
 
 namespace quake {
 
+// What the scene uses of the board.
+enum class Detail {
+  // Gouraud shading: the average color of the texture, lit per vertex.
+  kGouraud,
+  // The textures on TMU0, lit per vertex.
+  kOneTmu,
+  // The textures on TMU0, times the lightmaps on TMU1.
+  kTwoTmus,
+};
+
 class Scene {
 public:
-  // Downloads the textures and the lightmaps of the map into the TMUs of the
-  // current Glide context, which needs two. Returns false and sets error if
-  // they do not fit. The map has to outlive the scene.
-  bool load(const Map &map, const Palette &palette, std::string &error);
+  // Downloads the textures and the lightmaps of the map, as far as the
+  // detail needs them, into the TMUs of the current Glide context. Returns
+  // false and sets error if they do not fit. The map has to outlive the
+  // scene.
+  bool load(const Map &map, const Palette &palette, std::string &error, Detail detail = Detail::kTwoTmus);
 
   // Draws the map from the camera into the back buffer, after clearing it,
   // with a horizontal field of view of 90 degrees like in the game.
@@ -36,6 +48,7 @@ private:
     float ooz, oow;
     float sow0, tow0;  // texture, TMU0
     float sow1, tow1;  // lightmap, TMU1
+    float r, g, b;     // the color of the vertex, without kTwoTmus
   };
   // A point of a face in view space, with its texture and lightmap
   // coordinates, while it is clipped.
@@ -43,6 +56,7 @@ private:
     float right, up, depth;  // along the axes of the camera
     float s, t;              // in Glide units of the texture
     float ls, lt;            // in luxels of the lightmap page
+    float r, g, b;           // the color of the vertex, 0 to 255
   };
   struct TextureInfo {
     GrTexInfo info{};
@@ -53,6 +67,8 @@ private:
     bool sky = false;
     // Faces that are not drawn, like the hidden sides of liquids.
     bool hidden = false;
+    // The average color of level 0, 0 to 255.
+    float r = 0, g = 0, b = 0;
   };
   struct LightmapPage {
     std::vector<FxU8> intensities;
@@ -70,10 +86,14 @@ private:
   void setupState() const;
   void drawFace(std::size_t face);
   void drawSky(const Face &face, const TextureInfo &info);
+  // Sets the color of a vertex, without kTwoTmus: the texture color for
+  // kGouraud, else white, times the lightmap at texel s, t of the face.
+  void light(ClipVertex &v, const Face &face, const TextureInfo &info, float s, float t) const;
   // Clips a polygon to the view and draws it.
   void drawPolygon(std::vector<ClipVertex> &polygon);
 
   const Map *map_ = nullptr;
+  Detail detail_ = Detail::kTwoTmus;
   std::vector<TextureInfo> textures_;
   std::vector<LightmapPage> pages_;
   std::vector<FacePlacement> placements_;

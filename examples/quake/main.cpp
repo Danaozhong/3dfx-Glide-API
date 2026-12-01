@@ -82,10 +82,9 @@ int main(int argc, char **argv)
 
   quake::Scene scene;
   int status = 0;
-  if (tmus < 2) {
-    std::fprintf(stderr, "the board has %d TMU, the lightmaps need a second one\n", static_cast<int>(tmus));
-    status = 1;
-  } else if (!scene.load(map, palette, error)) {
+  // With one TMU, the lightmaps light the vertices.
+  const quake::Detail detail = (tmus < 2) ? quake::Detail::kOneTmu : quake::Detail::kTwoTmus;
+  if (!scene.load(map, palette, error, detail)) {
     std::fprintf(stderr, "%s\n", error.c_str());
     status = 1;
   } else if (interactive) {
