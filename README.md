@@ -41,7 +41,7 @@ The library supports builds for the following platforms:
 
 ## `CSIM` - The Chip Simulator
 
-![Utah teapot rendered on the chip simulator](docs/teapot_sample_render.png)
+![Utah teapot rendered on the chip simulator](docs/csim_progress/v1_teapot.png)
 
 The [Utah teapot](https://en.wikipedia.org/wiki/Utah_teapot) rendered with the Glide3 API from this repository on a 3dfx Napalm (VSA-100) chip simulator.
 
@@ -51,11 +51,11 @@ The [Utah teapot](https://en.wikipedia.org/wiki/Utah_teapot) rendered with the G
 
 3dfx engineers initially used a software implementation (`CSIM`) of the Napalm chip to test driver development. Although leaked, the source code of this simulator is proprietary. However, it gives us insights into how the Napalm chip behaves internally: how the command FIFO takes the commands from the driver, how the registers are mapped, and more. This knowledge was used to re-implement the chip simulator in C++ (`swlibs/csim`).
 
-![The first time the chip simulator displayed something](docs/first_rendering.png)
+![The first time the chip simulator displayed something](docs/csim_progress/v1_first_triangles.png)
 
 The simulator allows developing and testing the Glide API even for systems where 3dfx hardware is not available. It can be used on all major platforms (Windows, Linux and macOS).
 
-The current implementation is still very basic and only supports triangle rendering and a limited feature set of one TMU. Geometry transformation and lighting are calculated on the CPU, just like in real Glide games of the time.
+The current implementation supports triangle rendering with both TMUs, including bilinear and trilinear filtering and compressed textures, but not yet fog, alpha blending or anti-aliasing. Geometry transformation and lighting are calculated on the CPU, just like in real Glide games of the time. [The progress of the chip simulator](docs/csim_progress.md) shows what it could render at each step.
 
 The chip simulator displays the rendering output in a separate window. On Windows, it uses the Win32 API, on Linux and macOS it uses Qt. The window can be turned off for unit or CI tests using a CMake switch.
 
@@ -65,7 +65,7 @@ The simulator is very slow, but speed was not the goal. Instead, `CSIM` was deve
 
 ### LibreQuake
 
-![A map of LibreQuake rendered on the chip simulator](docs/quake_sample_render.png)
+![A map of LibreQuake rendered on the chip simulator](docs/csim_progress/v3_quake_temple.png)
 
 `examples/quake` draws a map of [LibreQuake](https://github.com/lavenderdotpet/LibreQuake), the free replacement of the Quake data, like GLQuake did on a Voodoo2: palette textures with mipmaps on TMU0, multiplied with the lightmaps on TMU1 in one pass. `quake` shows the views of the map, `quake 2` writes them as images. `tests/csim` compares them with golden thumbnails. The map and its license are in `examples/quake/data`.
 
