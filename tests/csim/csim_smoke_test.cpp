@@ -15,6 +15,9 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
+#include <fstream>
+#include <iterator>
 #include <memory>
 #include <string>
 #include <utility>
@@ -1268,6 +1271,305 @@ TEST_F(GlideCsim, AddressesTheMipmapLevelsOfCompressedTextures)
 
   EXPECT_EQ(after.fifoErrors, before.fifoErrors);
   EXPECT_EQ(after.unsimulated, before.unsimulated);
+}
+
+// Golden files, which tests compare their results with. With
+// CSIM_UPDATE_GOLDEN set, the tests write them instead.
+const std::string kGoldenDir = CSIM_GOLDEN_DIR;
+// Input data of the tests.
+const std::string kDataDir = CSIM_DATA_DIR;
+
+bool updatingGolden() { return std::getenv("CSIM_UPDATE_GOLDEN") != nullptr; }
+
+bool readFile(const std::string &path, std::vector<FxU8> &bytes)
+{
+  std::ifstream file(path, std::ios::binary);
+  if (!file) return false;
+  bytes.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+  return true;
+}
+
+bool writeFile(const std::string &path, const std::vector<FxU8> &bytes)
+{
+  std::ofstream file(path, std::ios::binary);
+  file.write(reinterpret_cast<const char *>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+  return static_cast<bool>(file);
+}
+
+// Golden images are RGB PNG files with uncompressed deflate blocks, which
+// writePng writes and readPng reads back without a zlib library. Other PNG
+// files are rejected.
+void putBigEndian32(std::vector<FxU8> &out, std::uint32_t value)
+{
+  for (int shift = 24; shift >= 0; shift -= 8) out.push_back(static_cast<FxU8>(value >> shift));
+}
+
+std::uint32_t getBigEndian32(const FxU8 *p)
+{
+  return (std::uint32_t{p[0]} << 24) | (std::uint32_t{p[1]} << 16) | (std::uint32_t{p[2]} << 8) | p[3];
+}
+
+std::uint32_t crc32(const FxU8 *data, std::size_t size)
+{
+  std::uint32_t crc = 0xFFFFFFFF;
+  for (std::size_t i = 0; i < size; i++) {
+    crc ^= data[i];
+    for (int k = 0; k < 8; k++) crc = (crc >> 1) ^ (0xEDB88320u & (0u - (crc & 1)));
+  }
+  return ~crc;
+}
+
+void appendPngChunk(std::vector<FxU8> &png, const char *type, const std::vector<FxU8> &data)
+{
+  putBigEndian32(png, static_cast<std::uint32_t>(data.size()));
+  const std::size_t start = png.size();
+  png.insert(png.end(), type, type + 4);
+  png.insert(png.end(), data.begin(), data.end());
+  putBigEndian32(png, crc32(png.data() + start, png.size() - start));
+}
+
+const FxU8 kPngSignature[8] = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'};
+constexpr std::size_t kStoredBlockMax = 65535;
+
+// Writes width x height pixels of 0xAARRGGBB, without the alpha.
+bool writePng(const std::string &path, unsigned int width, unsigned int height, const std::vector<unsigned int> &argb)
+{
+  std::vector<FxU8> raw;
+  for (unsigned int y = 0; y < height; y++) {
+    raw.push_back(0);  // no filter
+    for (unsigned int x = 0; x < width; x++) {
+      const unsigned int pixel = argb[y * width + x];
+      raw.insert(raw.end(), {static_cast<FxU8>(red(pixel)), static_cast<FxU8>(green(pixel)),
+                             static_cast<FxU8>(blue(pixel))});
+    }
+  }
+  std::vector<FxU8> zlib = {0x78, 0x01};
+  std::uint32_t a = 1, b = 0;
+  for (FxU8 c : raw) {
+    a = (a + c) % 65521;
+    b = (b + a) % 65521;
+  }
+  for (std::size_t pos = 0; pos < raw.size();) {
+    const std::size_t length = std::min(raw.size() - pos, kStoredBlockMax);
+    const bool last = pos + length == raw.size();
+    zlib.insert(zlib.end(), {static_cast<FxU8>(last ? 1 : 0), static_cast<FxU8>(length),
+                             static_cast<FxU8>(length >> 8), static_cast<FxU8>(~length),
+                             static_cast<FxU8>(~length >> 8)});
+    zlib.insert(zlib.end(), raw.begin() + static_cast<std::ptrdiff_t>(pos),
+                raw.begin() + static_cast<std::ptrdiff_t>(pos + length));
+    pos += length;
+  }
+  putBigEndian32(zlib, (b << 16) | a);
+
+  std::vector<FxU8> header;
+  putBigEndian32(header, width);
+  putBigEndian32(header, height);
+  header.insert(header.end(), {8, 2, 0, 0, 0});  // 8 bits, RGB
+  std::vector<FxU8> png(kPngSignature, kPngSignature + 8);
+  appendPngChunk(png, "IHDR", header);
+  appendPngChunk(png, "IDAT", zlib);
+  appendPngChunk(png, "IEND", {});
+  return writeFile(path, png);
+}
+
+// Reads a PNG of writePng as opaque 0xFFRRGGBB pixels.
+bool readPng(const std::string &path, unsigned int &width, unsigned int &height, std::vector<unsigned int> &argb)
+{
+  std::vector<FxU8> png;
+  if (!readFile(path, png) || (png.size() < 8) || !std::equal(kPngSignature, kPngSignature + 8, png.begin())) {
+    return false;
+  }
+  std::vector<FxU8> zlib;
+  width = height = 0;
+  for (std::size_t pos = 8; pos + 12 <= png.size();) {
+    const std::uint32_t length = getBigEndian32(&png[pos]);
+    if (pos + 12 + length > png.size()) return false;
+    const std::string type(reinterpret_cast<const char *>(&png[pos + 4]), 4);
+    const FxU8 *data = &png[pos + 8];
+    if (type == "IHDR") {
+      if ((length != 13) || (data[8] != 8) || (data[9] != 2) || (data[12] != 0)) return false;
+      width = getBigEndian32(data);
+      height = getBigEndian32(data + 4);
+    } else if (type == "IDAT") {
+      zlib.insert(zlib.end(), data, data + length);
+    }
+    pos += 12 + length;
+  }
+
+  std::vector<FxU8> raw;
+  std::size_t pos = 2;
+  for (bool last = false; !last;) {
+    if ((pos + 5 > zlib.size()) || ((zlib[pos] & 0x06) != 0)) return false;  // only stored blocks
+    last = (zlib[pos] & 1) != 0;
+    const std::size_t length = zlib[pos + 1] | (std::size_t{zlib[pos + 2]} << 8);
+    pos += 5;
+    if (pos + length > zlib.size()) return false;
+    raw.insert(raw.end(), zlib.begin() + static_cast<std::ptrdiff_t>(pos),
+               zlib.begin() + static_cast<std::ptrdiff_t>(pos + length));
+    pos += length;
+  }
+
+  const std::size_t stride = 1 + 3 * std::size_t{width};
+  if (raw.size() != stride * height) return false;
+  argb.resize(std::size_t{width} * height);
+  for (unsigned int y = 0; y < height; y++) {
+    const FxU8 *row = &raw[y * stride];
+    if (row[0] != 0) return false;  // filtered
+    for (unsigned int x = 0; x < width; x++) {
+      const FxU8 *p = row + 1 + 3 * x;
+      argb[y * width + x] = 0xFF000000u | (static_cast<unsigned int>(p[0]) << 16) | (static_cast<unsigned int>(p[1]) << 8) | p[2];
+    }
+  }
+  return true;
+}
+
+// The sample textures of CompressesSampleTexturesLikeTheGoldenImage, 64 x 64
+// texels of 0xAARRGGBB.
+constexpr unsigned int kSampleSide = 64;
+
+unsigned int makeArgb(unsigned int a, unsigned int r, unsigned int g, unsigned int b)
+{
+  return (a << 24) | (r << 16) | (g << 8) | b;
+}
+
+// Smooth gradients, in the colors and in the alpha, which the compressed
+// formats approximate with colors between two endpoints.
+std::vector<unsigned int> gradientsTexture()
+{
+  std::vector<unsigned int> texels;
+  for (unsigned int y = 0; y < kSampleSide; y++) {
+    for (unsigned int x = 0; x < kSampleSide; x++) {
+      const unsigned int r = 255 * x / (kSampleSide - 1), g = 255 * y / (kSampleSide - 1);
+      texels.push_back(makeArgb(255 * (x + y) / (2 * kSampleSide - 2), r, g, 255 - (r + g) / 2));
+    }
+  }
+  return texels;
+}
+
+// Hard edges: a checkerboard in the top left quarter, rings elsewhere, and
+// a disc that is opaque inside, half transparent at its edge and
+// transparent outside.
+std::vector<unsigned int> patternTexture()
+{
+  std::vector<unsigned int> texels;
+  for (unsigned int y = 0; y < kSampleSide; y++) {
+    for (unsigned int x = 0; x < kSampleSide; x++) {
+      const int dx = static_cast<int>(2 * x + 1) - static_cast<int>(kSampleSide);
+      const int dy = static_cast<int>(2 * y + 1) - static_cast<int>(kSampleSide);
+      const int distance2 = (dx * dx + dy * dy) / 4;  // in texels squared
+      int ring = 0;
+      while ((ring + 1) * (ring + 1) * 16 <= distance2) ring++;  // 4 texels wide
+      unsigned int color = (ring % 2) ? 0xFF8000 : 0x102080;
+      if ((x < kSampleSide / 2) && (y < kSampleSide / 2)) color = ((x / 4 + y / 4) % 2) ? 0xFFFFFF : 0x000000;
+      const unsigned int alpha = (distance2 < 24 * 24) ? 255 : (distance2 < 28 * 28) ? 128 : 0;
+      texels.push_back((alpha << 24) | color);
+    }
+  }
+  return texels;
+}
+
+// The compressor of the texus2 library in Glide, which applications get
+// from grGetProcAddress.
+typedef void(FX_CALL *TxImgQuantizeProc)(char *dst, char *src, int w, int h, FxU32 format, FxU32 dither);
+
+// The sample textures, uncompressed and compressed by Glide with texus2,
+// drawn point sampled at their size: the color, and below it the alpha as
+// gray. The image is compared with the golden image
+// golden/compressed_textures.png texel by texel.
+//
+// The compressed textures are in data/, as texus2 wrote them, since texus2
+// computes them in floating point, so that they could differ between
+// compilers and processors. With CSIM_UPDATE_GOLDEN set, the test compresses
+// the textures again and writes them and the golden image.
+TEST_F(GlideCsim, CompressesSampleTexturesLikeTheGoldenImage)
+{
+  ASSERT_NO_FATAL_FAILURE(openWindow());
+  setupTexturedTriangles();
+
+  const std::vector<std::pair<const char *, std::vector<unsigned int>>> textures = {
+      {"gradients", gradientsTexture()}, {"pattern", patternTexture()}};
+  const std::vector<std::pair<const char *, GrTextureFormat_t>> formats = {{"argb8888", kTexFmtArgb8888},
+                                                                {"fxt1", kTexFmtFxt1},
+                                                                {"dxt1", kTexFmtDxt1},
+                                                                {"dxt3", kTexFmtDxt3},
+                                                                {"dxt5", kTexFmtDxt5}};
+  // Through void (*)(), which GCC accepts for any function type.
+  const auto quantize = reinterpret_cast<TxImgQuantizeProc>(
+      reinterpret_cast<void (*)()>(grGetProcAddress(const_cast<char *>("txImgQuantize"))));
+  if (updatingGolden()) {
+    ASSERT_NE(quantize, nullptr) << "Glide has no texus2";
+  }
+
+  const CsimStats before = getStats();
+  grBufferClear(0xFF000000, 0, 0xFFFF);
+  FxU32 address = grTexMinAddress(GR_TMU0);
+  for (std::size_t i = 0; i < textures.size(); i++) {
+    for (std::size_t f = 0; f < formats.size(); f++) {
+      const std::string name = std::string("compressed_") + textures[i].first + "_" + formats[f].first;
+      SCOPED_TRACE(name);
+      const std::vector<unsigned int> &texels = textures[i].second;
+      std::vector<FxU8> data(reinterpret_cast<const FxU8 *>(texels.data()),
+                             reinterpret_cast<const FxU8 *>(texels.data() + texels.size()));
+      if (formats[f].second != kTexFmtArgb8888) {
+        const std::string path = kDataDir + "/" + name + ".bin";
+        if (updatingGolden()) {
+          std::vector<FxU8> compressed(data.size());
+          quantize(reinterpret_cast<char *>(compressed.data()), reinterpret_cast<char *>(data.data()),
+                   static_cast<int>(kSampleSide), static_cast<int>(kSampleSide), formats[f].second, 0);
+          GrTexInfo info = {GR_LOD_LOG2_64, GR_LOD_LOG2_64, GR_ASPECT_LOG2_1x1, formats[f].second, nullptr};
+          compressed.resize(grTexTextureMemRequired(GR_MIPMAPLEVELMASK_BOTH, &info));
+          ASSERT_TRUE(writeFile(path, compressed)) << "cannot write " << path;
+        }
+        ASSERT_TRUE(readFile(path, data)) << "cannot read " << path;
+      }
+
+      GrTexInfo info = {GR_LOD_LOG2_64, GR_LOD_LOG2_64, GR_ASPECT_LOG2_1x1, formats[f].second, data.data()};
+      ASSERT_EQ(data.size(), grTexTextureMemRequired(GR_MIPMAPLEVELMASK_BOTH, &info));
+      grTexDownloadMipMap(GR_TMU0, address, GR_MIPMAPLEVELMASK_BOTH, &info);
+      grTexSource(GR_TMU0, address, GR_MIPMAPLEVELMASK_BOTH, &info);
+      address += grTexTextureMemRequired(GR_MIPMAPLEVELMASK_BOTH, &info);
+
+      const auto side = static_cast<float>(kSampleSide);
+      const float x = side * static_cast<float>(f), y = 2 * side * static_cast<float>(i);
+      showTextureColor();
+      drawTexturedRect(x, y, x + side, y + side, 0.0f, 0.0f, 256.0f, 256.0f);
+      showTextureAlpha();
+      drawTexturedRect(x, y + side, x + side, y + 2 * side, 0.0f, 0.0f, 256.0f, 256.0f);
+    }
+  }
+  grBufferSwap(1);
+  grFinish();
+  const CsimStats after = getStats();
+  EXPECT_EQ(after.fifoErrors, before.fifoErrors);
+  EXPECT_EQ(after.unsimulated, before.unsimulated);
+
+  const SwappedImage image(0);
+  ASSERT_TRUE(image.valid());
+  const unsigned int width = kSampleSide * static_cast<unsigned int>(formats.size());
+  const unsigned int height = 2 * kSampleSide * static_cast<unsigned int>(textures.size());
+  std::vector<unsigned int> actual;
+  for (unsigned int y = 0; y < height; y++) {
+    for (unsigned int x = 0; x < width; x++) actual.push_back(image.at(x, y));
+  }
+
+  const std::string golden = kGoldenDir + "/compressed_textures.png";
+  if (updatingGolden()) {
+    EXPECT_TRUE(writePng(golden, width, height, actual)) << "cannot write " << golden;
+    return;
+  }
+  unsigned int goldenWidth = 0, goldenHeight = 0;
+  std::vector<unsigned int> expected;
+  ASSERT_TRUE(readPng(golden, goldenWidth, goldenHeight, expected))
+      << "cannot read " << golden << ", set CSIM_UPDATE_GOLDEN to write it";
+  ASSERT_EQ(goldenWidth, width);
+  ASSERT_EQ(goldenHeight, height);
+  unsigned int different = 0;
+  for (std::size_t i = 0; i < actual.size(); i++) different += (actual[i] != expected[i]);
+  if (different != 0) {
+    writePng("compressed_textures_actual.png", width, height, actual);
+    ADD_FAILURE() << different << " pixels differ from " << golden
+                  << ", the image is in compressed_textures_actual.png in the working directory";
+  }
 }
 
 // The boards can be anywhere in the address space of 64-bit programs, so

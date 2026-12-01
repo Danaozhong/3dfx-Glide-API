@@ -374,6 +374,9 @@ if (${EMBED_TEXUS2})
     target_link_libraries(${CMAKE_PROJECT_NAME} PUBLIC
         texus2
     )
+    # grGetProcAddress returns txImgQuantize, txMipQuantize and txPalToNcc,
+    # like the Makefiles build it with TEXUS2=1.
+    target_compile_definitions(glide_objects PRIVATE HAVE_TEXUS2)
 endif()
 
 #if(MSVC)
