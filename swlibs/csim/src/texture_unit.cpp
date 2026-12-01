@@ -2,6 +2,7 @@
 #include <cmath>
 
 #include "fixed_point.h"
+#include "texture_compression.h"
 #include "texture_unit.h"
 
 namespace csim {
@@ -108,6 +109,9 @@ TextureState TextureState::decode(const SstRegs &tmu)
   r.lodBias = signExtend((lod & SST_LODBIAS) >> SST_LODBIAS_SHIFT, 6) * 64;
   r.aspect = static_cast<int>((lod & SST_LOD_ASPECT) >> SST_LOD_ASPECT_SHIFT);
   r.sIsWider = (lod & SST_LOD_S_IS_WIDER) != 0;
+  r.trilinear = (tm & SST_TRILINEAR) != 0;
+  r.splitLevels = (lod & SST_LOD_TSPLIT) != 0;
+  r.oddLevels = (lod & SST_LOD_ODD) != 0;
 
   if (detail & SST_TFILTER_SEPARATE) {
     r.minBilinearRgb = (detail & SST_TMINFILTER_RGB) != 0;
@@ -120,6 +124,7 @@ TextureState TextureState::decode(const SstRegs &tmu)
   }
 
   r.format = fmt(tm & SST_TFORMAT);
+  r.compressed = (tm & SST_COMPRESSED_TEXTURES) != 0;
   r.base = SST_TEXTURE_UNMUNGE_ADDRESS(tmu.texBaseAddr);
   r.ncc1 = (tm & SST_TNCCSELECT) != 0;
 
@@ -143,10 +148,12 @@ TextureState TextureState::decode(const SstRegs &tmu)
              ((cm & SST_CM_TCA_LOCALSELECT) == SST_CM_TCA_LOCALSELECT_CK_A) ||
              ((cm & SST_CM_TCA_OTHERSELECT) == SST_CM_TCA_OTHERSELECT_CR_A);
   }
-  r.needsUnsimulated = (tm & (SST_TRILINEAR | SST_COMPRESSED_TEXTURES | SST_TLODDITHER)) ||
-                       (lod & (SST_LOD_TSPLIT | SST_TMULTIBASEADDR | SST_TBIG)) ||
-                       (tmu.texBaseAddr & SST_TEXTURE_IS_TILED) || (r.format == fmt(SST_ARGB8332) - 1) ||
-                       chroma;
+  r.twoPixelsPerClock = (cm & SST_CM_ENABLE_TWO_PIXELS_PER_CLOCK) != 0;
+
+  const bool reservedFormat =
+      r.compressed ? (r.format > fmt(SST_DXT5)) : (r.format == fmt(SST_ARGB8332) - 1);
+  r.needsUnsimulated = (tm & SST_TLODDITHER) || (lod & (SST_TMULTIBASEADDR | SST_TBIG)) ||
+                       (tmu.texBaseAddr & SST_TEXTURE_IS_TILED) || reservedFormat || chroma;
   return r;
 }
 
@@ -169,7 +176,7 @@ void TextureUnit::beginTriangle()
 
   // A YIQ texel is 4 bits Y, 2 bits I and 2 bits Q. The table has 16 Y
   // bytes in 4 words, then 4 I and 4 Q words of 9-bit signed r, g, b.
-  if ((state_.format == fmt(SST_YIQ422)) || (state_.format == fmt(SST_AYIQ8422))) {
+  if (!state_.compressed && ((state_.format == fmt(SST_YIQ422)) || (state_.format == fmt(SST_AYIQ8422)))) {
     const volatile FxU32 *ncc = state_.ncc1 ? t.nccTable1 : t.nccTable0;
     for (int i = 0; i < 256; i++) {
       const int y = static_cast<int>((ncc[i >> 6] >> (8 * ((i >> 4) & 3))) & 0xFF);
@@ -185,32 +192,64 @@ void TextureUnit::beginTriangle()
   }
 }
 
+void TextureUnit::sides(int lod, int &width, int &height) const
+{
+  const int wide = std::max(1, (1 << kLod0Log2) >> lod);
+  const int narrow = std::max(1, ((1 << kLod0Log2) >> state_.aspect) >> lod);
+  width = state_.sIsWider ? wide : narrow;
+  height = state_.sIsWider ? narrow : wide;
+}
+
+FxU32 TextureUnit::levelBytes(int lod) const
+{
+  int width, height;
+  sides(lod, width, height);
+  if (state_.compressed) {
+    const int blockWidth = compressedBlockWidth(static_cast<CompressedFormat>(state_.format));
+    const int blocks = ((width + blockWidth - 1) / blockWidth) *
+                       ((height + kCompressedBlockHeight - 1) / kCompressedBlockHeight);
+    return static_cast<FxU32>(blocks) * kCompressedBlockBytes;
+  }
+  return static_cast<FxU32>(width * height) * bytesPerTexel(state_.format);
+}
+
 TextureUnit::Level TextureUnit::level(int lod) const
 {
-  auto sides = [&](int l, int &width, int &height) {
-    const int wide = std::max(1, (1 << kLod0Log2) >> l);
-    const int narrow = std::max(1, ((1 << kLod0Log2) >> state_.aspect) >> l);
-    width = state_.sIsWider ? wide : narrow;
-    height = state_.sIsWider ? narrow : wide;
-  };
-
-  FxU32 texels = 0;
-  for (int l = 0; l < lod; l++) {
-    int width, height;
-    sides(l, width, height);
-    texels += static_cast<FxU32>(width * height);
-  }
+  const int step = state_.splitLevels ? 2 : 1;
+  FxU32 offset = 0;
+  for (int l = state_.splitLevels ? (lod & 1) : 0; l < lod; l += step) offset += levelBytes(l);
   Level result;
   sides(lod, result.width, result.height);
-  result.address = state_.base + texels * bytesPerTexel(state_.format);
+  result.address = state_.base + offset;
   return result;
+}
+
+void TextureUnit::compressedTexel(const Level &level, int col, int row, FxU8 out[4]) const
+{
+  const auto format = static_cast<CompressedFormat>(state_.format);
+  const int blockWidth = compressedBlockWidth(format);
+  const int blocksPerRow = (level.width + blockWidth - 1) / blockWidth;
+  const FxU32 addr =
+      level.address + static_cast<FxU32>((row / kCompressedBlockHeight) * blocksPerRow + col / blockWidth) *
+                          kCompressedBlockBytes;
+
+  FxU8 block[kCompressedBlockBytes] = {};
+  if ((addr < context_.fbSize) && (context_.fbSize - addr >= kCompressedBlockBytes)) {
+    std::copy_n(context_.frameBuffer() + addr, kCompressedBlockBytes, block);
+  }
+  decodeCompressedTexel(format, block, col % blockWidth, row % kCompressedBlockHeight, out);
 }
 
 void TextureUnit::texel(const Level &level, FxI64 s, FxI64 t, FxU8 out[4]) const
 {
-  const FxU32 bytes = bytesPerTexel(state_.format);
   const int col = wrapCoordinate(s, level.width, state_.clampS, state_.mirrorS);
   const int row = wrapCoordinate(t, level.height, state_.clampT, state_.mirrorT);
+  if (state_.compressed) {
+    compressedTexel(level, col, row, out);
+    return;
+  }
+
+  const FxU32 bytes = bytesPerTexel(state_.format);
   const FxU32 addr = level.address + static_cast<FxU32>(row * level.width + col) * bytes;
 
   FxU32 raw = 0;
@@ -335,8 +374,12 @@ void TextureUnit::shade(const TexCoords &coords, const FxU8 iterated[4], const F
   lod += state_.lodBias;
   const bool magnify = lod < state_.lodMin;
   const int clamped = std::min(std::max(lod, state_.lodMin), state_.lodMax);
-  const int lodLevel = clamped >> 8;
-  const auto lodFrac = static_cast<FxU8>(clamped & 0xFF);
+  int lodLevel = clamped >> 8;
+  auto lodFrac = static_cast<FxU8>(clamped & 0xFF);
+  if (state_.trilinear && (lodLevel & 1)) lodFrac ^= 0xFF;
+  if ((state_.trilinear || state_.splitLevels) && ((lodLevel & 1) != static_cast<int>(state_.oddLevels))) {
+    lodLevel = std::min(lodLevel + 1, kLod0Log2);
+  }
   const auto detail = static_cast<FxU8>(std::clamp(
       (state_.detailBias - (lod >> 6)) * (1 << state_.detailScale), 0, state_.detailMax));
 

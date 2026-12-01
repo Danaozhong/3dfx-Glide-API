@@ -159,18 +159,22 @@ void Rasterizer::setupTriangle(const RenderState &state, ZIterator &z)
   p.b = s.b;
   p.a = s.a;
   p.z64 = z.start;
-  SstRegs &t = context_.tmu(0);
-  p.tmu0.s = t.s;
-  p.tmu0.t = t.t;
-  p.tmu0.w = t.w;
+  for (int i = 0; i < kNumTmus; i++) {
+    SstRegs &t = context_.tmu(i);
+    TexCoords &c = p.tmu[i];
+    c.s = t.s;
+    c.t = t.t;
+    c.w = t.w;
+    if (s.fbzColorPath & SST_PARMADJUST) {
+      c.s += adjustTexture(t.dsdx, t.dsdy, dx, dy);
+      c.t += adjustTexture(t.dtdx, t.dtdy, dx, dy);
+      c.w += adjustTexture(t.dwdx, t.dwdy, dx, dy);
+      t.s = static_cast<FxI32>(c.s);
+      t.t = static_cast<FxI32>(c.t);
+      t.w = static_cast<FxI32>(c.w);
+    }
+  }
   if (s.fbzColorPath & SST_PARMADJUST) {
-    p.tmu0.s += adjustTexture(t.dsdx, t.dsdy, dx, dy);
-    p.tmu0.t += adjustTexture(t.dtdx, t.dtdy, dx, dy);
-    p.tmu0.w += adjustTexture(t.dwdx, t.dwdy, dx, dy);
-    t.s = static_cast<FxI32>(p.tmu0.s);
-    t.t = static_cast<FxI32>(p.tmu0.t);
-    t.w = static_cast<FxI32>(p.tmu0.w);
-
     p.r += adjust(s.drdx, s.drdy, dx, dy);
     p.g += adjust(s.dgdx, s.dgdy, dx, dy);
     p.b += adjust(s.dbdx, s.dbdy, dx, dy);
@@ -208,9 +212,12 @@ void Rasterizer::triangle(const RenderState &state, ZIterator &z)
   setupTriangle(state, z);
   if (state.texture) {
     tmu0_.beginTriangle();
-    // TMU1 passes 0 on unless it is active.
-    textureUnsimulated_ = tmu0_.needsUnsimulated() ||
-                          (tmu0_.usesOther() && SST_TMU_ACTIVE(context_.tmu(1).textureMode));
+    // TMU1 passes 0 on unless it is active. With two pixels per clock it
+    // textures pixels of its own.
+    tmu1Chained_ = tmu0_.usesOther() && !tmu0_.twoPixelsPerClock() &&
+                   SST_TMU_ACTIVE(context_.tmu(1).textureMode);
+    if (tmu1Chained_) tmu1_.beginTriangle();
+    textureUnsimulated_ = tmu0_.needsUnsimulated() || (tmu1Chained_ && tmu1_.needsUnsimulated());
   }
 
   SstRegs &s = context_.sst();
@@ -252,7 +259,6 @@ void Rasterizer::span(int y, const Edge &edge1, const RenderState &state)
 
   const FxI32 drdx = s.drdx, dgdx = s.dgdx, dbdx = s.dbdx, dadx = s.dadx;
   const FxI32 drdy = s.drdy, dgdy = s.dgdy, dbdy = s.dbdy, dady = s.dady;
-  const SstRegs &t = context_.tmu(0);
   const int dy = y - start_.y;
 
   for (int x = xStart; x < xEnd; x++) {
@@ -274,15 +280,21 @@ void Rasterizer::span(int y, const Edge &edge1, const RenderState &state)
     f.a = iterate(start_.a, dadx, dady, dx, dy);
     f.z64 = iterateZ(start_.z64, dzdx_, dzdy_, dx, dy);
     if (state.texture) {
-      f.tmu0.s = iterateTexture(start_.tmu0.s, t.dsdx, t.dsdy, dx, dy);
-      f.tmu0.t = iterateTexture(start_.tmu0.t, t.dtdx, t.dtdy, dx, dy);
-      f.tmu0.w = iterateTexture(start_.tmu0.w, t.dwdx, t.dwdy, dx, dy);
+      const int tmus = tmu1Chained_ ? 2 : 1;
+      for (int i = 0; i < tmus; i++) {
+        const SstRegs &t = context_.tmu(i);
+        f.tmu[i].s = iterateTexture(start_.tmu[i].s, t.dsdx, t.dsdy, dx, dy);
+        f.tmu[i].t = iterateTexture(start_.tmu[i].t, t.dtdx, t.dtdy, dx, dy);
+        f.tmu[i].w = iterateTexture(start_.tmu[i].w, t.dwdx, t.dwdy, dx, dy);
+      }
       const FxU8 iterated[4] = {clampIterator(f.r, state.clampIterators),
                                 clampIterator(f.g, state.clampIterators),
                                 clampIterator(f.b, state.clampIterators),
                                 clampIterator(f.a, state.clampIterators)};
-      constexpr FxU8 kTmu1Color[4] = {};
-      tmu0_.shade(f.tmu0, iterated, kTmu1Color, f.texture);
+      constexpr FxU8 kNoUpstream[4] = {};
+      FxU8 tmu1Color[4] = {};
+      if (tmu1Chained_) tmu1_.shade(f.tmu[1], iterated, kNoUpstream, tmu1Color);
+      tmu0_.shade(f.tmu[0], iterated, tmu1Color, f.texture);
     }
     fbiPixelPipeline_.shade(f, state);
   }

@@ -6,6 +6,7 @@
 #ifndef CSIM_FRAGMENT_H
 #define CSIM_FRAGMENT_H
 
+#include "chip_context.h"
 #include "glide_headers.h"
 
 namespace csim {
@@ -29,7 +30,7 @@ struct Fragment {
   FxI32 b = 0;  ///< Blue, 12.12 with SST_RGBA_SIZE bits.
   FxI32 a = 0;  ///< Alpha, 12.12 with SST_RGBA_SIZE bits.
   FxI64 z64 = 0;  ///< Z, 4.24.20 in 32bpp and 4.16.28 in 16bpp.
-  TexCoords tmu0;  ///< Texture coordinates of TMU0.
+  TexCoords tmu[kNumTmus];  ///< Texture coordinates of the TMUs.
   FxU8 texture[4] = {};  ///< The color the TMUs deliver, r, g, b, a.
 };
 

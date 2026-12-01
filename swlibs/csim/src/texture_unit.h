@@ -8,6 +8,14 @@
  * the sizes of all larger levels, counted from the level whose larger side
  * is 256 texels; L is the LOD, 0 for that level. The texture coordinates
  * are in texels of that level too, for both sides.
+ *
+ * With SST_LOD_TSPLIT the TMU has only the even or, with SST_LOD_ODD, the
+ * odd levels, and the sizes of the others are not counted. Trilinear
+ * filtering blends the levels of the LOD and the next one with the LOD
+ * fraction: each TMU samples the one of the two it has, and in the texture
+ * combine units the LOD fraction is inverted for odd LODs. So, whichever
+ * TMU has which levels, a factor of LOD fraction weights the odd level and
+ * 1 - LOD fraction the even level.
  */
 #ifndef CSIM_TEXTURE_UNIT_H
 #define CSIM_TEXTURE_UNIT_H
@@ -47,6 +55,9 @@ struct TextureState {
   int lodBias = 0;  ///< Added to the LOD.
   int aspect = 0;   ///< Log2 of the ratio of the sides.
   bool sIsWider = false;
+  bool trilinear = false;    ///< Sample the next level for LODs of the other parity.
+  bool splitLevels = false;  ///< Only the levels of one parity are in memory (SST_LOD_TSPLIT).
+  bool oddLevels = false;    ///< The TMU has the odd levels (SST_LOD_ODD).
   /// @}
 
   /**
@@ -59,9 +70,10 @@ struct TextureState {
   bool magBilinearAlpha = false;
   /// @}
 
-  FxU32 format = 0;   ///< SST_TFORMAT, shifted down.
-  FxU32 base = 0;     ///< Frame buffer address of LOD 0.
-  bool ncc1 = false;  ///< Decode YIQ texels with nccTable1 instead of nccTable0.
+  FxU32 format = 0;         ///< SST_TFORMAT, shifted down.
+  bool compressed = false;  ///< @ref format is a CompressedFormat.
+  FxU32 base = 0;           ///< Frame buffer address of LOD 0.
+  bool ncc1 = false;        ///< Decode YIQ texels with nccTable1 instead of nccTable0.
 
   /**
    * @name Detail factor: (detailBias - LOD) << detailScale, at most detailMax
@@ -81,8 +93,12 @@ struct TextureState {
   bool usesOther = true;        ///< The combine units use the color of the upstream TMU.
   /// @}
 
-  /// Compressed, tiled, big (> 256) or multi-base textures, trilinear
-  /// filtering, LOD dither or chroma key and range inputs.
+  /// The TMUs texture a pixel each, with the same state, instead of one
+  /// after the other (SST_CM_ENABLE_TWO_PIXELS_PER_CLOCK).
+  bool twoPixelsPerClock = false;
+
+  /// Tiled, big (> 256) or multi-base textures, reserved formats, LOD
+  /// dither or chroma key and range inputs.
   bool needsUnsimulated = false;
 };
 
@@ -111,6 +127,8 @@ public:
   bool needsUnsimulated() const { return state_.needsUnsimulated; }
   /// @brief True if the texture combine uses the color of the upstream TMU.
   bool usesOther() const { return state_.usesOther; }
+  /// @brief True if the TMUs texture a pixel each instead of one after the other.
+  bool twoPixelsPerClock() const { return state_.twoPixelsPerClock; }
 
   /**
    * @brief Textures a pixel.
@@ -130,10 +148,30 @@ private:
   };
 
   /**
+   * @brief The size of a mipmap level in texels.
+   * @param[in] lod The level.
+   * @param[out] width Its width.
+   * @param[out] height Its height.
+   */
+  void sides(int lod, int &width, int &height) const;
+  /**
+   * @brief Bytes of a mipmap level in memory.
+   * @param[in] lod The level.
+   */
+  FxU32 levelBytes(int lod) const;
+  /**
    * @brief The address and size of a mipmap level.
    * @param[in] lod The level.
    */
   Level level(int lod) const;
+  /**
+   * @brief Reads and decodes a texel of a compressed texture.
+   * @param[in] level The mipmap level.
+   * @param[in] col Column of the texel in the level.
+   * @param[in] row Row of the texel in the level.
+   * @param[out] out The texel as r, g, b, a.
+   */
+  void compressedTexel(const Level &level, int col, int row, FxU8 out[4]) const;
   /**
    * @brief Reads and decodes a texel, applying the wrap, clamp or mirror
    * mode to its coordinates.

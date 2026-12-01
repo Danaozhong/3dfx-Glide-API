@@ -41,10 +41,12 @@ public:
   /**
    * @param[in] context The registers and statistics of the chip.
    * @param[in,out] tmu0 Textures the pixels.
+   * @param[in,out] tmu1 Textures the pixels before TMU0, which combines its
+   * color with that of TMU1.
    * @param[in,out] fbiPixelPipeline Receives the pixels.
    */
-  Rasterizer(const ChipContext &context, TextureUnit &tmu0, FbiPixelPipeline &fbiPixelPipeline)
-      : context_(context), tmu0_(tmu0), fbiPixelPipeline_(fbiPixelPipeline)
+  Rasterizer(const ChipContext &context, TextureUnit &tmu0, TextureUnit &tmu1, FbiPixelPipeline &fbiPixelPipeline)
+      : context_(context), tmu0_(tmu0), tmu1_(tmu1), fbiPixelPipeline_(fbiPixelPipeline)
   {
   }
 
@@ -95,6 +97,7 @@ private:
 
   const ChipContext &context_;
   TextureUnit &tmu0_;
+  TextureUnit &tmu1_;
   FbiPixelPipeline &fbiPixelPipeline_;
 
   Edge edge0_;      ///< Major edge, A to C.
@@ -102,6 +105,7 @@ private:
   Fragment start_;  ///< Parameters at the pixel of vertex A.
   FxI64 dzdx_ = 0, dzdy_ = 0;
   bool textureUnsimulated_ = false;  ///< The texturing of the triangle is not fully simulated.
+  bool tmu1Chained_ = false;         ///< TMU0 combines the color of TMU1; else it gets 0.
 };
 
 }  // namespace csim
