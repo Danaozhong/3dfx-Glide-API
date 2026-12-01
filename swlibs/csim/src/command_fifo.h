@@ -3,10 +3,10 @@
  * @brief Command FIFO: decodes the packets that Glide writes into the FIFO
  * in the frame buffer.
  */
-#ifndef CSIM_COMMAND_FIFO_HPP
-#define CSIM_COMMAND_FIFO_HPP
+#ifndef CSIM_COMMAND_FIFO_H
+#define CSIM_COMMAND_FIFO_H
 
-#include "chip_context.hpp"
+#include "chip_context.h"
 
 namespace csim {
 
@@ -164,4 +164,4 @@ private:
 
 }  // namespace csim
 
-#endif  // CSIM_COMMAND_FIFO_HPP
+#endif  // CSIM_COMMAND_FIFO_H

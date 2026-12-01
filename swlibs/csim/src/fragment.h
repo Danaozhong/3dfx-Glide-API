@@ -3,10 +3,10 @@
  * @brief A pixel of a triangle, from the rasterizer to the frame buffer
  * interface.
  */
-#ifndef CSIM_FRAGMENT_HPP
-#define CSIM_FRAGMENT_HPP
+#ifndef CSIM_FRAGMENT_H
+#define CSIM_FRAGMENT_H
 
-#include "glide.hpp"
+#include "glide_headers.h"
 
 namespace csim {
 
@@ -35,4 +35,4 @@ struct Fragment {
 
 }  // namespace csim
 
-#endif  // CSIM_FRAGMENT_HPP
+#endif  // CSIM_FRAGMENT_H

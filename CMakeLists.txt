@@ -89,6 +89,7 @@ add_subdirectory(swlibs)
 add_subdirectory(glide3x)
 
 add_subdirectory(examples)
+add_subdirectory(tools/memtest)
 
 if(GLIDE_BUILD_TESTS)
     add_subdirectory(tests)

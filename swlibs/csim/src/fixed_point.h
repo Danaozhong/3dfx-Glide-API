@@ -4,10 +4,10 @@
  *
  * The formats of the registers are in h3defs.h (SST_XY_*, SST_RGBA_*, ...).
  */
-#ifndef CSIM_FIXED_POINT_HPP
-#define CSIM_FIXED_POINT_HPP
+#ifndef CSIM_FIXED_POINT_H
+#define CSIM_FIXED_POINT_H
 
-#include "glide.hpp"
+#include "glide_headers.h"
 
 namespace csim {
 
@@ -104,4 +104,4 @@ constexpr FxU8 clampIterator(FxI32 value, bool clamp)
 
 }  // namespace csim
 
-#endif  // CSIM_FIXED_POINT_HPP
+#endif  // CSIM_FIXED_POINT_H

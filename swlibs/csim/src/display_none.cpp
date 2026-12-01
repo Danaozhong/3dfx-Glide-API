@@ -1,4 +1,4 @@
-#include "display.hpp"
+#include "display.h"
 
 namespace csim {
 

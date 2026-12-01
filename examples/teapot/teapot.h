@@ -1,6 +1,6 @@
 // The Utah teapot as a triangle mesh, tessellated from its Bezier patches.
-#ifndef CSIM_TEAPOT_TEAPOT_HPP
-#define CSIM_TEAPOT_TEAPOT_HPP
+#ifndef CSIM_TEAPOT_TEAPOT_H
+#define CSIM_TEAPOT_TEAPOT_H
 
 #include <vector>
 
@@ -30,4 +30,4 @@ Mesh tessellate(int subdivisions);
 
 }  // namespace teapot
 
-#endif  // CSIM_TEAPOT_TEAPOT_HPP
+#endif  // CSIM_TEAPOT_TEAPOT_H

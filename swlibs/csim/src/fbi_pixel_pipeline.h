@@ -5,13 +5,13 @@
  * Color selection, chroma key, color combine, alpha and depth test, dither
  * and the write through the write masks.
  */
-#ifndef CSIM_FBI_PIXEL_PIPELINE_HPP
-#define CSIM_FBI_PIXEL_PIPELINE_HPP
+#ifndef CSIM_FBI_PIXEL_PIPELINE_H
+#define CSIM_FBI_PIXEL_PIPELINE_H
 
-#include "chip_context.hpp"
-#include "fragment.hpp"
-#include "frame_buffer.hpp"
-#include "render_state.hpp"
+#include "chip_context.h"
+#include "fragment.h"
+#include "frame_buffer.h"
+#include "render_state.h"
 
 namespace csim {
 
@@ -89,4 +89,4 @@ private:
 
 }  // namespace csim
 
-#endif  // CSIM_FBI_PIXEL_PIPELINE_HPP
+#endif  // CSIM_FBI_PIXEL_PIPELINE_H

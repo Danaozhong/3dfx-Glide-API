@@ -1,4 +1,4 @@
-#include "teapot.hpp"
+#include "teapot.h"
 
 #include <cmath>
 

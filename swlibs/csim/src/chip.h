@@ -2,10 +2,10 @@
  * @file
  * @brief The 3D part of a simulated Napalm chip, which renders Gouraud
  * shaded and textured triangles into the frame buffer of a board (see
- * board.hpp).
+ * board.h).
  *
  * The chip is a pipeline of units, in the layout of the 3dfx chip simulator
- * and with its fixed point formats (fixed_point.hpp):
+ * and with its fixed point formats (fixed_point.h):
  *
  * | Source                 | Unit                                                 |
  * |------------------------|------------------------------------------------------|
@@ -20,7 +20,7 @@
  * | lfb.cpp                | Chip: 3D LFB writes in the formats of lfbMode        |
  *
  * The units get the mode registers decoded once per command, as a
- * RenderState (render_state.hpp), and pass pixels on as Fragments.
+ * RenderState (render_state.h), and pass pixels on as Fragments.
  *
  * Only TMU0 textures; TMU1 is assumed to pass on 0. Not simulated are also
  * compressed, tiled and big textures, trilinear filtering, LOD dither, fog,
@@ -29,16 +29,16 @@
  * and drawn without it. 3D LFB writes through the pixel pipeline are
  * dithered and masked, but not combined or tested.
  */
-#ifndef CSIM_CHIP_HPP
-#define CSIM_CHIP_HPP
+#ifndef CSIM_CHIP_H
+#define CSIM_CHIP_H
 
-#include "chip_context.hpp"
-#include "command_fifo.hpp"
-#include "fbi_pixel_pipeline.hpp"
-#include "frame_buffer.hpp"
-#include "rasterization.hpp"
-#include "texture_unit.hpp"
-#include "triangle_setup.hpp"
+#include "chip_context.h"
+#include "command_fifo.h"
+#include "fbi_pixel_pipeline.h"
+#include "frame_buffer.h"
+#include "rasterization.h"
+#include "texture_unit.h"
+#include "triangle_setup.h"
 
 namespace csim {
 
@@ -159,4 +159,4 @@ private:
 
 }  // namespace csim
 
-#endif  // CSIM_CHIP_HPP
+#endif  // CSIM_CHIP_H

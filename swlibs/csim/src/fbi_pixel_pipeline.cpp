@@ -1,6 +1,6 @@
-#include "color_combine.hpp"
-#include "fixed_point.hpp"
-#include "fbi_pixel_pipeline.hpp"
+#include "color_combine.h"
+#include "fixed_point.h"
+#include "fbi_pixel_pipeline.h"
 
 namespace csim {
 

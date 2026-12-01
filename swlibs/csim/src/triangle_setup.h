@@ -3,11 +3,11 @@
  * @brief Setup unit (TSU): turns the float vertices of the sV* registers
  * into the start values and gradients of a triangle.
  */
-#ifndef CSIM_TRIANGLE_SETUP_HPP
-#define CSIM_TRIANGLE_SETUP_HPP
+#ifndef CSIM_TRIANGLE_SETUP_H
+#define CSIM_TRIANGLE_SETUP_H
 
-#include "chip_context.hpp"
-#include "rasterization.hpp"
+#include "chip_context.h"
+#include "rasterization.h"
 
 namespace csim {
 
@@ -58,4 +58,4 @@ private:
 
 }  // namespace csim
 
-#endif  // CSIM_TRIANGLE_SETUP_HPP
+#endif  // CSIM_TRIANGLE_SETUP_H
