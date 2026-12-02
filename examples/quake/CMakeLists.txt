@@ -13,10 +13,25 @@ add_executable(quake main.cpp)
 target_link_libraries(quake PRIVATE quake_scene example_common)
 target_compile_definitions(quake PRIVATE QUAKE_DATA_DIR="${QUAKE_DATA_DIR}")
 
+# The tearing of an SLI board without vsync, which needs the video beam of
+# the simulator, see sli_tearing.cpp.
+if(BUILD_HAL_CSIM)
+    add_executable(quake_sli sli_tearing.cpp)
+    target_link_libraries(quake_sli PRIVATE quake_scene example_common)
+    target_compile_definitions(quake_sli PRIVATE QUAKE_DATA_DIR="${QUAKE_DATA_DIR}")
+    target_include_directories(quake_sli PRIVATE ${CMAKE_SOURCE_DIR}/swlibs/csim/include)
+    find_package(Threads REQUIRED)
+    target_link_libraries(quake_sli PRIVATE Threads::Threads)
+endif()
+
 # The Glide DLL has to be next to the program on Windows.
 if(WIN32)
-    add_custom_command(TARGET quake POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                $<TARGET_FILE:${CMAKE_PROJECT_NAME}> $<TARGET_FILE_DIR:quake>
-        VERBATIM)
+    foreach(program quake quake_sli)
+        if(TARGET ${program})
+            add_custom_command(TARGET ${program} POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                        $<TARGET_FILE:${CMAKE_PROJECT_NAME}> $<TARGET_FILE_DIR:${program}>
+                VERBATIM)
+        endif()
+    endforeach()
 endif()

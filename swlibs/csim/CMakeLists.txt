@@ -20,6 +20,7 @@ add_library(csim STATIC
     src/texture_compression.cpp
     src/texture_unit.cpp
     src/triangle_setup.cpp
+    src/video.cpp
 )
 target_compile_features(csim PRIVATE cxx_std_17)
 set_target_properties(csim PROPERTIES CXX_EXTENSIONS OFF)
@@ -32,7 +33,9 @@ target_include_directories(csim PUBLIC include)
 target_include_directories(csim PRIVATE
     ${CMAKE_SOURCE_DIR}/glide3x/h5/incsrc
 )
-target_link_libraries(csim PRIVATE glide_common fxmisc pcilib)
+# Each chip, and the beam of the video unit, runs in a thread of its own.
+find_package(Threads REQUIRED)
+target_link_libraries(csim PRIVATE glide_common fxmisc pcilib Threads::Threads)
 target_compile_definitions(csim PRIVATE
     CSIM_BUILD
     HAL_CSIM=1

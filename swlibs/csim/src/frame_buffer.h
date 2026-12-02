@@ -3,8 +3,9 @@
  * @brief The frame buffer memory of a chip: pixels of linear and tiled
  * buffers, and the images shown by swapbufferCMD.
  *
- * If the environment variable CSIM_DUMP is set, every swapped image is also
- * written to "<CSIM_DUMP><n>.ppm", n counting from 0.
+ * With SLI, the memory of a chip holds only its own rows (see Sli), and the
+ * other rows of its images are black. The video unit (video.h) puts the
+ * images of the chips of a board together.
  */
 #ifndef CSIM_FRAME_BUFFER_H
 #define CSIM_FRAME_BUFFER_H
@@ -48,6 +49,17 @@ public:
   void storeBytes(FxU32 fbOffset, FxU32 data, FxU32 byteMask);
 
   /**
+   * @brief Reads a row of a color buffer as 0xAARRGGBB.
+   * @param[in] buffer The color buffer.
+   * @param[in] format Pixel format of @p buffer.
+   * @param[in] y The row.
+   * @param[in] width Pixels to read.
+   * @param[out] pixels Receives @p width pixels.
+   */
+  void readRow(const BufferLayout &buffer, PixelFormat format, int y, FxU32 width,
+               unsigned int *pixels) const;
+
+  /**
    * @brief Takes an image from a color buffer as the visible one,
    * converting it to 0xAARRGGBB.
    * @param[in] buffer The color buffer.
@@ -77,11 +89,8 @@ private:
    * @return False if the pixel is outside of the memory or misaligned.
    */
   bool pixelAddress(const BufferLayout &buffer, int x, int y, FxU32 &addr) const;
-  /// @brief Writes the image as PPM file if CSIM_DUMP is set.
-  void dumpImage() const;
 
   const ChipContext &context_;
-  FxU32 swapCount_ = 0;  ///< Images captured so far, numbers the dumps.
   FxU32 imageWidth_ = 0;
   FxU32 imageHeight_ = 0;
   std::vector<unsigned int> image_;  ///< The type of CsimImage::pixels, FxU32 is long on Windows.

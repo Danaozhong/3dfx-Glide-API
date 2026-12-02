@@ -20,7 +20,10 @@ extern "C" {
 #define CSIM_API
 #endif
 
-/** @brief Statistics accumulated since the first board was created. */
+/** @brief Statistics accumulated since the first board was created.
+**
+** The chips of an SLI board count fastFills, swaps and fifoWraps once for
+** the board, fifoErrors and unsimulated for each chip. */
 typedef struct CsimStats_s {
   unsigned int boardsMapped;    /**< Boards created by csimInit/fxHalMapBoard.  */
   unsigned int fifoInits;       /**< Calls to fxHalInitCmdFifo.                 */
@@ -37,7 +40,8 @@ typedef struct CsimStats_s {
 } CsimStats;
 
 /**
-** @brief Copies the statistics accumulated since the first board was created.
+** @brief Copies the statistics accumulated since the first board was created,
+** after the chips executed all commands.
 ** @param[out] stats Receives the statistics. Ignored if NULL.
 */
 CSIM_API void csimGetStats(CsimStats *stats);
@@ -54,12 +58,47 @@ typedef struct CsimImage_s {
 } CsimImage;
 
 /**
-** @brief Gets the image shown by the last swap of @p board.
+** @brief Gets the image shown by the last swap of @p board, after the chips
+** executed all commands.
+**
+** @p board is the index of a chip, see csimSetChipCount. For the master
+** chip of an SLI board, the image is the one of the board: each scanline
+** comes from the chip that rendered it, at the same swap. For the other
+** chips, it holds only the scanlines of the chip, the others are black.
+**
 ** @param[in] board Index of the board.
 ** @param[out] image Receives the image.
 ** @return Nonzero, with @p image filled, if the board has swapped at least once.
 */
 CSIM_API int csimGetSwappedImage(unsigned int board, CsimImage *image);
+
+/**
+** @brief A frame that the video unit of a board scanned out, see
+** CSIM_REFRESH in csim.h.
+**
+** Each line comes from the image of the last swap of a chip at the time the
+** beam was on it. Without vsync, the chips of an SLI board swap at slightly
+** different times, so lines next to each other can show different frames.
+*/
+typedef struct CsimScannedFrame_s {
+  unsigned int number; /**< Frames scanned out before this one. */
+  unsigned int width;
+  unsigned int height;
+  const unsigned int *pixels;    /**< 0xAARRGGBB, top row first.                    */
+  const unsigned int *lineSwaps; /**< For each line, swaps of its chip up to the one
+                                      that showed it; 0 if it had not swapped.      */
+  const unsigned int *lineChips; /**< For each line, the chip it came from.         */
+} CsimScannedFrame;
+
+/**
+** @brief Copies the last frame that the video unit of @p board scanned out.
+** @param[in] board Index of the master chip of the board.
+** @param[out] frame Receives the frame. It points to memory of the
+** simulator, valid until the next call.
+** @return Nonzero, with @p frame filled, if CSIM_REFRESH is set and the beam
+** finished a frame.
+*/
+CSIM_API int csimGetScannedFrame(unsigned int board, CsimScannedFrame *frame);
 
 /**
 ** @brief Whether the window that shows the swapped images is open.

@@ -56,6 +56,9 @@ bool displayOpen();
 // program responsive on Windows.
 void showFrame();
 
+// Writes 0xAARRGGBB pixels, top row first, to an RGB PNG file.
+bool writePng(const std::string &name, const unsigned int *pixels, int width, int height);
+
 // Writes the back buffer, RGB 565, to <prefix><frame>.png, with the frame
 // number in 3 digits. Call it before showFrame: the simulator does not read
 // the front buffer back.

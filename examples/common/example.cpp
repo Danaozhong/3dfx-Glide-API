@@ -49,18 +49,19 @@ void chunk(std::vector<unsigned char> &out, const char *type, const std::vector<
   put32(out, crc32(body.data(), body.size()));
 }
 
-// An RGB PNG of RGB565 pixels, with uncompressed deflate blocks.
-bool writePng(const std::string &name, const std::vector<FxU16> &pixels, int width, int height)
+}  // namespace
+
+// An RGB PNG, with uncompressed deflate blocks.
+bool writePng(const std::string &name, const unsigned int *pixels, int width, int height)
 {
   std::vector<unsigned char> raw;
   for (int y = 0; y < height; y++) {
     raw.push_back(0);  // no filter
     for (int x = 0; x < width; x++) {
       const unsigned int p = pixels[static_cast<std::size_t>(y) * static_cast<std::size_t>(width) + static_cast<std::size_t>(x)];
-      const unsigned int r = (p >> 11) & 0x1F, g = (p >> 5) & 0x3F, b = p & 0x1F;
-      raw.push_back(static_cast<unsigned char>((r << 3) | (r >> 2)));
-      raw.push_back(static_cast<unsigned char>((g << 2) | (g >> 4)));
-      raw.push_back(static_cast<unsigned char>((b << 3) | (b >> 2)));
+      raw.push_back(static_cast<unsigned char>(p >> 16));
+      raw.push_back(static_cast<unsigned char>(p >> 8));
+      raw.push_back(static_cast<unsigned char>(p));
     }
   }
 
@@ -100,8 +101,6 @@ bool writePng(const std::string &name, const std::vector<FxU16> &pixels, int wid
   const bool ok = std::fwrite(png.data(), 1, png.size(), file) == png.size();
   return (std::fclose(file) == 0) && ok;
 }
-
-}  // namespace
 
 Window::Window(const char *title, int width, int height)
 {
@@ -197,9 +196,16 @@ bool saveFrame(const std::string &prefix, int frame, int width, int height)
   const std::string name = prefix + number + ".png";
 
   std::vector<FxU16> pixels(static_cast<std::size_t>(width) * static_cast<std::size_t>(height));
-  const bool ok = (grLfbReadRegion(GR_BUFFER_BACKBUFFER, 0, 0, static_cast<FxU32>(width), static_cast<FxU32>(height),
-                                   static_cast<FxU32>(width) * sizeof(FxU16), pixels.data()) != FXFALSE) &&
-                  writePng(name, pixels, width, height);
+  bool ok = grLfbReadRegion(GR_BUFFER_BACKBUFFER, 0, 0, static_cast<FxU32>(width), static_cast<FxU32>(height),
+                            static_cast<FxU32>(width) * sizeof(FxU16), pixels.data()) != FXFALSE;
+  if (ok) {
+    std::vector<unsigned int> argb(pixels.size());
+    for (std::size_t i = 0; i < pixels.size(); i++) {
+      const unsigned int r = (pixels[i] >> 11) & 0x1F, g = (pixels[i] >> 5) & 0x3F, b = pixels[i] & 0x1F;
+      argb[i] = 0xFF000000 | (((r << 3) | (r >> 2)) << 16) | (((g << 2) | (g >> 4)) << 8) | ((b << 3) | (b >> 2));
+    }
+    ok = writePng(name, argb.data(), width, height);
+  }
   if (!ok) {
     std::fprintf(stderr, "could not write %s\n", name.c_str());
     return false;

@@ -61,7 +61,13 @@ The chip simulator displays the rendering output in a separate window. On Window
 
 The chip simulator is not a Glide emulator: it does not wrap the Glide calls to a different rendering API such as OpenGL. Instead, this simulator sits one level lower and simulates the 3dfx chip itself. The Glide API works exactly as it does with a real 3dfx video card. The chip simulator pretends to be a 3dfx device (`0x121A`), and is then initialized by the Glide API.
 
-The simulator is very slow, but speed was not the goal. Instead, `CSIM` was developed to replicate the real 3dfx hardware as accurately as possible. Although not implemented yet, it will include all the original features and quirks, such as T-Buffer effects, RGSS anti-aliasing, and SLI artifacts.
+The simulator is very slow, but speed was not the goal. Instead, `CSIM` was developed to replicate the real 3dfx hardware as accurately as possible, with the original features and quirks. SLI already works; T-Buffer effects and RGSS anti-aliasing are not implemented yet.
+
+### SLI
+
+![SLI tearing of two chips on the chip simulator](docs/csim_sli_tearing.png)
+
+Like a Voodoo5 5500, the simulated board can have several VSA-100 chips that render alternating bands of 16 scanlines: `FX_GLIDE_NUM_CHIPS` sets 1, 2 or 4 chips. Each chip runs in a thread of its own. With `CSIM_REFRESH=60`, the simulator scans the frames out line by line in real time. Without vsync, each chip shows its new frame from the line the beam is on, so the chips tear at different lines. `quake_sli` turns the camera quickly and records such frames. Above, the first chip (red bar on the left) switched to the new frame (bright) at line 32, the second chip (green) only at line 464; in between, the bands of the old and the new frame alternate. `CSIM_SLI_SYNC_SWAP=1` makes the chips swap together, which leaves a single tear line.
 
 ### LibreQuake
 

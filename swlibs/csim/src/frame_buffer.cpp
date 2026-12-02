@@ -1,9 +1,5 @@
-#include <cstdio>
-#include <cstdlib>
 #include <cstring>
-#include <string>
 
-#include "display.h"
 #include "frame_buffer.h"
 
 namespace csim {
@@ -69,6 +65,7 @@ FxU32 expand6(FxU32 v) { return (v << 2) | (v >> 4); }
 
 bool FrameBuffer::pixelAddress(const BufferLayout &buffer, int x, int y, FxU32 &addr) const
 {
+  y = context_.sli.memoryRow(y);
   if (buffer.tiled) {
     addr = tiledAddress(buffer.base, buffer.stride, buffer.depth, x, y);
   } else {
@@ -102,6 +99,27 @@ void FrameBuffer::storeBytes(FxU32 fbOffset, FxU32 data, FxU32 byteMask)
   }
 }
 
+void FrameBuffer::readRow(const BufferLayout &buffer, PixelFormat format, int y, FxU32 width,
+                          unsigned int *pixels) const
+{
+  for (FxU32 x = 0; x < width; x++) {
+    const FxU32 p = readPixel(buffer, static_cast<int>(x), y);
+    switch (format) {
+    case PixelFormat::Argb8888:
+      pixels[x] = p;
+      break;
+    case PixelFormat::Argb1555:
+      pixels[x] = ((p & 0x8000) ? 0xFF000000 : 0) | (expand5((p >> 10) & 0x1F) << 16) |
+                  (expand5((p >> 5) & 0x1F) << 8) | expand5(p & 0x1F);
+      break;
+    default:
+      pixels[x] = 0xFF000000 | (expand5((p >> 11) & 0x1F) << 16) |
+                  (expand6((p >> 5) & 0x3F) << 8) | expand5(p & 0x1F);
+      break;
+    }
+  }
+}
+
 void FrameBuffer::captureImage(const BufferLayout &buffer, PixelFormat format, FxU32 width,
                                FxU32 height)
 {
@@ -110,47 +128,9 @@ void FrameBuffer::captureImage(const BufferLayout &buffer, PixelFormat format, F
   image_.assign(static_cast<std::size_t>(width) * height, 0);
 
   for (FxU32 y = 0; y < height; y++) {
-    for (FxU32 x = 0; x < width; x++) {
-      const FxU32 p = readPixel(buffer, static_cast<int>(x), static_cast<int>(y));
-      FxU32 argb;
-      switch (format) {
-      case PixelFormat::Argb8888:
-        argb = p;
-        break;
-      case PixelFormat::Argb1555:
-        argb = ((p & 0x8000) ? 0xFF000000 : 0) | (expand5((p >> 10) & 0x1F) << 16) |
-               (expand5((p >> 5) & 0x1F) << 8) | expand5(p & 0x1F);
-        break;
-      default:
-        argb = 0xFF000000 | (expand5((p >> 11) & 0x1F) << 16) |
-               (expand6((p >> 5) & 0x3F) << 8) | expand5(p & 0x1F);
-        break;
-      }
-      image_[static_cast<std::size_t>(y) * width + x] = argb;
-    }
+    if (!context_.sli.owns(static_cast<int>(y))) continue;
+    readRow(buffer, format, static_cast<int>(y), width, &image_[static_cast<std::size_t>(y) * width]);
   }
-
-  dumpImage();
-  showImage(image_.data(), width, height);
-  swapCount_++;
-}
-
-void FrameBuffer::dumpImage() const
-{
-  const char *prefix = std::getenv("CSIM_DUMP");
-  if ((prefix == nullptr) || (*prefix == '\0')) return;
-
-  const std::string name = prefix + std::to_string(swapCount_) + ".ppm";
-  std::FILE *file = std::fopen(name.c_str(), "wb");
-  if (file == nullptr) return;
-  std::fprintf(file, "P6\n%u %u\n255\n", unsigned(imageWidth_), unsigned(imageHeight_));
-  for (const unsigned int argb : image_) {
-    const unsigned char rgb[3] = {static_cast<unsigned char>(argb >> 16),
-                                  static_cast<unsigned char>(argb >> 8),
-                                  static_cast<unsigned char>(argb)};
-    std::fwrite(rgb, 1, sizeof(rgb), file);
-  }
-  std::fclose(file);
 }
 
 }  // namespace csim

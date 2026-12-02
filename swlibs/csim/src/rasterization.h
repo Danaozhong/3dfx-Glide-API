@@ -94,6 +94,12 @@ private:
    * @return True if pixel @p x, @p y is drawn.
    */
   bool rectClip(int x, int y, const RenderState &state) const;
+  /**
+   * @brief True if this chip renders a scanline, see Sli.
+   * @param[in] y The scanline, before the y origin is applied.
+   * @param[in] state The decoded mode registers.
+   */
+  bool rendersRow(int y, const RenderState &state) const;
 
   const ChipContext &context_;
   TextureUnit &tmu0_;

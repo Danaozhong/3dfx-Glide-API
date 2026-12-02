@@ -25,10 +25,14 @@
  *
  * TMU1 textures before TMU0 if TMU0 combines its color, else it passes on
  * 0. Not simulated are tiled and big textures, LOD dither, fog, alpha
- * blending, stencil, W-buffering, stipple, anti-aliasing and SLI.
+ * blending, stencil, W-buffering, stipple and anti-aliasing.
  * Pixels that would need any of them are counted in CsimStats.unsimulated
  * and drawn without it. 3D LFB writes through the pixel pipeline are
  * dithered and masked, but not combined or tested.
+ *
+ * Boards with more than one chip render with SLI: every chip gets all
+ * commands, and draws only its own scanlines (see Sli). A chip ignores the
+ * register writes while its bit in chipMask is clear.
  */
 #ifndef CSIM_CHIP_H
 #define CSIM_CHIP_H
@@ -42,6 +46,8 @@
 #include "triangle_setup.h"
 
 namespace csim {
+
+class Video;
 
 /// @brief sstGo command codes.
 enum class Command {
@@ -64,9 +70,11 @@ public:
    * @brief Connects the chip to the memory of a board.
    * @param[in,out] base The address space of the board, see Board.
    * @param[in] fbSize Bytes of frame buffer at SST_RAW_LFB_OFFSET.
-   * @param[in,out] stats Statistics of the simulator, which the chip counts in.
+   * @param[in,out] stats Statistics of the chip.
+   * @param[in] chipId Index of the chip on its board.
+   * @param[in,out] video The video unit of the board.
    */
-  void attach(FxU8 *base, FxU32 fbSize, CsimStats &stats);
+  void attach(FxU8 *base, FxU32 fbSize, CsimStats &stats, FxU32 chipId, Video &video);
 
   /**
    * @brief Initializes the command FIFO.
@@ -115,6 +123,13 @@ public:
   const unsigned int *imagePixels() const { return frameBuffer_.imagePixels(); }
   /// @}
 
+  /// @brief Index of the chip on its board.
+  FxU32 chipId() const { return context_.chipId; }
+  /// @brief The rows of the chip.
+  const Sli &sli() const { return context_.sli; }
+  /// @brief swapbufferCMDs executed.
+  FxU32 swaps() const { return swaps_; }
+
 private:
   /**
    * @name RegisterBus, for the command FIFO
@@ -141,12 +156,15 @@ private:
   RenderState renderState() const;
 
   /**
-   * @brief Executes swapbufferCMD: shows leftOverlayBuf, and captures the
-   * color buffer as the swapped image (see csimGetSwappedImage).
+   * @brief Executes swapbufferCMD: captures the color buffer as the swapped
+   * image (see csimGetSwappedImage), and hands it to the video unit, which
+   * shows it at the next vertical retrace with vsync.
    */
   void swapBuffer();
 
   ChipContext context_;
+  Video *video_ = nullptr;
+  FxU32 swaps_ = 0;
   FrameBuffer frameBuffer_{context_};
   FbiPixelPipeline fbiPixelPipeline_{context_, frameBuffer_};
   TextureUnit textureUnits_[kNumTmus] = {{context_, 0}, {context_, 1}};

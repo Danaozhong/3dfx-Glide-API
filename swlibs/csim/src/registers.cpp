@@ -1,6 +1,7 @@
 #include <cstring>
 
 #include "chip.h"
+#include "video.h"
 
 namespace csim {
 
@@ -22,11 +23,15 @@ void setFloat(volatile FxU32 &reg, float value)
 
 }  // namespace
 
-void Chip::attach(FxU8 *base, FxU32 fbSize, CsimStats &stats)
+void Chip::attach(FxU8 *base, FxU32 fbSize, CsimStats &stats, FxU32 chipId, Video &video)
 {
   context_.base = base;
   context_.fbSize = fbSize;
   context_.stats = &stats;
+  context_.chipId = chipId;
+  video_ = &video;
+  // Until Glide selects chips, all of them take the register writes.
+  context_.sst().chipMask = 0xFFFFFFFF;
 }
 
 void Chip::storeRegister(FxU32 offset, FxU32 data)
@@ -47,6 +52,13 @@ void Chip::store3d(FxU32 offset, FxU32 data)
 {
   const FxU32 chip = offset >> kChipFieldShift;
   const FxU32 reg = offset & kRegisterMask;
+  SstRegs &s = context_.sst();
+  if (reg == offsetof(SstRegs, chipMask)) {
+    s.chipMask = data;
+    return;
+  }
+  if (!(s.chipMask & (1u << context_.chipId))) return;
+
   bool stored = false;
   for (int t = 0; t < kNumTmus; t++) {
     if ((chip != 0) && !(chip & (kChipTmu0 << t))) continue;
@@ -59,7 +71,6 @@ void Chip::store3d(FxU32 offset, FxU32 data)
     if (!(chip & kChipFbi)) return;
   }
 
-  SstRegs &s = context_.sst();
   switch (reg) {
   case offsetof(SstRegs, colBufferAddr):
   case offsetof(SstRegs, auxBufferAddr):
@@ -76,6 +87,7 @@ void Chip::store3d(FxU32 offset, FxU32 data)
   std::memcpy(context_.base + SST_3D_OFFSET + reg, &data, sizeof(data));
 
   switch (reg) {
+  case offsetof(SstRegs, sliCtrl): context_.sli = Sli::decode(data); break;
   case offsetof(SstRegs, nopCMD): go(Command::Nop); break;
   case offsetof(SstRegs, triangleCMD): go(Command::Triangle); break;
   case offsetof(SstRegs, fastfillCMD): go(Command::FastFill); break;
@@ -155,13 +167,28 @@ void Chip::go(Command cmd)
 void Chip::swapBuffer()
 {
   const SstRegs &s = context_.sst();
-  if (!(s.swapbufferCMD & SST_SWAP_DONT_SWAP)) {
-    context_.io().vidCurrOverlayStartAddr = s.leftOverlayBuf & SST_VIDEO_START_ADDR;
+  const FxU32 cmd = s.swapbufferCMD;
+  swaps_++;
+  Display display;
+  display.swaps = swaps_;
+  if (!(cmd & SST_SWAP_DONT_SWAP)) {
     const RenderState state = renderState();
-    frameBuffer_.captureImage(state.color, state.format, s.clipLeftRight & 0xFFFF,
-                              s.clipBottomTop & 0xFFFF);
+    const FxU32 width = s.clipLeftRight & 0xFFFF;
+    const FxU32 height = s.clipBottomTop & 0xFFFF;
+    frameBuffer_.captureImage(state.color, state.format, width, height);
+    display.valid = (width != 0) && (height != 0);
+    display.pixels = std::make_shared<const std::vector<unsigned int>>(
+        frameBuffer_.imagePixels(), frameBuffer_.imagePixels() + std::size_t{width} * height);
+    display.width = width;
+    display.height = height;
+    display.sli = context_.sli;
+  }
+  video_->present(*this, cmd, std::move(display));
+  if (!(cmd & SST_SWAP_DONT_SWAP)) {
+    context_.io().vidCurrOverlayStartAddr = s.leftOverlayBuf & SST_VIDEO_START_ADDR;
   }
   context_.stats->swaps++;
+  video_->swapped(*this);
 }
 
 }  // namespace csim

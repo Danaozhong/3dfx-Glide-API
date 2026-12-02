@@ -870,6 +870,8 @@ _grSstDetectResources(void)
 
       if (envChipNum)
         chipCount = atoi(envChipNum);
+      /* The boards of the simulator have 1, 2 or 4 chips. */
+      chipCount = csimSetChipCount(chipCount);
 
       switch(chipCount) {
       case 4:
@@ -954,11 +956,11 @@ _grSstDetectResources(void)
       FxBool regInitP = FXFALSE;
       SstRegs* devRegs;
 
+      /* The slave chips of an SLI board belong to the context of its master. */
+      if ((device % chipCount) != 0) continue;
+
       devRegs = fxHalMapBoard(device);
-      if ((device % chipCount) == 0)
-        GC.is_master = FXTRUE;
-      else
-        GC.is_master = FXFALSE;
+      GC.is_master = FXTRUE;
 
       GC.chipCount  = chipCount;
       GC.sliBandHeight = _GlideRoot.environment.sliBandHeight;
@@ -1008,8 +1010,15 @@ _grSstDetectResources(void)
         /* force the deviceID to 7 for code development */
         {
           static hwcBoardInfo tmpbInfo;
+          FxU32 chip;
           GC.bInfo = &tmpbInfo;
           GC.bInfo->pciInfo.deviceID = SST_DEVICE_ID_AP_OEM ;
+          GC.bInfo->pciInfo.numChips = chipCount;
+          for (chip = 1; chip < chipCount; chip++) {
+            SstRegs *slaveRegs = (SstRegs *)halInfo->boardInfo[device + chip].virtAddr[0];
+            GC.slaveSstRegs[chip - 1] = slaveRegs;
+            GC.slaveCRegs[chip - 1] = (SstCRegs *)SST_CMDAGP_ADDRESS(slaveRegs);
+          }
         }
 #endif
 

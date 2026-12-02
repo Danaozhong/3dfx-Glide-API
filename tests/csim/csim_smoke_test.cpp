@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -119,6 +120,15 @@ private:
   CsimImage image_{};
   bool valid_ = false;
 };
+
+// Chips of the board, which ctest sets with FX_GLIDE_NUM_CHIPS. With more
+// than one, they render with SLI.
+FxI32 numChips()
+{
+  FxI32 chips = 1;
+  grGet(GR_NUM_FB, sizeof(chips), &chips);
+  return chips;
+}
 
 unsigned int red(unsigned int argb) { return (argb >> 16) & 0xFF; }
 unsigned int green(unsigned int argb) { return (argb >> 8) & 0xFF; }
@@ -362,7 +372,7 @@ TEST_F(GlideCsim, OpensWindowAndSetsUpCommandFifo)
 }
 
 // Programs wait for the vertical retrace with the video position, the beam
-// has to move.
+// has to move: with every read, or in real time with CSIM_REFRESH.
 TEST_F(GlideCsim, ReportsTheMovingVideoPosition)
 {
   ASSERT_NO_FATAL_FAILURE(openWindow());
@@ -372,7 +382,10 @@ TEST_F(GlideCsim, ReportsTheMovingVideoPosition)
   EXPECT_GE(line, 0);
 
   FxI32 position[2] = {-1, -1};
-  ASSERT_EQ(grGet(GR_VIDEO_POSITION, sizeof(position), position), sizeof(position));
+  const auto timeout = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+  do {
+    ASSERT_EQ(grGet(GR_VIDEO_POSITION, sizeof(position), position), sizeof(position));
+  } while ((position[0] == line) && (std::chrono::steady_clock::now() < timeout));
   EXPECT_NE(position[0], line);
   EXPECT_EQ(position[1], 0);
 }
@@ -421,6 +434,40 @@ TEST_F(GlideCsim, ClearsTheScreen)
   ASSERT_EQ(image.width(), 640u);
   ASSERT_EQ(image.height(), 480u);
   EXPECT_EQ(image.count(color), 640u * 480u);
+}
+
+// With SLI, the chips render bands of scanlines in turn, 16 rows high below
+// 768 rows (sliBandHeight), each into its own memory. The image of the
+// board is made of the bands of all chips; the one of a slave chip has only
+// its bands.
+TEST_F(GlideCsim, SplitsTheScanlinesBetweenTheChips)
+{
+  ASSERT_NO_FATAL_FAILURE(openWindow());
+  const FxI32 chips = numChips();
+  if (chips == 1) GTEST_SKIP() << "needs FX_GLIDE_NUM_CHIPS 2 or 4";
+
+  const GrColor_t color = 0xFF0000FF;
+  grDitherMode(GR_DITHER_DISABLE);
+  grBufferClear(color, 0, 0xFFFF);
+  grBufferSwap(1);
+  grFinish();
+
+  const SwappedImage board(0);
+  ASSERT_TRUE(board.valid());
+  EXPECT_EQ(board.count(color), 640u * 480u);
+
+  constexpr unsigned int kBandHeight = 16;
+  for (FxI32 chip = 1; chip < chips; chip++) {
+    const SwappedImage image(static_cast<unsigned int>(chip));
+    ASSERT_TRUE(image.valid()) << "chip " << chip;
+    unsigned int ownRows = 0;
+    for (unsigned int y = 0; y < image.height(); y++) {
+      const bool own = (y / kBandHeight) % static_cast<unsigned int>(chips) == static_cast<unsigned int>(chip);
+      ownRows += own;
+      EXPECT_EQ(image.at(0, y), own ? color : 0u) << "chip " << chip << ", row " << y;
+    }
+    EXPECT_EQ(image.count(color), 640u * ownRows) << "chip " << chip;
+  }
 }
 
 // The widescreen resolutions of sst1vid.h, also wider than 2048 pixels.
@@ -1736,6 +1783,9 @@ TEST_F(GlideCsim, LocksTheFrameBufferInsideTheBoard)
 TEST_F(GlideCsim, WritesPixelsThroughTheLockedFrameBuffer)
 {
   ASSERT_NO_FATAL_FAILURE(openWindow());
+  // On an SLI board, the chips take the rows of such writes that are theirs.
+  // In the simulator, they are plain memory writes into the master chip.
+  if (numChips() > 1) GTEST_SKIP() << "direct frame buffer accesses are not simulated with SLI";
   grBufferClear(0xFF000000, 0, 0xFFFF);
 
   GrLfbInfo_t write;
@@ -1781,7 +1831,11 @@ TEST_F(GlideCsim, WritesRegionsThroughThe3dLfb)
   const CsimStats after = getStats();
 
   EXPECT_EQ(after.unsimulated, before.unsimulated);
-  EXPECT_EQ(readBack, green);
+  // grLfbReadRegion reads the frame buffer directly, see
+  // WritesPixelsThroughTheLockedFrameBuffer.
+  if (numChips() == 1) {
+    EXPECT_EQ(readBack, green);
+  }
   const SwappedImage image(0);
   ASSERT_TRUE(image.valid());
   EXPECT_EQ(image.count(0xFF00FF00), 16u * 8u);

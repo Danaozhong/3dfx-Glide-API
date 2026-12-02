@@ -33,7 +33,10 @@ FetchContent_MakeAvailable(googletest)
 include(GoogleTest)
 
 function(glide_add_gtest target)
-    cmake_parse_arguments(ARG "" "" "SOURCES;LIBRARIES" ${ARGN})
+    cmake_parse_arguments(ARG "" "TIMEOUT" "SOURCES;LIBRARIES" ${ARGN})
+    if(NOT ARG_TIMEOUT)
+        set(ARG_TIMEOUT 60)
+    endif()
 
     add_executable(${target} ${ARG_SOURCES})
     target_compile_features(${target} PRIVATE cxx_std_14)
@@ -66,9 +69,9 @@ function(glide_add_gtest target)
     # the first start.
     if(CMAKE_VERSION VERSION_LESS 3.18)
         gtest_discover_tests(${target} DISCOVERY_TIMEOUT 120
-                             PROPERTIES TIMEOUT 60 ENVIRONMENT CSIM_WINDOW=0)
+                             PROPERTIES TIMEOUT ${ARG_TIMEOUT} ENVIRONMENT CSIM_WINDOW=0)
     else()
         gtest_discover_tests(${target} DISCOVERY_MODE PRE_TEST DISCOVERY_TIMEOUT 120
-                             PROPERTIES TIMEOUT 60 ENVIRONMENT CSIM_WINDOW=0)
+                             PROPERTIES TIMEOUT ${ARG_TIMEOUT} ENVIRONMENT CSIM_WINDOW=0)
     endif()
 endfunction()

@@ -1,4 +1,5 @@
 // The chip simulator and HAL functions of csim.h, csimstats.h and fxhal.h.
+#include <algorithm>
 #include <array>
 #include <cstdio>
 #include <cstdlib>
@@ -7,15 +8,33 @@
 
 #include "board.h"
 #include "display.h"
+#include "lockstep.h"
+#include "video.h"
 
 namespace csim {
 namespace {
 
 constexpr FxU32 kVendorId = 0x121a;  ///< 3dfx
 
-/// @brief The simulated boards, and the HAL state Glide sees.
+/**
+ * @brief The simulated chips, and the HAL state Glide sees.
+ *
+ * The HAL calls each chip a board. With csimSetChipCount, the chips are
+ * grouped into SLI boards; the first chip of a board is its master.
+ */
 class Simulator {
 public:
+  ~Simulator();
+
+  /**
+   * @brief Sets the number of chips of an SLI board, see csimSetChipCount.
+   * @param[in] chipCount The number of chips.
+   * @return The number of chips used.
+   */
+  FxU32 setChipCount(FxU32 chipCount);
+  /// @brief Chips of an SLI board.
+  FxU32 chipCount() const { return chipCount_; }
+
   /**
    * @brief A board, created on first use.
    * @param[in] index Index of the board.
@@ -69,13 +88,56 @@ public:
    * @param[in] index Index of the board.
    * @return nullptr if the board was not created.
    */
-  const Board *existing(FxU32 index) const
+  Board *existing(FxU32 index)
   {
     return ((index < boards_.size()) && boards_[index].exists()) ? &boards_[index] : nullptr;
   }
 
+  /**
+   * @brief The index of the master chip of the SLI board of a chip.
+   * @param[in] index Index of the chip.
+   */
+  FxU32 masterOf(FxU32 index) const { return index - index % chipCount_; }
+  /**
+   * @brief The video unit of the SLI board of a chip.
+   * @param[in] index Index of the chip.
+   */
+  Video &videoOf(FxU32 index) { return videos_[index / chipCount_]; }
+  /**
+   * @brief Keeps the chips of the SLI board of a chip in step.
+   * @param[in] index Index of the chip.
+   */
+  Lockstep &lockstepOf(FxU32 index) { return locksteps_[index / chipCount_]; }
+  /**
+   * @brief Calls @p f with each existing chip that a write into the address
+   * space of a chip goes to: all chips of the SLI board for the master, else
+   * the chip itself.
+   * @param[in] board The chip written.
+   * @param[in] f Called with a Board &.
+   */
+  template <typename F>
+  void forEachTarget(Board &board, F f)
+  {
+    const FxU32 index = indexOf(board);
+    if (index != masterOf(index)) {
+      f(board);
+      return;
+    }
+    for (FxU32 i = index; i < index + chipCount_; i++) {
+      if (Board *chip = existing(i)) f(*chip);
+    }
+  }
+  /**
+   * @brief Waits until all chips of the SLI board of a chip are idle.
+   * @param[in] index Index of the chip.
+   */
+  void waitIdle(FxU32 index);
+  /// @brief The statistics of the simulator and the chips, once they are idle.
+  CsimStats stats();
+
   HalInfo &halInfo() { return halInfo_; }
-  CsimStats &stats() { return stats_; }
+  /// @brief The statistics that the host thread counts.
+  CsimStats &hostStats() { return stats_; }
   /// @brief Flushes the CSIM_TRACE file.
   void flushTrace()
   {
@@ -87,11 +149,65 @@ private:
     void operator()(std::FILE *file) const { std::fclose(file); }
   };
 
+  FxU32 chipCount_ = 1;
   std::array<Board, HAL_MAX_BOARDS> boards_;
+  std::array<Video, HAL_MAX_BOARDS> videos_;  ///< By SLI board.
+  std::array<Lockstep, HAL_MAX_BOARDS> locksteps_;  ///< By SLI board.
   HalInfo halInfo_{};
   CsimStats stats_{};
   std::unique_ptr<std::FILE, CloseFile> trace_;
 };
+
+Simulator::~Simulator()
+{
+  // The chips may wait for the beam and for each other.
+  for (Video &video : videos_) video.stop();
+  for (Lockstep &lockstep : locksteps_) lockstep.stop();
+  for (Board &board : boards_) board.stop();
+}
+
+FxU32 Simulator::setChipCount(FxU32 chipCount)
+{
+  const bool valid = (chipCount == 1) || (chipCount == 2) || (chipCount == 4) || (chipCount == 8);
+  const bool created = std::any_of(boards_.begin(), boards_.end(),
+                                   [](const Board &board) { return board.exists(); });
+  if (!valid || (chipCount > boards_.size()) || (chipCount > Video::kMaxChips) ||
+      (created && (chipCount != chipCount_))) {
+    std::fprintf(stderr, "csim: cannot simulate boards with %u chips, using 1\n", unsigned(chipCount));
+    if (!created) chipCount_ = 1;
+    return chipCount_;
+  }
+  chipCount_ = chipCount;
+  return chipCount_;
+}
+
+void Simulator::waitIdle(FxU32 index)
+{
+  const FxU32 master = masterOf(index);
+  for (FxU32 i = master; i < master + chipCount_; i++) {
+    if (Board *chip = existing(i)) chip->waitIdle();
+  }
+}
+
+CsimStats Simulator::stats()
+{
+  CsimStats stats = stats_;
+  for (FxU32 i = 0; i < boards_.size(); i++) {
+    Board *board = existing(i);
+    if (board == nullptr) continue;
+    board->waitIdle();
+    const CsimStats &chip = board->chipStats();
+    // All chips of an SLI board execute the commands, but render different pixels.
+    if (i == masterOf(i)) {
+      stats.fifoWraps += chip.fifoWraps;
+      stats.fastFills += chip.fastFills;
+      stats.swaps += chip.swaps;
+    }
+    stats.fifoErrors += chip.fifoErrors;
+    stats.unsimulated += chip.unsimulated;
+  }
+  return stats;
+}
 
 Board *Simulator::board(FxU32 index)
 {
@@ -100,10 +216,14 @@ Board *Simulator::board(FxU32 index)
   Board &board = boards_[index];
   if (board.exists()) return &board;
 
-  if (!board.create(stats_)) {
+  Video &video = videoOf(index);
+  Lockstep &lockstep = lockstepOf(index);
+  lockstep.setChips(chipCount_);
+  if (!board.create(index - masterOf(index), video, lockstep)) {
     std::fprintf(stderr, "csim: could not allocate the memory of board %u\n", unsigned(index));
     return nullptr;
   }
+  video.addChip(board.chip(), chipCount_);
 
   if (!trace_) {
     if (const char *file = std::getenv("CSIM_TRACE")) trace_.reset(std::fopen(file, "w"));
@@ -125,7 +245,7 @@ Board *Simulator::board(FxU32 index)
   info.numberTmus = kNumTmus;
   info.tmuMemSize[0] = kTmuMemMB;
   info.tmuMemSize[1] = kTmuMemMB;
-  info.parentDevice = (index == 0);
+  info.parentDevice = (index == masterOf(index));
   info.sstCSIM = board.regs();
 
   if (index >= halInfo_.boardsFound) halInfo_.boardsFound = index + 1;
@@ -151,6 +271,7 @@ T Simulator::load(volatile void *addr)
   FxU32 offset;
   if (Board *board = find(addr, offset)) {
     stats_.regReads++;
+    videoOf(indexOf(*board)).showNewImages();
     if constexpr (sizeof(T) == 4) {
       if (const auto value = board->specialRead(offset)) return *value;
     }
@@ -163,11 +284,10 @@ T Simulator::load(volatile void *addr)
 template <typename T>
 void Simulator::store(volatile void *addr, T data)
 {
-  *static_cast<volatile T *>(addr) = data;
-
   FxU32 offset;
   Board *board = find(addr, offset);
   if (board == nullptr) {
+    *static_cast<volatile T *>(addr) = data;
     stats_.foreignAccesses++;
     return;
   }
@@ -177,7 +297,9 @@ void Simulator::store(volatile void *addr, T data)
                  unsigned(offset), unsigned(data));
   }
 
-  switch (board->written(offset, sizeof(T), data)) {
+  Write write = Write::Register;
+  forEachTarget(*board, [&](Board &chip) { write = chip.write(offset, sizeof(T), data); });
+  switch (write) {
   case Write::Register:
     stats_.regWrites++;
     break;
@@ -185,6 +307,7 @@ void Simulator::store(volatile void *addr, T data)
     stats_.fifoWords++;
     break;
   }
+  videoOf(indexOf(*board)).showNewImages();
 }
 
 Simulator simulator;
@@ -198,12 +321,26 @@ FxBool isBoard(const volatile void *addr)
   return (simulator.find(addr) != nullptr) ? FXTRUE : FXFALSE;
 }
 
+/**
+ * @brief Waits until the chips of the SLI board of an address are idle.
+ * @param[in] addr An address of the program.
+ * @return FXTRUE if a board contains @p addr.
+ */
+FxBool waitIdle(const volatile void *addr)
+{
+  const Board *board = simulator.find(addr);
+  if (board == nullptr) return FXFALSE;
+  simulator.waitIdle(simulator.indexOf(*board));
+  return FXTRUE;
+}
+
 }  // namespace
 }  // namespace csim
 
 using csim::Board;
 using csim::isBoard;
 using csim::simulator;
+using csim::waitIdle;
 
 extern "C" {
 
@@ -219,11 +356,24 @@ void csimGetStats(CsimStats *stats)
 int csimGetSwappedImage(unsigned int board, CsimImage *image)
 {
   const Board *b = simulator.existing(board);
-  if ((b == nullptr) || (image == nullptr) || !b->chip().hasSwappedImage()) return 0;
+  if ((b == nullptr) || (image == nullptr)) return 0;
+  simulator.waitIdle(board);
+  if (board == simulator.masterOf(board)) return simulator.videoOf(board).image(*image) ? 1 : 0;
+
+  if (!b->chip().hasSwappedImage()) return 0;
   image->width = b->chip().imageWidth();
   image->height = b->chip().imageHeight();
   image->pixels = b->chip().imagePixels();
   return 1;
+}
+
+int csimGetScannedFrame(unsigned int board, CsimScannedFrame *frame)
+{
+  if ((simulator.existing(board) == nullptr) || (frame == nullptr) ||
+      (board != simulator.masterOf(board))) {
+    return 0;
+  }
+  return simulator.videoOf(board).scannedFrame(*frame) ? 1 : 0;
 }
 
 int csimWindowIsOpen(void)
@@ -246,6 +396,8 @@ CsimPrivate *csimGetPrivate(const volatile void *sst)
   Board *board = simulator.find(sst);
   return (board != nullptr) ? &board->privateState() : nullptr;
 }
+
+FxU32 csimSetChipCount(FxU32 chipCount) { return simulator.setChipCount(chipCount); }
 
 volatile SstRegs *csimInit(FxU32 chipIndex)
 {
@@ -335,11 +487,13 @@ FxBool FX_CALL fxHalInitCmdFifo(SstRegs *sst, int which, FxU32 fifoStart, FxU32 
                                 FxBool, FxBool disableHoles, FxBool agpEnable)
 {
   Board *board = simulator.find(sst);
-  if ((board == nullptr) || (which != 0) || agpEnable ||
-      !board->initCmdFifo(fifoStart, size, disableHoles != FXFALSE)) {
-    return FXFALSE;
-  }
-  simulator.stats().fifoInits++;
+  if ((board == nullptr) || (which != 0) || agpEnable) return FXFALSE;
+  bool ok = true;
+  simulator.forEachTarget(*board, [&](Board &chip) {
+    ok = chip.initCmdFifo(fifoStart, size, disableHoles != FXFALSE) && ok;
+  });
+  if (!ok) return FXFALSE;
+  simulator.hostStats().fifoInits++;
   return FXTRUE;
 }
 
@@ -351,11 +505,11 @@ FxBool FX_CALL fxHalInitGamma(SstRegs *sst, FxFloat)     { return isBoard(sst); 
 FxBool FX_CALL fxHalInitGammaRGB(SstRegs *sst, FxFloat, FxFloat, FxFloat) { return isBoard(sst); }
 FxBool FX_CALL fxHalInitVideo(SstRegs *sst, FxU32, FxU32, FxVideoTimingInfo *) { return isBoard(sst); }
 
-// The simulated chip is always idle and never shut down.
-FxBool FX_CALL fxHalIdle(SstRegs *sst)       { return isBoard(sst); }
-FxBool FX_CALL fxHalIdleNoNop(SstRegs *sst)  { return isBoard(sst); }
-FxBool FX_CALL fxHalIdle2(SstRegs *sst)      { return isBoard(sst); }
-FxBool FX_CALL fxHalIdleNoNop2(SstRegs *sst) { return isBoard(sst); }
+FxBool FX_CALL fxHalIdle(SstRegs *sst)       { return waitIdle(sst); }
+FxBool FX_CALL fxHalIdleNoNop(SstRegs *sst)  { return waitIdle(sst); }
+FxBool FX_CALL fxHalIdle2(SstRegs *sst)      { return waitIdle(sst); }
+FxBool FX_CALL fxHalIdleNoNop2(SstRegs *sst) { return waitIdle(sst); }
+// The simulated chips are never shut down.
 FxBool FX_CALL fxHalInitUSWC(SstRegs *sst)   { return isBoard(sst); }
 FxBool FX_CALL fxHalShutdown(SstRegs *sst)   { return isBoard(sst); }
 

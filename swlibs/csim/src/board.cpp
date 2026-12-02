@@ -7,17 +7,39 @@
 #endif
 #endif
 
+#include <algorithm>
+#include <chrono>
 #include <cstddef>
+#include <cstring>
 #include <initializer_list>
 
 #include "board.h"
+#include "lockstep.h"
+#include "video.h"
 
 namespace csim {
 
 namespace {
 
 /// @brief Status of an idle chip: PCI FIFO free, not busy, no swaps pending.
-constexpr FxU32 kIdleStatus = SST_PCIFIFO_FREE | SST_VRETRACE;
+constexpr FxU32 kIdleStatus = SST_PCIFIFO_FREE;
+/// @brief Status bits of a busy chip.
+constexpr FxU32 kBusyStatus = SST_FBI_BUSY | SST_TREX_BUSY | SST_BUSY;
+
+/// @brief Writes the host queues before it hands them to the chip.
+constexpr std::size_t kBatchSize = 1024;
+/// @brief Writes the chip may have queued before the host waits for it, as
+/// for a full FIFO.
+constexpr std::size_t kMaxQueued = 64 * 1024;
+/// @brief FIFO words between the checks of Lockstep, a power of 2.
+constexpr FxU64 kLockstepWords = 128;
+/// @brief FIFO words between the updates of the read pointer for the host, a power of 2.
+constexpr FxU64 kReadPtrWords = 64;
+/// @brief Pause of the host when it polls a busy chip, which leaves the cores
+/// to the chips.
+constexpr std::chrono::microseconds kPollPause{20};
+/// @brief Largest value of the depth register of the command FIFO, 20 bits.
+constexpr std::size_t kMaxFifoDepth = 0xFFFFF;
 
 /// @brief Registers are aliased every 0x400 bytes in the 3D space, see SST_CHIP.
 constexpr FxU32 k3dAliasMask = 0x3FF;
@@ -57,19 +79,52 @@ void release(void *p, std::size_t size)
 #endif
 }
 
+/**
+ * @brief Stores a write into memory.
+ * @param[out] p The memory.
+ * @param[in] size Bytes written: 1, 2 or 4.
+ * @param[in] data The value written.
+ */
+void storeMemory(FxU8 *p, FxU32 size, FxU32 data)
+{
+  if (size == 1) {
+    *p = static_cast<FxU8>(data);
+  } else if (size == 2) {
+    const auto value = static_cast<FxU16>(data);
+    std::memcpy(p, &value, sizeof(value));
+  } else {
+    std::memcpy(p, &data, sizeof(data));
+  }
+}
+
 }  // namespace
 
 Board::~Board()
 {
+  stop();
   if (base_ != nullptr) release(base_, kBoardSize);
 }
 
-bool Board::create(CsimStats &stats)
+bool Board::create(FxU32 chipId, Video &video, Lockstep &lockstep)
 {
   base_ = static_cast<FxU8 *>(allocate(kBoardSize));
   if (base_ == nullptr) return false;
-  chip_.attach(base_, MBYTE(kFbiMemMB), stats);
+  video_ = &video;
+  lockstep_ = &lockstep;
+  chip_.attach(base_, MBYTE(kFbiMemMB), chipStats_, chipId, video);
+  thread_ = std::thread(&Board::run, this);
   return true;
+}
+
+void Board::stop()
+{
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    stopping_ = true;
+  }
+  workQueued_.notify_all();
+  workDone_.notify_all();
+  if (thread_.joinable()) thread_.join();
 }
 
 SstRegs *Board::regs() const
@@ -96,9 +151,11 @@ bool Board::initCmdFifo(FxU32 fifoStart, FxU32 size, bool disableHoles)
     return false;
   }
 
+  waitIdle();
   fifoStart_ = fifoStart;
   fifoSize_ = size;
   chip_.initCmdFifo(fifoStart, size);
+  readPtr_.store(fifoStart);
 
   FxU32 baseSize = ((size >> 12) - 1) | SST_EN_CMDFIFO;
   if (disableHoles) baseSize |= SST_CMDFIFO_DISABLE_HOLES;
@@ -120,48 +177,144 @@ bool Board::isFifoWrite(FxU32 offset) const
          (offset < SST_RAW_LFB_OFFSET + fifoStart_ + fifoSize_);
 }
 
-Write Board::written(FxU32 offset, FxU32 size, FxU32 data)
+Write Board::write(FxU32 offset, FxU32 size, FxU32 data)
 {
   if (SST_IS_LFB_ADDR(offset)) {
-    chip_.lfbWrite(offset - SST_LFB_OFFSET, data, size);
+    storeMemory(base_ + offset, size, data);
+    queue({Work::Kind::Lfb, static_cast<FxU8>(size), offset - SST_LFB_OFFSET, data});
     return Write::Register;
   }
-  if (size != 4) return Write::Register;
-
-  if (isFifoWrite(offset)) {
-    chip_.fifoWrite(offset - SST_RAW_LFB_OFFSET, data);
-    return Write::Fifo;
+  if (size == 4) {
+    if (isFifoWrite(offset)) {
+      storeMemory(base_ + offset, size, data);
+      queue({Work::Kind::Fifo, 4, offset - SST_RAW_LFB_OFFSET, data});
+      return Write::Fifo;
+    }
+    // The chip stores the 3D registers, in order with the commands.
+    if ((offset >= SST_3D_OFFSET) && (offset < SST_3D_OFFSET + k3dRegisterSpace)) {
+      queue({Work::Kind::Register3d, 4, offset - SST_3D_OFFSET, data});
+      return Write::Register;
+    }
   }
-  if ((offset >= SST_3D_OFFSET) && (offset < SST_3D_OFFSET + k3dRegisterSpace)) {
-    chip_.store3d(offset - SST_3D_OFFSET, data);
-  }
+  storeMemory(base_ + offset, size, data);
   return Write::Register;
 }
 
-std::optional<FxU32> Board::specialRead(FxU32 offset) const
+void Board::queue(const Work &work)
 {
-  if ((offset >= SST_3D_OFFSET) && (offset < SST_TEX_OFFSET) &&
-      (((offset - SST_3D_OFFSET) & k3dAliasMask) == offsetof(SstRegs, status))) {
-    return kIdleStatus;
-  }
+  batch_.push_back(work);
+  if (batch_.size() >= kBatchSize) flush();
+}
 
-  if ((offset == SST_IO_OFFSET + offsetof(SstIORegs, status)) ||
-      (offset == SST_2D_OFFSET + offsetof(SstGRegs, status))) {
-    return kIdleStatus;
+void Board::flush()
+{
+  if (batch_.empty()) return;
+  {
+    std::unique_lock<std::mutex> lock(mutex_);
+    workDone_.wait(lock, [&] { return stopping_ || (work_.size() < kMaxQueued); });
+    work_.insert(work_.end(), batch_.begin(), batch_.end());
+    outstanding_ += batch_.size();
+  }
+  workQueued_.notify_one();
+  batch_.clear();
+}
+
+bool Board::busy()
+{
+  flush();
+  return outstanding_.load(std::memory_order_acquire) != 0;
+}
+
+void Board::waitIdle()
+{
+  if (!exists()) return;
+  flush();
+  std::unique_lock<std::mutex> lock(mutex_);
+  workDone_.wait(lock, [&] { return stopping_ || (outstanding_ == 0); });
+}
+
+void Board::run()
+{
+  std::vector<Work> work;
+  FxU64 fifoWords = 0;
+  for (;;) {
+    {
+      std::unique_lock<std::mutex> lock(mutex_);
+      if (work_.empty()) lockstep_->idle(chip_.chipId());
+      workQueued_.wait(lock, [&] { return stopping_ || !work_.empty(); });
+      if (stopping_) return;
+      work.swap(work_);
+      lockstep_->start(chip_.chipId());
+    }
+    workDone_.notify_all();  // room in the queue
+
+    for (const Work &w : work) {
+      switch (w.kind) {
+      case Work::Kind::Fifo:
+        chip_.fifoWrite(w.offset, w.data);
+        fifoWords++;
+        if ((fifoWords & (kReadPtrWords - 1)) == 0) {
+          readPtr_.store(chip_.fifoReadPtr(), std::memory_order_release);
+        }
+        if ((fifoWords & (kLockstepWords - 1)) == 0) lockstep_->advance(chip_.chipId(), fifoWords);
+        break;
+      case Work::Kind::Register3d:
+        chip_.store3d(w.offset, w.data);
+        break;
+      case Work::Kind::Lfb:
+        chip_.lfbWrite(w.offset, w.data, w.size);
+        break;
+      }
+    }
+
+    readPtr_.store(chip_.fifoReadPtr(), std::memory_order_release);
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      outstanding_ -= work.size();
+    }
+    workDone_.notify_all();
+    work.clear();
+  }
+}
+
+std::optional<FxU32> Board::specialRead(FxU32 offset)
+{
+  const bool status = ((offset >= SST_3D_OFFSET) && (offset < SST_TEX_OFFSET) &&
+                       (((offset - SST_3D_OFFSET) & k3dAliasMask) == offsetof(SstRegs, status))) ||
+                      (offset == SST_IO_OFFSET + offsetof(SstIORegs, status)) ||
+                      (offset == SST_2D_OFFSET + offsetof(SstGRegs, status));
+  if (status) {
+    FxU32 value = kIdleStatus;
+    if (!video_->hasBeam() || video_->inRetrace()) value |= SST_VRETRACE;
+    if (busy()) {
+      value |= kBusyStatus;
+      std::this_thread::sleep_for(kPollPause);
+    }
+    return value;
   }
 
   if (offset == SST_IO_OFFSET + offsetof(SstIORegs, vidCurrentLine)) {
+    if (video_->hasBeam()) {
+      return (video_->currentLine() << SST_VIDEO_CURRENT_LINE_SHIFT) & SST_VIDEO_CURRENT_LINE;
+    }
     // There is no video timing, the beam moves one line per read, through
     // all values of the register, so that every wait for a line ends.
     return (currentLine_++ << SST_VIDEO_CURRENT_LINE_SHIFT) & SST_VIDEO_CURRENT_LINE;
   }
 
   if (offset == SST_CMDAGP_OFFSET + offsetof(SstCRegs, cmdFifo0.readPtrL)) {
-    return chip_.fifoReadPtr();
+    flush();
+    const FxU32 readPtr = readPtr_.load(std::memory_order_acquire);
+    if (busy()) std::this_thread::sleep_for(kPollPause);
+    return readPtr;
+  }
+
+  if (offset == SST_CMDAGP_OFFSET + offsetof(SstCRegs, cmdFifo0.depth)) {
+    flush();
+    return static_cast<FxU32>(std::min<std::size_t>(outstanding_.load(std::memory_order_acquire), kMaxFifoDepth));
   }
 
   if ((offset == SST_CMDAGP_OFFSET + offsetof(SstCRegs, cmdFifo0.readPtrH)) ||
-      (offset == SST_CMDAGP_OFFSET + offsetof(SstCRegs, cmdFifo0.depth)) ||
       (offset == SST_CMDAGP_OFFSET + offsetof(SstCRegs, cmdFifo0.holeCount))) {
     return 0;
   }
