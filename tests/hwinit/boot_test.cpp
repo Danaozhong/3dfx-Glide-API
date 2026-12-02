@@ -2,6 +2,8 @@
 
 #include <vector>
 
+#include <h3defs.h>
+
 #include "hwcboot.h"
 #include "test_rom.h"
 
@@ -61,6 +63,18 @@ TEST(Boot, KeepsTheMemoryTypeStrapsOfTmuGbeInit)
     EXPECT_EQ(regs.io->tmuGbeInit, 0x0e0a0f00u);
 }
 
+TEST(Boot, KeepsTheMemoryStrapsOfDramInit)
+{
+    Registers regs;
+    // 8 chips of 16 Mbit SDRAM, the straps of a 16 MB board
+    regs.io->dramInit0 = SST_SGRAM_NUM_CHIPSETS | SST_SGRAM_TYPE_16MBIT;
+    regs.io->dramInit1 = SST_MCTL_TYPE_SDRAM;
+
+    EXPECT_EQ(boot(regs, makeRom(), false), HWC_BOOT_DONE);
+    EXPECT_EQ(regs.io->dramInit0, 0x001ea9b9u | SST_SGRAM_NUM_CHIPSETS | SST_SGRAM_TYPE_16MBIT);
+    EXPECT_EQ(regs.io->dramInit1, 0x00240031u | SST_MCTL_TYPE_SDRAM);
+}
+
 TEST(Boot, LeavesACardBootedByItsBiosAlone)
 {
     Registers regs;
@@ -70,6 +84,17 @@ TEST(Boot, LeavesACardBootedByItsBiosAlone)
     EXPECT_EQ(boot(regs, makeRom(), false), HWC_BOOT_NOT_NEEDED);
     EXPECT_EQ(regs.io->pllCtrl1, 0x1234u);
     EXPECT_EQ(regs.io->miscInit0, 0u);
+}
+
+TEST(Boot, LeavesACardBootedByItsBiosAloneWhateverItsMemoryStraps)
+{
+    Registers regs;
+    regs.io->dramInit0 = 0x001ea9b9 | SST_SGRAM_NUM_CHIPSETS | SST_SGRAM_TYPE_16MBIT;
+    regs.io->pllCtrl1 = 0x1234;
+
+    EXPECT_EQ(boot(regs, makeRom(), false), HWC_BOOT_NOT_NEEDED);
+    EXPECT_EQ(regs.io->dramInit0, 0x001ea9b9u | SST_SGRAM_NUM_CHIPSETS | SST_SGRAM_TYPE_16MBIT);
+    EXPECT_EQ(regs.io->pllCtrl1, 0x1234u);
 }
 
 TEST(Boot, DoesNothingWithoutATable)
