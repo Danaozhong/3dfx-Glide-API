@@ -193,8 +193,8 @@ public:
   /// @return False on failure.
   bool map()
   {
-    if (readSysfsHex(dir_, "enable") == 0ull)
-      std::ofstream(dir_ / "enable") << '1';
+    if (!enableMemoryDecoding())
+      return false;
 
     io_ = Mapping::open(dir_ / "resource0");
     frameBuffer_ = Mapping::open(dir_ / "resource1");
@@ -261,6 +261,42 @@ public:
 
 private:
   Card(fs::path dir, std::uint32_t deviceId) : dir_(std::move(dir)), deviceId_(deviceId) {}
+
+  /**
+   * @brief Sets the memory space bit of the PCI command register.
+   *
+   * Writes the configuration space directly. Enabling the device through
+   * sysfs "enable" changes its power state to D0 first, which leaves a
+   * Banshee behind a PCIe to PCI bridge inaccessible.
+   *
+   * @return False if the configuration space can not be accessed.
+   */
+  bool enableMemoryDecoding() const
+  {
+    constexpr std::streamoff kCommandOffset = 0x04;
+    constexpr unsigned char kMemorySpace = 0x02;
+
+    fs::path file = dir_ / "config";
+    std::fstream config(file, std::ios::in | std::ios::out | std::ios::binary);
+    unsigned char command[2] = {};
+    if (!config.seekg(kCommandOffset).read(reinterpret_cast<char *>(command), sizeof(command))) {
+      std::cerr << file.string() << ": can not read the command register\n";
+      return false;
+    }
+    if (command[0] == 0xff && command[1] == 0xff) {
+      std::cerr << "The card does not respond, its configuration space reads 0xffff.\n";
+      return false;
+    }
+    if (command[0] & kMemorySpace)
+      return true;
+
+    command[0] |= kMemorySpace;
+    if (!config.seekp(kCommandOffset).write(reinterpret_cast<char *>(command), sizeof(command))) {
+      std::cerr << file.string() << ": can not write the command register\n";
+      return false;
+    }
+    return true;
+  }
 
   static bool isFirstFunction(const std::string &device)
   {
