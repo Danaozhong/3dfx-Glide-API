@@ -43,9 +43,11 @@ FxBool hwcBootNeeded(SstIORegs *io, const hwcBiosCfg *cfg);
  * @brief Boots the card with the configuration table of its BIOS.
  *
  * Programs the registers in the order of the BIOS POST: PCI and AGP, the
- * PLLs, the memory controller, the mode register of the SGRAM/SDRAM, and
- * last lfbMemoryConfig and miscInit0. The strapped memory size and type bits
- * of dramInit0 and dramInit1 are kept.
+ * PLLs, the memory controller, the mode register of the SGRAM/SDRAM and the
+ * write mask and color registers of SGRAM. Then it resets the chip, enables
+ * the extensions of its VGA core without the legacy VGA decode, and sets
+ * lfbMemoryConfig. The strapped memory size and type bits of dramInit0 and
+ * dramInit1 are kept.
  *
  * @param[in] io The memory mapped I/O registers of the card.
  * @param[in] cfg The configuration table of its BIOS.
