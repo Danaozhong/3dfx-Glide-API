@@ -97,9 +97,8 @@ private:
   /**
    * @brief True if this chip renders a scanline, see Sli.
    * @param[in] y The scanline, before the y origin is applied.
-   * @param[in] state The decoded mode registers.
    */
-  bool rendersRow(int y, const RenderState &state) const;
+  bool rendersRow(int y) const;
 
   const ChipContext &context_;
   TextureUnit &tmu0_;

@@ -5,9 +5,11 @@
 //             [--turn degrees] [--swap-interval n] [prefix]
 //
 // The chips of an SLI board render alternating bands of scanlines, each in a
-// thread of its own. Without vsync (swap interval 0, the default), each chip
-// shows its new frame as soon as it finished it, from the line the beam of
-// the monitor is on. As the chips finish at slightly different times, the
+// thread of its own. Real boards swap all chips together over sync pins; the
+// program turns that off (CSIM_SLI_SYNC_SWAP=0, unless it is set), so each
+// chip swaps on its own. Without vsync (swap interval 0, the default), each
+// chip shows its new frame as soon as it finished it, from the line the beam
+// of the monitor is on. As the chips finish at slightly different times, the
 // bands of the chips tear at different lines, and between the tears, bands
 // of the new frame alternate with bands of the old one.
 //
@@ -268,6 +270,7 @@ int main(int argc, char **argv)
   }
   setDefault("FX_GLIDE_NUM_CHIPS", chips);
   setDefault("CSIM_REFRESH", "60");
+  setDefault("CSIM_SLI_SYNC_SWAP", "0");
 
   quake::Map map;
   quake::Palette palette;

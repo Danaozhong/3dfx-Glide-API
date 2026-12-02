@@ -556,6 +556,38 @@ TEST_F(GlideCsim, DrawsGouraudShadedTriangles)
   EXPECT_NEAR(blue(mixed), 64.0, 8.0);
 }
 
+// With the origin at the bottom left, row 0 is the bottom one. With SLI, the
+// chips flip the rows in their own memory, see Sli in chip_context.h; 384
+// rows are whole bands of all chips, also of 4.
+TEST_F(GlideCsim, DrawsWithTheOriginAtTheBottom)
+{
+  ASSERT_NO_FATAL_FAILURE(openWindow(GR_RESOLUTION_512x384));
+  grSstOrigin(GR_ORIGIN_LOWER_LEFT);
+  setupColoredTriangles();
+  grDitherMode(GR_DITHER_DISABLE);
+
+  grBufferClear(0xFF000000, 0, 0xFFFF);
+  // Red, the bottom 40 rows.
+  const Vertex rect[4] = {{0.0f, 0.0f, 255.0f, 0.0f, 0.0f},
+                          {512.0f, 0.0f, 255.0f, 0.0f, 0.0f},
+                          {512.0f, 40.0f, 255.0f, 0.0f, 0.0f},
+                          {0.0f, 40.0f, 255.0f, 0.0f, 0.0f}};
+  grDrawTriangle(&rect[0], &rect[1], &rect[2]);
+  grDrawTriangle(&rect[0], &rect[2], &rect[3]);
+  grBufferSwap(1);
+  grFinish();
+
+  const SwappedImage image(0);
+  ASSERT_TRUE(image.valid());
+  ASSERT_EQ(image.height(), 384u);
+  for (unsigned int y = 0; y < image.height(); y++) {
+    const unsigned int expected = (y >= 384u - 40u) ? 0xFFFF0000u : 0xFF000000u;
+    EXPECT_EQ(image.at(0, y), expected) << "row " << y;
+    EXPECT_EQ(image.at(511, y), expected) << "row " << y;
+  }
+  EXPECT_EQ(image.count(0xFFFF0000u), 512u * 40u);
+}
+
 // The scene of examples/teapot: depth buffered triangle strips.
 TEST_F(GlideCsim, DrawsTheUtahTeapot)
 {

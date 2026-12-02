@@ -129,7 +129,7 @@ void FbiPixelPipeline::shade(const Fragment &fragment, const RenderState &state)
 {
   SstRegs &s = context_.sst();
   const int x = fragment.x;
-  const int y = state.flipY ? state.yOrigin - fragment.y : fragment.y;
+  const int y = context_.frameRow(fragment.y, state.flipY, state.yOrigin);
   const bool is32Bpp = state.format == PixelFormat::Argb8888;
 
   Colors colors;
@@ -218,7 +218,7 @@ void FbiPixelPipeline::shade(const Fragment &fragment, const RenderState &state)
 
 void FbiPixelPipeline::fill(int x, int y, const RenderState &state)
 {
-  if (state.flipY) y = state.yOrigin - y;
+  y = context_.frameRow(y, state.flipY, state.yOrigin);
   const FxU32 c1 = state.color1;
   const FxU32 r = (c1 >> 16) & 0xFF, g = (c1 >> 8) & 0xFF, b = c1 & 0xFF;
 

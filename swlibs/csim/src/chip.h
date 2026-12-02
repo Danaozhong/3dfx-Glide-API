@@ -125,8 +125,8 @@ public:
 
   /// @brief Index of the chip on its board.
   FxU32 chipId() const { return context_.chipId; }
-  /// @brief The rows of the chip.
-  const Sli &sli() const { return context_.sli; }
+  /// @brief The rows that the chip shows.
+  Sli scanOut() const { return context_.sli.scanOut(context_.chipId); }
   /// @brief swapbufferCMDs executed.
   FxU32 swaps() const { return swaps_; }
 

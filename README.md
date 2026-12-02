@@ -67,7 +67,7 @@ The simulator is very slow, but speed was not the goal. Instead, `CSIM` was deve
 
 ![SLI tearing of two chips on the chip simulator](docs/csim_sli_tearing.png)
 
-Like a Voodoo5 5500, the simulated board can have several VSA-100 chips that render alternating bands of 16 scanlines: `FX_GLIDE_NUM_CHIPS` sets 1, 2 or 4 chips. Each chip runs in a thread of its own. With `CSIM_REFRESH=60`, the simulator scans the frames out line by line in real time. Without vsync, each chip shows its new frame from the line the beam is on, so the chips tear at different lines. `quake_sli` turns the camera quickly and records such frames. Above, the first chip (red bar on the left) switched to the new frame (bright) at line 32, the second chip (green) only at line 464; in between, the bands of the old and the new frame alternate. `CSIM_SLI_SYNC_SWAP=1` makes the chips swap together, which leaves a single tear line.
+Like a Voodoo5 5500, the simulated board can have several VSA-100 chips that render alternating bands of 16 scanlines: `FX_GLIDE_NUM_CHIPS` sets 1, 2 or 4 chips. Each chip runs in a thread of its own. With `CSIM_REFRESH=60`, the simulator scans the frames out line by line in real time. Like the drivers set up real boards, the chips swap together over their sync pins, so without vsync there is a single tear line. `CSIM_SLI_SYNC_SWAP=0` makes each chip swap on its own: then each chip shows its new frame from the line the beam is on, so the chips tear at different lines. `quake_sli` does that, turns the camera quickly and records such frames. Above, the first chip (red bar on the left) switched to the new frame (bright) at line 32, the second chip (green) only at line 464; in between, the bands of the old and the new frame alternate.
 
 ### LibreQuake
 

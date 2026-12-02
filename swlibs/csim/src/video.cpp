@@ -28,11 +28,11 @@ double refreshRate()
   return (hz > 0) ? hz : 0;
 }
 
-/// @brief True if CSIM_SLI_SYNC_SWAP is 1.
+/// @brief False if CSIM_SLI_SYNC_SWAP is 0.
 bool syncSwaps()
 {
   const char *value = std::getenv("CSIM_SLI_SYNC_SWAP");
-  return (value != nullptr) && (std::strcmp(value, "1") == 0);
+  return (value == nullptr) || (std::strcmp(value, "0") != 0);
 }
 
 }  // namespace
@@ -67,8 +67,8 @@ void Video::present(const Chip &chip, FxU32 swapCmd, Display display)
   const FxU32 swap = display.swaps;
   arrived_[id] = std::move(display);
 
-  // The chips that swap now: the chip itself, or with CSIM_SLI_SYNC_SWAP all
-  // chips of the board once the last one arrived.
+  // The chips that swap now: all chips of the board once the last one
+  // arrived, or with CSIM_SLI_SYNC_SWAP=0 the chip itself.
   FxU32 first = id, end = id + 1;
   if (syncSwaps_ && (chipCount_ > 1)) {
     arrivedSwap_[id] = swap;
@@ -127,11 +127,12 @@ void Video::swapped(const Chip &chip)
     pending.pixels.assign(static_cast<std::size_t>(pending.width) * pending.height, 0);
   }
   // Without SLI, all chips render all rows; the image is the one of chip 0.
-  const bool hasRows = chip.sli().enabled || (chip.chipId() == 0);
+  const Sli lines = chip.scanOut();
+  const bool hasRows = lines.enabled || (chip.chipId() == 0);
   if (hasRows && chip.hasSwappedImage() && (chip.imageWidth() == pending.width) &&
       (chip.imageHeight() == pending.height)) {
     for (FxU32 y = 0; y < pending.height; y++) {
-      if (!chip.sli().owns(static_cast<int>(y))) continue;
+      if (!lines.owns(static_cast<int>(y))) continue;
       const std::size_t row = static_cast<std::size_t>(y) * pending.width;
       std::copy_n(chip.imagePixels() + row, pending.width, pending.pixels.begin() + row);
     }

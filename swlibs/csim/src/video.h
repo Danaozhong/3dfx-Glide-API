@@ -12,13 +12,16 @@
  *   a beam scans the images of the last swaps of the chips out in real
  *   time, line by line, each line from the chip that has it
  *   (csimGetScannedFrame). The beam shows the images of swaps with vsync at
- *   its vertical retrace; without vsync, a chip shows its new image from the
- *   line the beam is on. The chips run in threads of their own (kept in
- *   step by Lockstep), so they swap at slightly different times, and a
- *   frame shows the bands of each chip torn at a different line.
+ *   its vertical retrace; without vsync, the new image shows from the line
+ *   the beam is on.
  *
- * Setting CSIM_SLI_SYNC_SWAP to 1 makes the chips of a board swap together:
- * the last chip at a swap shows the images of all of them at once.
+ * The chips of a board swap together, like boards that swap over the
+ * sli_syncin/sli_syncout pins (cfgInitEnable): the last chip at a swap shows
+ * the images of all of them at once. Setting CSIM_SLI_SYNC_SWAP to 0 makes
+ * each chip swap on its own, like with the vsync swap algorithm. The chips
+ * run in threads of their own (kept in step by Lockstep), so they swap at
+ * slightly different times, and without vsync a frame shows the bands of
+ * each chip torn at a different line.
  *
  * If the environment variable CSIM_DUMP is set, every swapped image is also
  * written to "<CSIM_DUMP><n>.ppm", n counting from 0. The window (display.h)
@@ -57,7 +60,7 @@ struct Display {
   FxU32 width = 0;
   FxU32 height = 0;
   FxU32 swaps = 0;  ///< Swaps of the chip up to the one of the image.
-  Sli sli;          ///< The rows of the chip.
+  Sli sli;          ///< The rows that the chip shows.
 };
 
 /// @brief The video unit of a board.
@@ -86,8 +89,8 @@ public:
    * @{
    */
   /**
-   * @brief Shows the image of a swap. With CSIM_SLI_SYNC_SWAP, the last chip
-   * at the swap shows the images of all chips at once. With vsync, the beam
+   * @brief Shows the image of a swap. Unless CSIM_SLI_SYNC_SWAP is 0, the
+   * last chip at the swap shows the images of all chips at once. With vsync, the beam
    * shows them at the vertical retrace of the swap interval. The chip waits
    * until its image is shown.
    * @param[in] chip The chip, after it counted the swap.
@@ -188,7 +191,7 @@ private:
   std::atomic<const Chip *> chips_[kMaxChips]{};  ///< By chip index.
   FxU32 chipCount_ = 1;  ///< Set up before the chips run.
   double refresh_ = 0;         ///< CSIM_REFRESH, 0 without beam.
-  bool syncSwaps_ = false;     ///< CSIM_SLI_SYNC_SWAP.
+  bool syncSwaps_ = true;      ///< CSIM_SLI_SYNC_SWAP is not 0.
 
   mutable std::mutex mutex_;
   std::condition_variable changed_;  ///< Retraces, swaps of chips and stop.

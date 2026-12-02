@@ -105,12 +105,14 @@ Board::~Board()
   if (base_ != nullptr) release(base_, kBoardSize);
 }
 
-bool Board::create(FxU32 chipId, Video &video, Lockstep &lockstep)
+bool Board::create(FxU32 chipId, Video &video, Lockstep &lockstep, Board *master, FxU32 chipCount)
 {
   base_ = static_cast<FxU8 *>(allocate(kBoardSize));
   if (base_ == nullptr) return false;
   video_ = &video;
   lockstep_ = &lockstep;
+  master_ = master;
+  chipCount_ = chipCount;
   chip_.attach(base_, MBYTE(kFbiMemMB), chipStats_, chipId, video);
   thread_ = std::thread(&Board::run, this);
   return true;
@@ -208,15 +210,33 @@ void Board::queue(const Work &work)
 
 void Board::flush()
 {
+  // A chip may wait for a write that the host still has for another chip of
+  // the board, such as a swap: so all chips get their writes before the
+  // host waits for any of them.
+  for (FxU32 i = 0; i < chipCount_; i++) {
+    if (master_[i].exists()) master_[i].handOver();
+  }
+  for (FxU32 i = 0; i < chipCount_; i++) {
+    if (master_[i].exists()) master_[i].waitForRoom();
+  }
+}
+
+void Board::handOver()
+{
   if (batch_.empty()) return;
   {
-    std::unique_lock<std::mutex> lock(mutex_);
-    workDone_.wait(lock, [&] { return stopping_ || (work_.size() < kMaxQueued); });
+    std::lock_guard<std::mutex> lock(mutex_);
     work_.insert(work_.end(), batch_.begin(), batch_.end());
     outstanding_ += batch_.size();
   }
   workQueued_.notify_one();
   batch_.clear();
+}
+
+void Board::waitForRoom()
+{
+  std::unique_lock<std::mutex> lock(mutex_);
+  workDone_.wait(lock, [&] { return stopping_ || (work_.size() < kMaxQueued); });
 }
 
 bool Board::busy()

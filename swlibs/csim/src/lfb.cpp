@@ -115,8 +115,8 @@ void Chip::lfbWrite(FxU32 offset, FxU32 data, FxU32 size)
   for (int i = 0; i < count; i++) {
     const int x = static_cast<int>((index + static_cast<FxU32>(i)) % kLfbWidth);
     int y = static_cast<int>((index / kLfbWidth) % kLfbWidth);
-    if (mode & SST_LFB_YORIGIN) y = state.yOrigin - y;
     if (!context_.sli.owns(y)) continue;
+    y = context_.frameRow(y, (mode & SST_LFB_YORIGIN) != 0, state.yOrigin);
 
     const FxU32 v = values[i];
     LfbPixel pixel;

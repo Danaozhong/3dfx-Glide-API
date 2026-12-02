@@ -44,8 +44,8 @@ enum class Write {
  * stored value, except for the registers in specialRead(). The chip
  * (chip.h) executes the command FIFO, 3D register and 3D LFB writes in a
  * thread of its own, in the order of the writes. The host thread queues
- * them in batches; reads hand the batch to the chip, so that the host sees
- * the chip progress when it polls.
+ * them in batches; reads hand the batches to the chips of the SLI board, so
+ * that the host sees the chip progress when it polls.
  */
 class Board {
 public:
@@ -59,9 +59,12 @@ public:
    * @param[in] chipId Index of the chip on its SLI board.
    * @param[in,out] video The video unit of the SLI board.
    * @param[in,out] lockstep Keeps the chips of the SLI board in step.
+   * @param[in,out] master The first chip of the SLI board, followed by the
+   * others.
+   * @param[in] chipCount Chips of the SLI board.
    * @return False if there is not enough memory.
    */
-  bool create(FxU32 chipId, Video &video, Lockstep &lockstep);
+  bool create(FxU32 chipId, Video &video, Lockstep &lockstep, Board *master, FxU32 chipCount);
   /// @brief True after a successful create().
   bool exists() const { return base_ != nullptr; }
   /// @brief Stops the thread of the chip, dropping the writes it did not execute.
@@ -134,8 +137,13 @@ private:
    * @param[in] work The write.
    */
   void queue(const Work &work);
-  /// @brief Hands the queued writes to the chip.
+  /// @brief Hands the queued writes of all chips of the SLI board to them,
+  /// then waits while their queues are full.
   void flush();
+  /// @brief Hands the queued writes to the chip.
+  void handOver();
+  /// @brief Waits while the chip has kMaxQueued writes queued.
+  void waitForRoom();
   /// @brief True while the chip has writes to execute.
   bool busy();
   /// @brief The thread of the chip.
@@ -147,6 +155,8 @@ private:
   Chip chip_;
   Video *video_ = nullptr;
   Lockstep *lockstep_ = nullptr;
+  Board *master_ = this;  ///< The first chip of the SLI board.
+  FxU32 chipCount_ = 1;   ///< Chips of the SLI board.
   FxU32 fifoStart_ = 0;  ///< Command FIFO, frame buffer offset.
   FxU32 fifoSize_ = 0;   ///< Command FIFO size in bytes. 0 means not configured.
   FxU32 currentLine_ = 0;  ///< Next value of vidCurrentLine without CSIM_REFRESH.

@@ -28,7 +28,8 @@
 ** - CSIM_REFRESH: a refresh rate in Hz; the video unit scans the swapped
 **   images out in real time, and swaps with vsync wait for its vertical
 **   retrace, see src/video.h and csimGetScannedFrame.
-** - CSIM_SLI_SYNC_SWAP: 1 makes the chips of an SLI board swap together.
+** - CSIM_SLI_SYNC_SWAP: 0 makes each chip of an SLI board swap on its own,
+**   instead of all of them together.
 **
 */
 #ifndef __CSIM_H__

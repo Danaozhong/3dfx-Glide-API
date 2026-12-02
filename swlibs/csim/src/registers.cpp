@@ -181,7 +181,7 @@ void Chip::swapBuffer()
         frameBuffer_.imagePixels(), frameBuffer_.imagePixels() + std::size_t{width} * height);
     display.width = width;
     display.height = height;
-    display.sli = context_.sli;
+    display.sli = scanOut();
   }
   video_->present(*this, cmd, std::move(display));
   if (!(cmd & SST_SWAP_DONT_SWAP)) {

@@ -141,10 +141,7 @@ FxI64 iterateTexture(FxI64 start, FxI32 dpdx, FxI32 dpdy, int dx, int dy)
 
 }  // namespace
 
-bool Rasterizer::rendersRow(int y, const RenderState &state) const
-{
-  return context_.sli.owns(state.flipY ? state.yOrigin - y : y);
-}
+bool Rasterizer::rendersRow(int y) const { return context_.sli.owns(y); }
 
 void Rasterizer::setupTriangle(const RenderState &state, ZIterator &z)
 {
@@ -242,7 +239,7 @@ void Rasterizer::triangle(const RenderState &state, ZIterator &z)
   }
 
   for (int y = yStart; y < yEnd; y++) {
-    if (rendersRow(y, state)) span(y, (y < yMid) ? edge1_ : edgeBC, state);
+    if (rendersRow(y)) span(y, (y < yMid) ? edge1_ : edgeBC, state);
   }
 }
 
@@ -326,7 +323,7 @@ void Rasterizer::fastFill(const RenderState &state)
   const int yStop = static_cast<int>(s.clipBottomTop & kMask);
 
   for (int y = yStart; y < yStop; y++) {
-    if (!rendersRow(y, state)) continue;
+    if (!rendersRow(y)) continue;
     for (int x = xStart; x < xStop; x++) fbiPixelPipeline_.fill(x, y, state);
   }
   context_.stats->fastFills++;

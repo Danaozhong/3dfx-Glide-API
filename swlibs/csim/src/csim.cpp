@@ -219,7 +219,7 @@ Board *Simulator::board(FxU32 index)
   Video &video = videoOf(index);
   Lockstep &lockstep = lockstepOf(index);
   lockstep.setChips(chipCount_);
-  if (!board.create(index - masterOf(index), video, lockstep)) {
+  if (!board.create(index - masterOf(index), video, lockstep, &boards_[masterOf(index)], chipCount_)) {
     std::fprintf(stderr, "csim: could not allocate the memory of board %u\n", unsigned(index));
     return nullptr;
   }

@@ -65,6 +65,7 @@ FxU32 expand6(FxU32 v) { return (v << 2) | (v >> 4); }
 
 bool FrameBuffer::pixelAddress(const BufferLayout &buffer, int x, int y, FxU32 &addr) const
 {
+  if (y < 0) return false;
   y = context_.sli.memoryRow(y);
   if (buffer.tiled) {
     addr = tiledAddress(buffer.base, buffer.stride, buffer.depth, x, y);
@@ -127,8 +128,9 @@ void FrameBuffer::captureImage(const BufferLayout &buffer, PixelFormat format, F
   imageHeight_ = height;
   image_.assign(static_cast<std::size_t>(width) * height, 0);
 
+  const Sli lines = context_.sli.scanOut(context_.chipId);
   for (FxU32 y = 0; y < height; y++) {
-    if (!context_.sli.owns(static_cast<int>(y))) continue;
+    if (!lines.owns(static_cast<int>(y))) continue;
     readRow(buffer, format, static_cast<int>(y), width, &image_[static_cast<std::size_t>(y) * width]);
   }
 }

@@ -31,6 +31,14 @@ constexpr FxU32 kChipTmu0 = 0x2;  ///< TMU t is kChipTmu0 << t.
  * bands of scanlines: a chip renders row y if (y & renderMask) is its
  * compareMask. Its memory holds only its own rows, without the bits of the
  * band number that select the chip.
+ *
+ * The chip decides on the row before the y origin, and flips the row in its
+ * memory: with a bottom y origin, row y goes to memory row
+ * yOrigin - memoryRow(y). So software swaps compareMask, and divides yOrigin
+ * by the number of chips. The video unit shows the bands of the index of the
+ * chip (cfgVideoCtrl1), see scanOut. Unless the frame has whole bands of all
+ * chips (480 rows do not with 4 chips), the flipped bands land in the wrong
+ * places.
  */
 struct Sli {
   bool enabled = false;
@@ -58,19 +66,45 @@ struct Sli {
   }
 
   /**
-   * @brief True if the chip renders a row of the frame buffer.
-   * @param[in] row The row, after the y origin is applied.
+   * @brief The rows that the video unit of a chip shows.
+   * @param[in] chipId Index of the chip on its board.
+   */
+  Sli scanOut(FxU32 chipId) const
+  {
+    Sli lines = *this;
+    lines.compareMask = (chipId << bandShift) & renderMask;
+    return lines;
+  }
+
+  /**
+   * @brief True if the chip renders a row.
+   * @param[in] row The row, before the y origin is applied.
    */
   bool owns(int row) const { return !enabled || ((static_cast<FxU32>(row) & renderMask) == compareMask); }
 
   /**
    * @brief The row in the memory of the chip.
-   * @param[in] row A row of the chip, after the y origin is applied.
+   * @param[in] row A row of the chip.
    */
   int memoryRow(int row) const
   {
     if (!enabled || (row < 0)) return row;
     return ((row >> (bandShift + chipShift)) << bandShift) | (row & static_cast<int>(scanMask));
+  }
+
+  /**
+   * @brief The row of the frame that a row of the chip goes to with a bottom
+   * y origin, -1 if it is above the frame.
+   * @param[in] row A row of the chip, before the y origin is applied.
+   * @param[in] yOrigin The bottom y origin, in rows of the memory of the chip.
+   * @param[in] chipId Index of the chip on its board.
+   */
+  int flipRow(int row, int yOrigin, FxU32 chipId) const
+  {
+    const int flipped = yOrigin - memoryRow(row);
+    if (!enabled || (flipped < 0)) return flipped;
+    const int band = static_cast<int>(scanOut(chipId).compareMask);
+    return ((flipped >> bandShift) << (bandShift + chipShift)) | band | (flipped & static_cast<int>(scanMask));
   }
 };
 
@@ -96,6 +130,13 @@ struct ChipContext {
   SstIORegs &io() const { return *reinterpret_cast<SstIORegs *>(base + SST_IO_OFFSET); }
   /// @brief The first byte of the frame buffer.
   FxU8 *frameBuffer() const { return base + SST_RAW_LFB_OFFSET; }
+  /**
+   * @brief The row of the frame buffer that a row of the chip goes to.
+   * @param[in] row The row, before the y origin is applied.
+   * @param[in] flip True for a bottom y origin.
+   * @param[in] yOrigin The bottom y origin.
+   */
+  int frameRow(int row, bool flip, int yOrigin) const { return flip ? sli.flipRow(row, yOrigin, chipId) : row; }
 };
 
 }  // namespace csim
