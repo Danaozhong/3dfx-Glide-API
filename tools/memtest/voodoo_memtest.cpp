@@ -374,6 +374,8 @@ struct Options {
   bool force = false;
   bool boot = true;
   bool info = false;
+  bool probe = false;
+  bool keepGoing = false;
   bool help = false;
 };
 
@@ -390,6 +392,9 @@ void printUsage(const char *program)
       << "  -b, --no-boot               does not boot a card that its BIOS did not boot\n"
       << "  -i, --info                  only prints the registers and the BIOS table, changes\n"
       << "                              nothing\n"
+      << "  -p, --probe                 only a few single accesses to the frame buffer, with\n"
+      << "                              the status of the chip after each\n"
+      << "  -k, --keep-going            runs all tests, also after the first failed one\n"
       << "  -h, --help                  this help\n"
       << "\n"
       << "Exit code 0 if the memory passed, 1 if it failed, 2 on other errors.\n";
@@ -405,13 +410,15 @@ std::optional<Options> parseOptions(int argc, char **argv)
       {"force", no_argument, nullptr, 'f'},
       {"no-boot", no_argument, nullptr, 'b'},
       {"info", no_argument, nullptr, 'i'},
+      {"probe", no_argument, nullptr, 'p'},
+      {"keep-going", no_argument, nullptr, 'k'},
       {"help", no_argument, nullptr, 'h'},
       {nullptr, 0, nullptr, 0},
   };
   Options options;
   int opt = 0;
 
-  while ((opt = getopt_long(argc, argv, "d:n:s:fbih", longOptions, nullptr)) != -1) {
+  while ((opt = getopt_long(argc, argv, "d:n:s:fbipkh", longOptions, nullptr)) != -1) {
     switch (opt) {
     case 'd': options.device = optarg; break;
     case 'n': options.passes = static_cast<std::uint32_t>(std::strtoul(optarg, nullptr, 0)); break;
@@ -419,6 +426,8 @@ std::optional<Options> parseOptions(int argc, char **argv)
     case 'f': options.force = true; break;
     case 'b': options.boot = false; break;
     case 'i': options.info = true; break;
+    case 'p': options.probe = true; break;
+    case 'k': options.keepGoing = true; break;
     case 'h': options.help = true; break;
     default: return std::nullopt;
     }
@@ -516,10 +525,58 @@ std::uint32_t runTests(memtest::Memory &memory, const Options &options)
         std::cout << "FAILED\n";
         printResult(result);
         failed++;
+        if (!options.keepGoing)
+          return failed;
       }
     }
   }
   return failed;
+}
+
+/// @brief Reads a word of the frame buffer, and prints it with the status of
+/// the chip.
+void probeRead(SstIORegs &regs, volatile std::uint32_t *frameBuffer, std::uint32_t index)
+{
+  std::uint32_t value = frameBuffer[index];
+  std::cout << "    read  [" << index << "] " << hex(value) << ", status " << hex(regs.status)
+            << '\n';
+}
+
+/// @brief Writes a word of the frame buffer, and prints the status of the chip
+/// right after and 1 ms later.
+void probeWrite(SstIORegs &regs, volatile std::uint32_t *frameBuffer, std::uint32_t index,
+                std::uint32_t value)
+{
+  frameBuffer[index] = value;
+  std::uint32_t status = regs.status;
+  usleep(1000);
+  std::cout << "    write [" << index << "] " << hex(value) << ", status " << hex(status)
+            << ", 1 ms later " << hex(regs.status) << '\n';
+}
+
+/**
+ * @brief Makes a few single accesses to the frame buffer.
+ *
+ * The status register has the free entries of the PCI FIFO in bits 0-4, and
+ * the busy bits of the chip in bits 5-9. The accesses are repeated without
+ * the PCI retry interval of pciInit0.
+ */
+void probe(SstIORegs &regs, volatile std::uint32_t *frameBuffer)
+{
+  for (int round = 0; round < 2; round++) {
+    if (round == 1)
+      regs.pciInit0 = regs.pciInit0 & ~SST_PCI_RETRY_INTERVAL;
+    std::cout << "  pciInit0 " << hex(regs.pciInit0) << ", status " << hex(regs.status) << '\n';
+    probeRead(regs, frameBuffer, 0);
+    probeRead(regs, frameBuffer, 0);
+    probeWrite(regs, frameBuffer, 0, round ? 0x13579bdf : 0x12345678);
+    probeRead(regs, frameBuffer, 0);
+    probeWrite(regs, frameBuffer, 1, round ? 0x02468ace : 0x9abcdef0);
+    probeRead(regs, frameBuffer, 1);
+    probeRead(regs, frameBuffer, 0);
+    if (interrupted)
+      return;
+  }
 }
 
 } // namespace
@@ -589,6 +646,12 @@ int main(int argc, char **argv)
 
   std::signal(SIGINT, onInterrupt);
   std::signal(SIGTERM, onInterrupt);
+
+  if (options->probe) {
+    LinearFrameBuffer linear(regs, card->isNapalm());
+    probe(regs, card->frameBuffer());
+    return kExitPassed;
+  }
 
   std::uint32_t failed = 0;
   {
