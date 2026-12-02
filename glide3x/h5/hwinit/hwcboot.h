@@ -29,7 +29,9 @@ extern "C" {
  * @brief Whether the card still has to be booted.
  *
  * There is no flag telling whether the BIOS ran, but it would have
- * programmed the memory timings of the table.
+ * programmed the memory timings of the table. The memory size and type bits
+ * of dramInit0 are strapped by the board and not in the table, so they are
+ * not compared.
  *
  * @param[in] io The memory mapped I/O registers of the card.
  * @param[in] cfg The configuration table of its BIOS.
@@ -42,7 +44,8 @@ FxBool hwcBootNeeded(SstIORegs *io, const hwcBiosCfg *cfg);
  *
  * Programs the registers in the order of the BIOS POST: PCI and AGP, the
  * PLLs, the memory controller, the mode register of the SGRAM/SDRAM, and
- * last lfbMemoryConfig and miscInit0.
+ * last lfbMemoryConfig and miscInit0. The strapped memory size and type bits
+ * of dramInit0 and dramInit1 are kept.
  *
  * @param[in] io The memory mapped I/O registers of the card.
  * @param[in] cfg The configuration table of its BIOS.

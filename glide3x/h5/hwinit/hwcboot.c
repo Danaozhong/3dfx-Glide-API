@@ -3,10 +3,19 @@
 */
 #include <unistd.h>
 
+#include <h3defs.h>
+
 #include "hwcboot.h"
 
 /* Bits of tmuGbeInit the BIOS keeps, memory type straps of DDR boards */
 #define TMUGBEINIT_KEEP_BITS 0x0e000000
+
+/* Bits of dramInit0/1 strapped by the board at reset: the number, size and
+ * banks of the memory chips, and SGRAM or SDRAM. The tables of the BIOS only
+ * have the timings, so these must not be overwritten. */
+#define DRAMINIT0_STRAP_BITS \
+  (SST_SGRAM_NUM_CHIPSETS | SST_H5_SGRAM_TYPE | SST_MCTL_DRAM_NUMBANKS)
+#define DRAMINIT1_STRAP_BITS SST_MCTL_TYPE_SDRAM
 
 /* Memory controller command that loads dramData into the mode register of
  * the SGRAM/SDRAM */
@@ -21,7 +30,8 @@
 FxBool
 hwcBootNeeded(SstIORegs *io, const hwcBiosCfg *cfg)
 {
-  return io->dramInit0 != cfg->dramInit0;
+  return (io->dramInit0 & ~DRAMINIT0_STRAP_BITS) !=
+         (cfg->dramInit0 & ~DRAMINIT0_STRAP_BITS);
 }
 
 void
@@ -38,8 +48,10 @@ hwcBootWithCfg(SstIORegs *io, const hwcBiosCfg *cfg)
   usleep(PLL_LOCK_TIME);
 
   io->miscInit1 = cfg->miscInit1;
-  io->dramInit0 = cfg->dramInit0;
-  io->dramInit1 = cfg->dramInit1;
+  io->dramInit0 = (cfg->dramInit0 & ~DRAMINIT0_STRAP_BITS) |
+                  (io->dramInit0 & DRAMINIT0_STRAP_BITS);
+  io->dramInit1 = (cfg->dramInit1 & ~DRAMINIT1_STRAP_BITS) |
+                  (io->dramInit1 & DRAMINIT1_STRAP_BITS);
   if (cfg->hasTmuGbeInit)
     io->tmuGbeInit = (cfg->tmuGbeInit & ~TMUGBEINIT_KEEP_BITS) |
                      (io->tmuGbeInit & TMUGBEINIT_KEEP_BITS);
