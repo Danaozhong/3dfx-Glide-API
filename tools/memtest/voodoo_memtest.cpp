@@ -210,6 +210,21 @@ public:
   /// @return What was done.
   hwcBootResult boot() const { return hwcSysfsBoot(dir_.c_str(), &regs(), isNapalm()); }
 
+  /// @return The configuration table of the BIOS, no value if the ROM has none.
+  std::optional<hwcBiosCfg> biosCfg() const
+  {
+    FxU8 *rom = nullptr;
+    FxU32 romSize = 0;
+    if (!hwcSysfsReadRom(dir_.c_str(), &rom, &romSize))
+      return std::nullopt;
+    hwcBiosCfg cfg{};
+    bool parsed = hwcBiosParseCfg(rom, romSize, isNapalm() ? FXTRUE : FXFALSE, &cfg);
+    std::free(rom);
+    if (!parsed)
+      return std::nullopt;
+    return cfg;
+  }
+
   /**
    * @brief Memory size per chip, from the strapping of the memory controller.
    * @return The size in bytes, 0 if the memory is not set up.
@@ -322,6 +337,7 @@ struct Options {
   std::uint32_t seed = 1;
   bool force = false;
   bool boot = true;
+  bool info = false;
   bool help = false;
 };
 
@@ -336,6 +352,8 @@ void printUsage(const char *program)
       << "  -s, --seed <n>              seed of the random pattern, default 1, changes per pass\n"
       << "  -f, --force                 runs even if a frame buffer driver uses the card\n"
       << "  -b, --no-boot               does not boot a card that its BIOS did not boot\n"
+      << "  -i, --info                  only prints the registers and the BIOS table, changes\n"
+      << "                              nothing\n"
       << "  -h, --help                  this help\n"
       << "\n"
       << "Exit code 0 if the memory passed, 1 if it failed, 2 on other errors.\n";
@@ -350,19 +368,21 @@ std::optional<Options> parseOptions(int argc, char **argv)
       {"seed", required_argument, nullptr, 's'},
       {"force", no_argument, nullptr, 'f'},
       {"no-boot", no_argument, nullptr, 'b'},
+      {"info", no_argument, nullptr, 'i'},
       {"help", no_argument, nullptr, 'h'},
       {nullptr, 0, nullptr, 0},
   };
   Options options;
   int opt = 0;
 
-  while ((opt = getopt_long(argc, argv, "d:n:s:fbh", longOptions, nullptr)) != -1) {
+  while ((opt = getopt_long(argc, argv, "d:n:s:fbih", longOptions, nullptr)) != -1) {
     switch (opt) {
     case 'd': options.device = optarg; break;
     case 'n': options.passes = static_cast<std::uint32_t>(std::strtoul(optarg, nullptr, 0)); break;
     case 's': options.seed = static_cast<std::uint32_t>(std::strtoul(optarg, nullptr, 0)); break;
     case 'f': options.force = true; break;
     case 'b': options.boot = false; break;
+    case 'i': options.info = true; break;
     case 'h': options.help = true; break;
     default: return std::nullopt;
     }
@@ -388,6 +408,35 @@ void printBootResult(hwcBootResult result)
     std::cout << "no usable configuration table in the ROM, the card is used as it is\n";
     break;
   }
+}
+
+/// @brief Prints the registers of the card and the table of its BIOS.
+void printInfo(const Card &card)
+{
+  SstIORegs &regs = card.regs();
+  std::cout << "miscInit0:   " << hex(regs.miscInit0) << '\n'
+            << "miscInit1:   " << hex(regs.miscInit1) << '\n'
+            << "dramInit0:   " << hex(regs.dramInit0) << '\n'
+            << "dramInit1:   " << hex(regs.dramInit1) << '\n'
+            << "strapInfo:   " << hex(regs.strapInfo) << '\n'
+            << "pllCtrl0:    " << hex(regs.pllCtrl0) << ", " << hwcBiosPllToKHz(regs.pllCtrl0)
+            << " kHz\n"
+            << "pllCtrl1:    " << hex(regs.pllCtrl1) << ", " << hwcBiosPllToKHz(regs.pllCtrl1)
+            << " kHz\n"
+            << "pllCtrl2:    " << hex(regs.pllCtrl2) << '\n'
+            << "Memory size: " << (card.memorySize() >> 20) << " MB, aperture "
+            << (card.frameBufferSize() >> 20) << " MB\n";
+
+  std::optional<hwcBiosCfg> cfg = card.biosCfg();
+  if (!cfg) {
+    std::cout << "BIOS table:  none\n";
+    return;
+  }
+  std::cout << "BIOS table:  dramInit0 " << hex(cfg->dramInit0) << ", dramInit1 "
+            << hex(cfg->dramInit1) << ", pllCtrl1 " << hex(cfg->pllCtrl1) << " ("
+            << hwcBiosPllToKHz(cfg->pllCtrl1) << " kHz), sgramMode " << hex(cfg->sgramMode)
+            << '\n'
+            << "BIOS ran:    " << (hwcBootNeeded(&regs, &*cfg) ? "no" : "yes") << '\n';
 }
 
 void printResult(const memtest::Result &result)
@@ -468,6 +517,10 @@ int main(int argc, char **argv)
   if (regs.dramInit0 == 0xffffffff) {
     std::cerr << "The card does not respond.\n";
     return kExitError;
+  }
+  if (options->info) {
+    printInfo(*card);
+    return kExitPassed;
   }
   if (options->boot)
     printBootResult(card->boot());
