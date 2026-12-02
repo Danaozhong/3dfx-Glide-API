@@ -15,6 +15,8 @@ namespace {
 // address, and vgaInit0 with the extensions and without the legacy decode
 constexpr FxU32 kResetBits = 0xf3;
 constexpr FxU32 kClutInvert = 0x1;
+// The PCI straps of miscInit1, kept from the card
+constexpr FxU32 kPciStraps = 0x1f000000;
 constexpr FxU32 kVgaInit0 = 0x340;
 
 // The I/O registers of a card that was not booted, in RAM
@@ -40,7 +42,7 @@ TEST(Boot, ProgramsTheRegistersOfTheTable)
     EXPECT_EQ(regs.io->agpInit, 0x33333333u);
     EXPECT_EQ(regs.io->pllCtrl1, kPll166MHz);
     EXPECT_EQ(regs.io->pllCtrl2, 0u);
-    EXPECT_EQ(regs.io->miscInit1, 0x22222222u | kClutInvert);
+    EXPECT_EQ(regs.io->miscInit1, (0x22222222u & ~kPciStraps) | kClutInvert);
     EXPECT_EQ(regs.io->dramInit0, 0x001ea9b9u);
     EXPECT_EQ(regs.io->dramInit1, 0x00240031u);
     EXPECT_EQ(regs.io->lfbMemoryConfig, 0x1fffu);
@@ -100,6 +102,16 @@ TEST(Boot, KeepsTheMemoryStrapsOfDramInit)
     EXPECT_EQ(boot(regs, makeRom(), false), HWC_BOOT_DONE);
     EXPECT_EQ(regs.io->dramInit0, 0x001ea9b9u | SST_SGRAM_NUM_CHIPSETS | SST_SGRAM_TYPE_16MBIT);
     EXPECT_EQ(regs.io->dramInit1, 0x00240031u | SST_MCTL_TYPE_SDRAM);
+}
+
+TEST(Boot, KeepsThePciStrapsOfMiscInit1)
+{
+    Registers regs;
+    regs.io->miscInit1 = SST_PCI_FAST_DEVICE | SST_PCI_BIOS_SIZE;
+
+    EXPECT_EQ(boot(regs, makeRom(), false), HWC_BOOT_DONE);
+    EXPECT_EQ(regs.io->miscInit1 & kPciStraps,
+              static_cast<FxU32>(SST_PCI_FAST_DEVICE | SST_PCI_BIOS_SIZE));
 }
 
 TEST(Boot, LeavesACardBootedByItsBiosAlone)

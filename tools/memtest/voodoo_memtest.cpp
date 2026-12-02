@@ -565,7 +565,12 @@ int main(int argc, char **argv)
   }
   if (options->boot)
     printBootResult(card->boot());
-  std::cout << "dramInit0:   " << hex(regs.dramInit0) << '\n'
+  // Like Glide: without the wait states, the bus can be too fast for the
+  // chip, which then loses writes and returns wrong reads.
+  regs.pciInit0 = regs.pciInit0 | SST_PCI_READ_WS | SST_PCI_WRITE_WS;
+  std::cout << "pciInit0:    " << hex(regs.pciInit0) << '\n'
+            << "miscInit1:   " << hex(regs.miscInit1) << '\n'
+            << "dramInit0:   " << hex(regs.dramInit0) << '\n'
             << "dramInit1:   " << hex(regs.dramInit1) << '\n'
             << "strapInfo:   " << hex(regs.strapInfo) << '\n'
             << "vgaInit0:    " << hex(regs.vgaInit0) << '\n'
