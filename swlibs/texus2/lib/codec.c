@@ -1450,7 +1450,9 @@ quantize4bpp_block(float input[][3], FxI32  ainput[], void *bits)
         if ( ainput[i] <=  a_tolerance )
             ainput[i] = 0;
 
-        if ( ainput[i] == 0 )  // XXXdwm  Also condition on: "&& alpha != 2" ?
+        // A transparent texel must not make a partially transparent block
+        // bimodal, whose modes only have opaque and transparent texels.
+        if (( ainput[i] == 0 ) && ( alpha != 2 ))
             alpha = 1;
         else if ( ainput[i] != 255 )
             alpha = 2;
