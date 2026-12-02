@@ -17,6 +17,12 @@
   (SST_SGRAM_NUM_CHIPSETS | SST_H5_SGRAM_TYPE | SST_MCTL_DRAM_NUMBANKS)
 #define DRAMINIT1_STRAP_BITS SST_MCTL_TYPE_SDRAM
 
+/* PCI straps of miscInit1: fast device, BIOS size, 66 MHz, AGP and device
+ * type */
+#define MISCINIT1_STRAP_BITS                                       \
+  (SST_PCI_FAST_DEVICE | SST_PCI_BIOS_SIZE | SST_PCI_66_MHZ |      \
+   SST_PCI_AGP_ENABLED | SST_PCI_DEVICE_TYPE)
+
 /* Memory controller commands that load dramData into the mode register of
  * the SGRAM/SDRAM, and into the write mask and color registers of SGRAM */
 #define DRAM_CMD_LOAD_MODE 0x10d
@@ -65,7 +71,8 @@ hwcBootWithCfg(SstIORegs *io, const hwcBiosCfg *cfg)
   (void)io->pllCtrl1;
   usleep(PLL_LOCK_TIME);
 
-  io->miscInit1 = cfg->miscInit1;
+  io->miscInit1 = (cfg->miscInit1 & ~MISCINIT1_STRAP_BITS) |
+                  (io->miscInit1 & MISCINIT1_STRAP_BITS);
   io->dramInit0 = (cfg->dramInit0 & ~DRAMINIT0_STRAP_BITS) |
                   (io->dramInit0 & DRAMINIT0_STRAP_BITS);
   io->dramInit1 = (cfg->dramInit1 & ~DRAMINIT1_STRAP_BITS) |
@@ -77,7 +84,7 @@ hwcBootWithCfg(SstIORegs *io, const hwcBiosCfg *cfg)
   io->dramData = cfg->sgramMode;
   io->dramCommand = DRAM_CMD_LOAD_MODE;
   if (io->dramInit1 & SST_MCTL_TYPE_SDRAM) {
-    io->miscInit1 = cfg->miscInit1 | SST_DISABLE_2D_BLOCK_WRITE;
+    io->miscInit1 = io->miscInit1 | SST_DISABLE_2D_BLOCK_WRITE;
   } else {
     io->dramData = 0xffffffff;
     io->dramCommand = DRAM_CMD_LOAD_MASK;
