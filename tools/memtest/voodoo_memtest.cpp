@@ -314,17 +314,71 @@ private:
   std::optional<Mapping> frameBuffer_;
 };
 
+/**
+ * @brief Accesses to the frame buffer, paced by the PCI FIFO of the chip.
+ *
+ * Writes wait for free entries in the FIFO, reads until the chip is idle, so
+ * that the chip never has to retry an access. Some PCIe to PCI bridges, like
+ * the ASM1083, do not cope with the retries: they lose the writes, return
+ * 0xffffffff for the reads, and in the end the link is reset.
+ */
+class PacedFrameBuffer {
+public:
+  PacedFrameBuffer(SstIORegs &regs, volatile std::uint32_t *words) : regs_(regs), words_(words) {}
+
+  std::uint32_t read(std::size_t index)
+  {
+    waitFor([](std::uint32_t status) { return (status & SST_BUSY) == 0; });
+    freeEntries_ = 0;
+    return words_[index];
+  }
+
+  void write(std::size_t index, std::uint32_t value)
+  {
+    if (freeEntries_ == 0)
+      freeEntries_ = waitFor([](std::uint32_t status) { return (status & SST_PCIFIFO_FREE) != 0; }) &
+                     SST_PCIFIFO_FREE;
+    if (freeEntries_ > 0)
+      freeEntries_--;
+    words_[index] = value;
+  }
+
+private:
+  /// Polls of the status register before an access is made anyway, about a
+  /// second
+  static constexpr int kMaxPolls = 1000000;
+
+  /// @return The last status.
+  template <typename Ready> std::uint32_t waitFor(Ready ready) const
+  {
+    std::uint32_t status = regs_.status;
+    for (int poll = 0; poll < kMaxPolls && !ready(status); poll++)
+      status = regs_.status;
+    return status;
+  }
+
+  SstIORegs &regs_;
+  volatile std::uint32_t *words_;
+  std::uint32_t freeEntries_ = 0;
+};
+
 /// @brief The frame buffer of a card, as memory under test.
 class FrameBufferMemory : public memtest::Memory {
 public:
-  FrameBufferMemory(volatile std::uint32_t *words, std::uint32_t size) : words_(words), size_(size) {}
+  FrameBufferMemory(PacedFrameBuffer &frameBuffer, std::uint32_t size)
+      : frameBuffer_(frameBuffer), size_(size)
+  {
+  }
 
   std::uint32_t size() const override { return size_; }
-  std::uint32_t read(std::uint32_t offset) override { return words_[offset / 4]; }
-  void write(std::uint32_t offset, std::uint32_t value) override { words_[offset / 4] = value; }
+  std::uint32_t read(std::uint32_t offset) override { return frameBuffer_.read(offset / 4); }
+  void write(std::uint32_t offset, std::uint32_t value) override
+  {
+    frameBuffer_.write(offset / 4, value);
+  }
 
 private:
-  volatile std::uint32_t *words_;
+  PacedFrameBuffer &frameBuffer_;
   std::uint32_t size_;
 };
 
@@ -348,22 +402,23 @@ private:
 /// @brief Saves the content of the memory, and restores it when destroyed.
 class SavedContent {
 public:
-  SavedContent(volatile std::uint32_t *words, std::uint32_t size) : words_(words), saved_(size / 4)
+  SavedContent(PacedFrameBuffer &frameBuffer, std::uint32_t size)
+      : frameBuffer_(frameBuffer), saved_(size / 4)
   {
     for (std::size_t i = 0; i < saved_.size(); i++)
-      saved_[i] = words_[i];
+      saved_[i] = frameBuffer_.read(i);
   }
   ~SavedContent()
   {
     for (std::size_t i = 0; i < saved_.size(); i++)
-      words_[i] = saved_[i];
+      frameBuffer_.write(i, saved_[i]);
   }
 
   SavedContent(const SavedContent &) = delete;
   SavedContent &operator=(const SavedContent &) = delete;
 
 private:
-  volatile std::uint32_t *words_;
+  PacedFrameBuffer &frameBuffer_;
   std::vector<std::uint32_t> saved_;
 };
 
@@ -656,8 +711,9 @@ int main(int argc, char **argv)
   std::uint32_t failed = 0;
   {
     LinearFrameBuffer linear(regs, card->isNapalm());
-    SavedContent saved(card->frameBuffer(), size);
-    FrameBufferMemory memory(card->frameBuffer(), size);
+    PacedFrameBuffer frameBuffer(regs, card->frameBuffer());
+    SavedContent saved(frameBuffer, size);
+    FrameBufferMemory memory(frameBuffer, size);
     failed = runTests(memory, *options);
   }
 
