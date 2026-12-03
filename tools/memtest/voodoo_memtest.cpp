@@ -444,6 +444,8 @@ struct Options {
   bool probe = false;
   bool keepGoing = false;
   bool help = false;
+  /// Offset and size in bytes of the memory to print.
+  std::optional<std::pair<std::uint32_t, std::uint32_t>> dump;
 };
 
 void printUsage(const char *program)
@@ -462,6 +464,8 @@ void printUsage(const char *program)
       << "  -p, --probe                 only a few single accesses to the frame buffer, with\n"
       << "                              the status of the chip after each\n"
       << "  -k, --keep-going            runs all tests, also after the first failed one\n"
+      << "  -D, --dump <offset>:<bytes> only prints that part of the memory as words, changes\n"
+      << "                              nothing\n"
       << "  -h, --help                  this help\n"
       << "\n"
       << "Exit code 0 if the memory passed, 1 if it failed, 2 on other errors.\n";
@@ -479,13 +483,15 @@ std::optional<Options> parseOptions(int argc, char **argv)
       {"info", no_argument, nullptr, 'i'},
       {"probe", no_argument, nullptr, 'p'},
       {"keep-going", no_argument, nullptr, 'k'},
+      {"dump", required_argument, nullptr, 'D'},
       {"help", no_argument, nullptr, 'h'},
       {nullptr, 0, nullptr, 0},
   };
   Options options;
   int opt = 0;
+  char *end = nullptr;
 
-  while ((opt = getopt_long(argc, argv, "d:n:s:fbipkh", longOptions, nullptr)) != -1) {
+  while ((opt = getopt_long(argc, argv, "d:n:s:fbipkD:h", longOptions, nullptr)) != -1) {
     switch (opt) {
     case 'd': options.device = optarg; break;
     case 'n': options.passes = static_cast<std::uint32_t>(std::strtoul(optarg, nullptr, 0)); break;
@@ -495,6 +501,14 @@ std::optional<Options> parseOptions(int argc, char **argv)
     case 'i': options.info = true; break;
     case 'p': options.probe = true; break;
     case 'k': options.keepGoing = true; break;
+    case 'D': {
+      auto offset = static_cast<std::uint32_t>(std::strtoul(optarg, &end, 0));
+      if (*end != ':')
+        return std::nullopt;
+      auto bytes = static_cast<std::uint32_t>(std::strtoul(end + 1, nullptr, 0));
+      options.dump = std::make_pair(offset, bytes);
+      break;
+    }
     case 'h': options.help = true; break;
     default: return std::nullopt;
     }
@@ -533,7 +547,7 @@ void printCmdFifo(const Card &card, const char *name, CmdFifo &fifo)
             << ", readPtr " << hex(readPtr) << ", aMin " << hex(fifo.aMin) << ", aMax "
             << hex(fifo.aMax) << ", depth " << hex(fifo.depth) << ", holeCount "
             << hex(fifo.holeCount) << '\n';
-  if ((fifo.baseSize & SST_CMDFIFOEN) == 0)
+  if (readPtr == 0)
     return;
 
   std::uint32_t index = readPtr / sizeof(std::uint32_t);
@@ -777,6 +791,16 @@ int main(int argc, char **argv)
   }
   if (options->info) {
     printInfo(*card);
+    return kExitPassed;
+  }
+  if (options->dump) {
+    auto [offset, bytes] = *options->dump;
+    if (offset + bytes > card->frameBufferSize()) {
+      std::cerr << "The dump is outside of the frame buffer.\n";
+      return kExitError;
+    }
+    for (std::uint32_t at = offset & ~3u; at < offset + bytes; at += sizeof(std::uint32_t))
+      std::cout << hex(at) << ": " << hex(card->frameBuffer()[at / sizeof(std::uint32_t)]) << '\n';
     return kExitPassed;
   }
   if (options->boot)
