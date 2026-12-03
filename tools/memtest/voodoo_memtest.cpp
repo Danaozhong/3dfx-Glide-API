@@ -198,10 +198,14 @@ public:
 
     io_ = Mapping::open(dir_ / "resource0");
     frameBuffer_ = Mapping::open(dir_ / "resource1");
-    return io_ && frameBuffer_ && io_->size() >= sizeof(SstIORegs);
+    return io_ && frameBuffer_ && io_->size() >= SST_CMDAGP_OFFSET + sizeof(SstCRegs);
   }
 
   SstIORegs &regs() const { return *reinterpret_cast<SstIORegs *>(io_->words()); }
+  SstCRegs &cmdRegs() const
+  {
+    return *reinterpret_cast<SstCRegs *>(io_->words() + SST_CMDAGP_OFFSET / sizeof(std::uint32_t));
+  }
   volatile std::uint32_t *frameBuffer() const { return frameBuffer_->words(); }
   std::size_t frameBufferSize() const { return frameBuffer_->size(); }
 
@@ -518,6 +522,30 @@ void printBootResult(hwcBootResult result)
   }
 }
 
+/// @brief Prints the registers of a command FIFO, and the words around its
+/// read pointer.
+void printCmdFifo(const Card &card, const char *name, CmdFifo &fifo)
+{
+  constexpr std::uint32_t kWordsAround = 8;
+
+  std::uint32_t readPtr = fifo.readPtrL;
+  std::cout << name << ":   baseAddr " << hex(fifo.baseAddrL) << ", baseSize " << hex(fifo.baseSize)
+            << ", readPtr " << hex(readPtr) << ", aMin " << hex(fifo.aMin) << ", aMax "
+            << hex(fifo.aMax) << ", depth " << hex(fifo.depth) << ", holeCount "
+            << hex(fifo.holeCount) << '\n';
+  if ((fifo.baseSize & SST_CMDFIFOEN) == 0)
+    return;
+
+  std::uint32_t index = readPtr / sizeof(std::uint32_t);
+  std::uint32_t first = index > kWordsAround ? index - kWordsAround : 0;
+  std::uint32_t end = index + kWordsAround;
+  if (end > card.frameBufferSize() / sizeof(std::uint32_t))
+    return;
+  for (std::uint32_t word = first; word < end; word++)
+    std::cout << (word == index ? "  > " : "    ") << hex(word * sizeof(std::uint32_t)) << ": "
+              << hex(card.frameBuffer()[word]) << '\n';
+}
+
 /// @brief Prints the registers of the card and the table of its BIOS.
 void printInfo(const Card &card)
 {
@@ -537,7 +565,10 @@ void printInfo(const Card &card)
             << " kHz\n"
             << "pllCtrl2:    " << hex(regs.pllCtrl2) << '\n'
             << "Memory size: " << (card.memorySize() >> 20) << " MB, aperture "
-            << (card.frameBufferSize() >> 20) << " MB\n";
+            << (card.frameBufferSize() >> 20) << " MB\n"
+            << "lfbMemoryConfig: " << hex(regs.lfbMemoryConfig) << '\n';
+  printCmdFifo(card, "cmdFifo0", card.cmdRegs().cmdFifo0);
+  printCmdFifo(card, "cmdFifo1", card.cmdRegs().cmdFifo1);
 
   std::optional<hwcBiosCfg> cfg = card.biosCfg();
   if (!cfg) {
