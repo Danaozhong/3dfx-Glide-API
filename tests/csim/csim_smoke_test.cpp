@@ -15,6 +15,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <fstream>
 #include <iterator>
@@ -37,6 +38,8 @@
 #include <glide.h>
 #include <csimstats.h>
 
+#include "bsp.h"
+#include "quake_scene.h"
 #include "scene.h"
 
 namespace {
@@ -539,6 +542,117 @@ TEST_F(GlideCsim, DrawsTheUtahTeapot)
   EXPECT_GT(red(image.at(300, 250)), 100u) << "teapot body";
   EXPECT_GT(blue(image.at(320, 2)), red(image.at(320, 2))) << "sky";
   EXPECT_GT(green(image.at(20, 470)), 80u) << "floor";
+}
+
+// The average colors of the blocks of kThumbnailBlock x kThumbnailBlock
+// pixels of an image, 0xRRGGBB.
+constexpr unsigned int kThumbnailBlock = 16;
+
+std::vector<unsigned int> thumbnail(const SwappedImage &image)
+{
+  std::vector<unsigned int> blocks;
+  for (unsigned int by = 0; by + kThumbnailBlock <= image.height(); by += kThumbnailBlock) {
+    for (unsigned int bx = 0; bx + kThumbnailBlock <= image.width(); bx += kThumbnailBlock) {
+      unsigned int r = 0, g = 0, b = 0;
+      for (unsigned int y = by; y < by + kThumbnailBlock; y++) {
+        for (unsigned int x = bx; x < bx + kThumbnailBlock; x++) {
+          r += red(image.at(x, y));
+          g += green(image.at(x, y));
+          b += blue(image.at(x, y));
+        }
+      }
+      const unsigned int n = kThumbnailBlock * kThumbnailBlock;
+      blocks.push_back(((r / n) << 16) | ((g / n) << 8) | (b / n));
+    }
+  }
+  return blocks;
+}
+
+// Golden files, which tests compare their results with. With
+// CSIM_UPDATE_GOLDEN set, the tests write them instead.
+const std::string kGoldenDir = CSIM_GOLDEN_DIR;
+
+// The golden thumbnails are text files of RRGGBB in hex, a row of blocks per
+// line.
+
+std::vector<unsigned int> readGolden(const std::string &name)
+{
+  std::vector<unsigned int> blocks;
+  std::FILE *file = std::fopen((kGoldenDir + "/" + name).c_str(), "r");
+  if (file == nullptr) return blocks;
+  for (unsigned int value; std::fscanf(file, "%6x", &value) == 1;) blocks.push_back(value);
+  std::fclose(file);
+  return blocks;
+}
+
+bool writeGolden(const std::string &name, const std::vector<unsigned int> &blocks, unsigned int perRow)
+{
+  std::FILE *file = std::fopen((kGoldenDir + "/" + name).c_str(), "w");
+  if (file == nullptr) return false;
+  for (std::size_t i = 0; i < blocks.size(); i++) {
+    std::fprintf(file, "%06x%c", blocks[i], ((i + 1) % perRow == 0) ? '\n' : ' ');
+  }
+  return std::fclose(file) == 0;
+}
+
+// Compares the thumbnail of the image with the golden one. Blocks may differ
+// a bit, the vertices are computed in floating point on the CPU, which
+// rounds differently with x87 and SSE.
+void expectLikeGolden(const SwappedImage &image, const std::string &name)
+{
+  const std::vector<unsigned int> actual = thumbnail(image);
+  if (std::getenv("CSIM_UPDATE_GOLDEN") != nullptr) {
+    EXPECT_TRUE(writeGolden(name, actual, image.width() / kThumbnailBlock)) << "cannot write " << name;
+    return;
+  }
+  const std::vector<unsigned int> golden = readGolden(name);
+  ASSERT_EQ(golden.size(), actual.size()) << "no golden thumbnail " << kGoldenDir << "/" << name
+                                          << ", set CSIM_UPDATE_GOLDEN to write it";
+  const unsigned int perRow = image.width() / kThumbnailBlock;
+  unsigned int different = 0;
+  for (std::size_t i = 0; i < actual.size(); i++) {
+    unsigned int worst = 0;
+    for (int shift : {16, 8, 0}) {
+      const int a = static_cast<int>((actual[i] >> shift) & 0xFF), g = static_cast<int>((golden[i] >> shift) & 0xFF);
+      worst = std::max(worst, static_cast<unsigned int>(std::abs(a - g)));
+    }
+    EXPECT_LE(worst, 48u) << name << ": block " << i % perRow << ", " << i / perRow << " is " << std::hex
+                          << actual[i] << " instead of " << golden[i];
+    different += worst > 6;
+  }
+  EXPECT_LE(different, actual.size() / 100) << name << ": blocks that differ by more than 6";
+}
+
+// The map of examples/quake: palette textures with mipmaps on TMU0, times
+// the lightmaps on TMU1, in the views of the map.
+TEST_F(GlideCsim, DrawsALibreQuakeMap)
+{
+  quake::Map map;
+  quake::Palette palette;
+  std::string error;
+  ASSERT_TRUE(map.load(QUAKE_DATA_DIR "/lq_e0m6.bsp", error)) << error;
+  ASSERT_TRUE(quake::loadPalette(QUAKE_DATA_DIR "/palette.lmp", palette, error)) << error;
+  ASSERT_EQ(map.cameras.size(), 2u) << "the intermission and the start";
+
+  ASSERT_NO_FATAL_FAILURE(openWindow());
+  const CsimStats before = getStats();
+  quake::Scene scene;
+  ASSERT_TRUE(scene.load(map, palette, error)) << error;
+  for (std::size_t view = 0; view < map.cameras.size(); view++) {
+    scene.draw(map.cameras[view], 640.0f, 480.0f);
+    grBufferSwap(1);
+    grFinish();
+    EXPECT_GT(scene.trianglesDrawn(), 5000u) << "view " << view;
+
+    const SwappedImage image(0);
+    ASSERT_TRUE(image.valid());
+    ASSERT_EQ(image.width(), 640u);
+    ASSERT_EQ(image.height(), 480u);
+    expectLikeGolden(image, "quake_lq_e0m6_view" + std::to_string(view) + ".txt");
+  }
+  const CsimStats after = getStats();
+  EXPECT_EQ(after.fifoErrors, before.fifoErrors);
+  EXPECT_EQ(after.unsimulated, before.unsimulated);
 }
 
 // A 565 texel with red growing along s, green along t.
@@ -1273,9 +1387,6 @@ TEST_F(GlideCsim, AddressesTheMipmapLevelsOfCompressedTextures)
   EXPECT_EQ(after.unsimulated, before.unsimulated);
 }
 
-// Golden files, which tests compare their results with. With
-// CSIM_UPDATE_GOLDEN set, the tests write them instead.
-const std::string kGoldenDir = CSIM_GOLDEN_DIR;
 // Input data of the tests.
 const std::string kDataDir = CSIM_DATA_DIR;
 

@@ -7,11 +7,13 @@
 
 glide_add_gtest(csim_smoke_test
     SOURCES csim_smoke_test.cpp
-    LIBRARIES ${CMAKE_PROJECT_NAME} teapot_scene
+    LIBRARIES ${CMAKE_PROJECT_NAME} teapot_scene quake_scene
 )
-# The images that the tests expect, and their input data, see
-# CompressesSampleTexturesLikeTheGoldenImage.
+# The images that the tests expect, and their input data: the thumbnails of
+# the Quake map (expectLikeGolden) and the compressed sample textures
+# (CompressesSampleTexturesLikeTheGoldenImage).
 target_compile_definitions(csim_smoke_test PRIVATE
+    QUAKE_DATA_DIR="${QUAKE_DATA_DIR}"
     CSIM_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/golden"
     CSIM_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data"
 )

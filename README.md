@@ -1,11 +1,10 @@
 # 3dfx Glide API
 
-This is the source code to 3Dfx Glide for Voodoo graphics accelerators. It's forked from the original CVS repo of Glide open source project at sourceforge:  https://sourceforge.net/projects/glide/
+This is the source code of 3dfx Glide for Voodoo graphics accelerators. It's forked from the original CVS repository of the Glide open source project on SourceForge: https://sourceforge.net/projects/glide/
 
 The code has been ported to CMake and works on all major modern platforms (Linux, macOS and Windows), and supports cross-compilation for Win9x. All builds are automated in the CI.
 
-The source is licensed under 3DFX GLIDE Source Code General Public License.
-
+The source is licensed under the 3DFX GLIDE Source Code General Public License.
 
 ![Running the Glide Lib built by the CI on Win98](docs/win98_running_glide_lib_built_by_ci.jpeg)
 
@@ -27,7 +26,7 @@ The 32-bit Glide library built by the CI (using MinGW and GCC 13) running on Win
 Although 3dfx disappeared from the market in 2000, there is still a large community of enthusiasts that enjoy using 3dfx video cards up to this day.
 A part of these enthusiasts focus on providing software for modern-day operating systems, and this is where this project comes in.
 
-The Glide API is, similar to OpenGL/Direct3D, a 3D API. It is used by many old-school video games, and in order to run these games on present-day OS, the Glide API libraries need to be available.
+The Glide API is, similar to OpenGL/Direct3D, a 3D API. It is used by many old-school video games, and in order to run these games on present-day operating systems, the Glide API libraries need to be available.
 
 This project is a port of the Open-Source Linux Glide libraries to CMake to make cross-platform builds possible, and get rid of a large set of hard-to-use makefiles.
 
@@ -41,7 +40,7 @@ The library supports builds for the following platforms:
 
 ## `CSIM` - The Chip Simulator
 
-![Utah teapot rendered on the chip simulator](docs/teapot_sample_render.png)
+![Utah teapot rendered on the chip simulator](docs/csim_progress/v1_teapot.png)
 
 The [Utah teapot](https://en.wikipedia.org/wiki/Utah_teapot) rendered with the Glide3 API from this repository on a 3dfx Napalm (VSA-100) chip simulator.
 
@@ -51,34 +50,21 @@ The [Utah teapot](https://en.wikipedia.org/wiki/Utah_teapot) rendered with the G
 
 3dfx engineers initially used a software implementation (`CSIM`) of the Napalm chip to test driver development. Although leaked, the source code of this simulator is proprietary. However, it gives us insights into how the Napalm chip behaves internally: how the command FIFO takes the commands from the driver, how the registers are mapped, and more. This knowledge was used to re-implement the chip simulator in C++ (`swlibs/csim`).
 
-![The first time the chip simulator displayed something](docs/first_rendering.png)
+![The first time the chip simulator displayed something](docs/csim_progress/v1_first_triangles.png)
 
 The simulator allows developing and testing the Glide API even for systems where 3dfx hardware is not available. It can be used on all major platforms (Windows, Linux and macOS).
 
-The current implementation is still very basic and only supports triangle rendering and a limited feature set of one TMU. Geometry transformation and lighting are calculated on the CPU, just like in real Glide games of the time.
-
-The chip simulator displays the rendering output in a separate window. On Windows, it uses the Win32 API, on Linux and macOS it uses Qt. The window can be turned off for unit or CI tests using a CMake switch.
+The current implementation supports triangle rendering with both TMUs, but not yet fog, alpha blending or anti-aliasing. Geometry transformation and lighting are calculated on the CPU, just like in real Glide games of the time. [The progress of the chip simulator](docs/csim_progress.md) shows what it could render at each stage of development.
 
 The chip simulator is not a Glide emulator: it does not wrap the Glide calls to a different rendering API such as OpenGL. Instead, this simulator sits one level lower and simulates the 3dfx chip itself. The Glide API works exactly as it does with a real 3dfx video card. The chip simulator pretends to be a 3dfx device (`0x121A`), and is then initialized by the Glide API.
 
 The simulator is very slow, but speed was not the goal. Instead, `CSIM` was developed to replicate the real 3dfx hardware as accurately as possible. Although not implemented yet, it will include all the original features and quirks, such as T-Buffer effects, RGSS anti-aliasing, and SLI artifacts.
 
-### The 3dfx SDK Examples
-`examples/3dfx` contains the original test programs of the 3dfx Glide3 SDK (`test00` to `test49`, `sbench` and `display`), each showing one Glide feature. They are built with `-DGLIDE_BUILD_3DFX_EXAMPLES=ON`. With `-DBUILD_HAL_CSIM=ON`, they run on the chip simulator.
+### Sample Programs
 
-![test24 running on macOS](docs/csim_running_macos.png)
-
-`test24` running 3dfx Glide on macOS using the chip simulator (anti-aliasing is not working yet).
-
-Build the examples as follows:
-```sh
-mkdir bin_examples
-cd bin_examples
-cmake -DBUILD_HAL_CSIM=ON -DGLIDE_BUILD_3DFX_EXAMPLES=ON ..
-cmake --build .
-ctest -L 3dfx
-```
-Because they were originally designed for standalone running, `ctest` runs every program for 3 frames and writes the rendered images to `examples/3dfx/images` in the build directory. Started by hand, the program runs normally as designed by 3dfx.
+- [Utah teapot](examples/teapot/README.md): the Utah teapot, lit per vertex and Gouraud shaded.
+- [LibreQuake](examples/quake/README.md): draws a map of LibreQuake like GLQuake did on a Voodoo2.
+- [The 3dfx SDK examples](examples/3dfx/README.md): the original test programs of the 3dfx Glide3 SDK, which also run on the chip simulator.
 
 ## How to Build?
 The libraries are built under Linux, using the `mingw-w64` cross-platform compiler. The Glide3x library for Voodoo3/4/5 is also built with Visual Studio in the GitHub Actions CI environment, and its HAL_CSIM build is tested there with the chip simulator.
@@ -90,7 +76,6 @@ The Glide API comes in two versions, Glide2x and Glide3x. Both versions have dif
 * h5 (Glide3x only) is for Voodoo Banshee/Voodoo3/Velocity and Voodoo4/5 cards
 
 The simplest way to build the libraries is to use the provided docker container, and refer to the build steps of the GitHub Actions.
-
 
 The struct offset headers `fxgasm.h` and `fxinline.h` are generated automatically during the build, with the same compiler and configuration as the DLL. Do not copy them into the source directories, the build stops if it finds old copies there.
 
@@ -127,7 +112,7 @@ mkdir bin_win32
 cd bin_win32
 ```
 
-Generate project, build, generate header files... 
+Generate the project, build it, and generate the header file:
 ```ps1
 cmake -A Win32 ..
 cmake --build .
@@ -147,7 +132,7 @@ Similar to the steps before, generate your Visual Studio solution, and build the
 cmake -A Win32 ..
 cmake --build .
 ```
-The glide3x.dll should be generated in the bin_win32\glide3x\h5\Debug directory, ready for use.
+The `glide3x.dll` should be generated in the `bin_win32\glide3x\h5\Debug` directory, ready for use.
 
 ### Linux DRI / `tdfx` Build (Obsolete)
 
