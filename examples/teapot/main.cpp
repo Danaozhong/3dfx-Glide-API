@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <csignal>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -175,6 +176,11 @@ private:
 #endif
 };
 
+// Ctrl+C quits like a key, so that the board leaves the mode of the window.
+volatile std::sig_atomic_t interrupted = 0;
+
+void onInterrupt(int) { interrupted = 1; }
+
 // False once the frames cannot be seen any more.
 bool displayOpen()
 {
@@ -270,14 +276,18 @@ int main(int argc, char **argv)
 #endif
     std::fflush(stdout);
     Keyboard keyboard;
+    std::signal(SIGINT, onInterrupt);
+    std::signal(SIGTERM, onInterrupt);
     const auto start = std::chrono::steady_clock::now();
-    while (displayOpen() && !keyboard.pressed()) {
+    while (displayOpen() && !interrupted && !keyboard.pressed()) {
       const std::chrono::duration<float> elapsed = std::chrono::steady_clock::now() - start;
       scene.draw(kStartAngle + kDegreesPerSecond * elapsed.count(), kWidth, kHeight);
       showFrame();
     }
   } else {
-    for (int frame = 0; frame < frames; frame++) {
+    std::signal(SIGINT, onInterrupt);
+    std::signal(SIGTERM, onInterrupt);
+    for (int frame = 0; frame < frames && !interrupted; frame++) {
       scene.draw(kStartAngle + 360.0f * static_cast<float>(frame) / static_cast<float>(frames),
                  kWidth, kHeight);
       if (!saveFrame(prefix, frame)) {
