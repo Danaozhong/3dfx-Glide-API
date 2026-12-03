@@ -450,7 +450,10 @@ void printBootResult(hwcBootResult result)
 void printInfo(const Card &card)
 {
   SstIORegs &regs = card.regs();
-  std::cout << "miscInit0:   " << hex(regs.miscInit0) << '\n'
+  std::cout << "pciInit0:    " << hex(regs.pciInit0) << '\n'
+            << "vgaInit0:    " << hex(regs.vgaInit0) << '\n'
+            << "vgaInit1:    " << hex(regs.vgaInit1) << '\n'
+            << "miscInit0:   " << hex(regs.miscInit0) << '\n'
             << "miscInit1:   " << hex(regs.miscInit1) << '\n'
             << "dramInit0:   " << hex(regs.dramInit0) << '\n'
             << "dramInit1:   " << hex(regs.dramInit1) << '\n'
@@ -470,8 +473,10 @@ void printInfo(const Card &card)
   }
   std::cout << "BIOS table:  dramInit0 " << hex(cfg->dramInit0) << ", dramInit1 "
             << hex(cfg->dramInit1) << ", pllCtrl1 " << hex(cfg->pllCtrl1) << " ("
-            << hwcBiosPllToKHz(cfg->pllCtrl1) << " kHz), sgramMode " << hex(cfg->sgramMode)
-            << '\n'
+            << hwcBiosPllToKHz(cfg->pllCtrl1) << " kHz), pllCtrl2 " << hex(cfg->pllCtrl2)
+            << ", sgramMode " << hex(cfg->sgramMode) << '\n'
+            << "             miscInit0 " << hex(cfg->miscInit0) << ", miscInit1 "
+            << hex(cfg->miscInit1) << ", pciInit0 " << hex(cfg->pciInit0) << '\n'
             << "BIOS ran:    " << (hwcBootNeeded(&regs, &*cfg) ? "no" : "yes") << '\n';
 }
 
@@ -560,9 +565,17 @@ int main(int argc, char **argv)
   }
   if (options->boot)
     printBootResult(card->boot());
-  std::cout << "dramInit0:   " << hex(regs.dramInit0) << '\n'
+  // Like Glide: without the wait states, the bus can be too fast for the
+  // chip, which then loses writes and returns wrong reads.
+  regs.pciInit0 = regs.pciInit0 | SST_PCI_READ_WS | SST_PCI_WRITE_WS;
+  std::cout << "pciInit0:    " << hex(regs.pciInit0) << '\n'
+            << "miscInit1:   " << hex(regs.miscInit1) << '\n'
+            << "dramInit0:   " << hex(regs.dramInit0) << '\n'
             << "dramInit1:   " << hex(regs.dramInit1) << '\n'
             << "strapInfo:   " << hex(regs.strapInfo) << '\n'
+            << "vgaInit0:    " << hex(regs.vgaInit0) << '\n'
+            << "pllCtrl2:    " << hex(regs.pllCtrl2) << ", " << hwcBiosPllToKHz(regs.pllCtrl2)
+            << " kHz\n"
             << "Memory:      " << (regs.dramInit1 & SST_MCTL_TYPE_SDRAM ? "SDRAM" : "SGRAM")
             << ", " << hwcBiosPllToKHz(regs.pllCtrl1) << " kHz\n";
 
