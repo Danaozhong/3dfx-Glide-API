@@ -203,7 +203,8 @@ main(int argc, char **argv)
       grClipWindow(0, 0, (FxU32) scrWidth, (FxU32) scrHeight);
     }
     
-    glideext.grTBufferWriteMask( tmask );    
+    if (glideext.grTBufferWriteMask)
+      glideext.grTBufferWriteMask( tmask );
 
     grBufferClear(0xff0000, 0, zrange[1]);
 
