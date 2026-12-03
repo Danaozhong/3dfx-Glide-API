@@ -609,6 +609,64 @@ void probeWrite(SstIORegs &regs, volatile std::uint32_t *frameBuffer, std::uint3
             << ", 1 ms later " << hex(regs.status) << '\n';
 }
 
+/// @brief Waits until the chip is idle, at most about a second.
+void waitForIdle(SstIORegs &regs)
+{
+  for (int poll = 0; poll < 1000000 && (regs.status & SST_BUSY); poll++) {
+  }
+}
+
+/// @brief 16 bit writes and reads, like the pixels of Glide's LFB accesses.
+void probeHalfWords(SstIORegs &regs, volatile std::uint32_t *frameBuffer)
+{
+  auto *halfWords = reinterpret_cast<volatile std::uint16_t *>(frameBuffer);
+  std::cout << "  16 bit accesses\n";
+  halfWords[0] = 0x1234;
+  waitForIdle(regs);
+  halfWords[1] = 0x5678;
+  waitForIdle(regs);
+  std::uint32_t low = halfWords[0];
+  std::uint32_t high = halfWords[1];
+  std::cout << "    read 16 bit " << hex(low) << ' ' << hex(high) << ", 32 bit "
+            << hex(frameBuffer[0]) << ", expected 0x00001234 0x00005678, 0x56781234\n";
+}
+
+/**
+ * @brief Bursts of accesses without pacing, checked with paced accesses.
+ *
+ * The words are behind the first two of the single accesses.
+ */
+void probeBursts(SstIORegs &regs, volatile std::uint32_t *frameBuffer)
+{
+  constexpr std::uint32_t kFirst = 16;
+  constexpr std::uint32_t kWords = 4096;
+  PacedFrameBuffer paced(regs, frameBuffer);
+
+  std::cout << "  " << kWords << " writes without pacing" << std::flush;
+  for (std::uint32_t i = 0; i < kWords && !interrupted; i++)
+    frameBuffer[kFirst + i] = 0xa5000000 | i;
+  waitForIdle(regs);
+  std::uint32_t errors = 0;
+  for (std::uint32_t i = 0; i < kWords && !interrupted; i++)
+    errors += paced.read(kFirst + i) != (0xa5000000 | i);
+  std::cout << ": " << errors << " words wrong\n";
+
+  std::cout << "  " << kWords << " writes with pacing" << std::flush;
+  for (std::uint32_t i = 0; i < kWords && !interrupted; i++)
+    paced.write(kFirst + i, 0x5a000000 | i);
+  errors = 0;
+  for (std::uint32_t i = 0; i < kWords && !interrupted; i++)
+    errors += paced.read(kFirst + i) != (0x5a000000 | i);
+  std::cout << ": " << errors << " words wrong\n";
+
+  std::cout << "  " << kWords << " reads without pacing" << std::flush;
+  waitForIdle(regs);
+  errors = 0;
+  for (std::uint32_t i = 0; i < kWords && !interrupted; i++)
+    errors += frameBuffer[kFirst + i] != (0x5a000000 | i);
+  std::cout << ": " << errors << " words wrong, status " << hex(regs.status) << '\n';
+}
+
 /**
  * @brief Makes a few single accesses to the frame buffer.
  *
@@ -632,6 +690,8 @@ void probe(SstIORegs &regs, volatile std::uint32_t *frameBuffer)
     if (interrupted)
       return;
   }
+  probeHalfWords(regs, frameBuffer);
+  probeBursts(regs, frameBuffer);
 }
 
 } // namespace
