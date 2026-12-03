@@ -326,6 +326,10 @@ class PacedFrameBuffer {
 public:
   PacedFrameBuffer(SstIORegs &regs, volatile std::uint32_t *words) : regs_(regs), words_(words) {}
 
+  /// @return True once the chip stayed busy for a whole wait. It is not
+  /// waited for any more then.
+  bool stuck() const { return stuck_; }
+
   std::uint32_t read(std::size_t index)
   {
     waitFor([](std::uint32_t status) { return (status & SST_BUSY) == 0; });
@@ -349,17 +353,21 @@ private:
   static constexpr int kMaxPolls = 1000000;
 
   /// @return The last status.
-  template <typename Ready> std::uint32_t waitFor(Ready ready) const
+  template <typename Ready> std::uint32_t waitFor(Ready ready)
   {
     std::uint32_t status = regs_.status;
+    if (stuck_)
+      return status;
     for (int poll = 0; poll < kMaxPolls && !ready(status); poll++)
       status = regs_.status;
+    stuck_ = !ready(status);
     return status;
   }
 
   SstIORegs &regs_;
   volatile std::uint32_t *words_;
   std::uint32_t freeEntries_ = 0;
+  bool stuck_ = false;
 };
 
 /// @brief The frame buffer of a card, as memory under test.
@@ -514,7 +522,8 @@ void printBootResult(hwcBootResult result)
 void printInfo(const Card &card)
 {
   SstIORegs &regs = card.regs();
-  std::cout << "pciInit0:    " << hex(regs.pciInit0) << '\n'
+  std::cout << "status:      " << hex(regs.status) << '\n'
+            << "pciInit0:    " << hex(regs.pciInit0) << '\n'
             << "vgaInit0:    " << hex(regs.vgaInit0) << '\n'
             << "vgaInit1:    " << hex(regs.vgaInit1) << '\n'
             << "miscInit0:   " << hex(regs.miscInit0) << '\n'
@@ -641,6 +650,10 @@ void probeBursts(SstIORegs &regs, volatile std::uint32_t *frameBuffer)
   constexpr std::uint32_t kFirst = 16;
   constexpr std::uint32_t kWords = 4096;
   PacedFrameBuffer paced(regs, frameBuffer);
+  if (regs.status & SST_BUSY) {
+    std::cout << "  no bursts, the chip is busy\n";
+    return;
+  }
 
   std::cout << "  " << kWords << " writes without pacing" << std::flush;
   for (std::uint32_t i = 0; i < kWords && !interrupted; i++)
@@ -757,7 +770,11 @@ int main(int argc, char **argv)
     return kExitError;
   }
   size = static_cast<std::uint32_t>(std::min<std::size_t>(size, card->frameBufferSize()));
-  std::cout << "Memory size: " << (size >> 20) << " MB\n\n";
+  std::cout << "Memory size: " << (size >> 20) << " MB\n"
+            << "status:      " << hex(regs.status) << "\n\n";
+  if (regs.status & SST_BUSY)
+    std::cout << "The chip is busy, e.g. with the commands of a Glide program that was "
+                 "killed. The accesses are not paced then; power the card off to reset it.\n\n";
 
   std::signal(SIGINT, onInterrupt);
   std::signal(SIGTERM, onInterrupt);
