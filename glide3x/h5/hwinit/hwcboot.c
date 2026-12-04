@@ -3,14 +3,47 @@
 */
 #include <unistd.h>
 
+#include <h3defs.h>
+
 #include "hwcboot.h"
 
 /* Bits of tmuGbeInit the BIOS keeps, memory type straps of DDR boards */
 #define TMUGBEINIT_KEEP_BITS 0x0e000000
 
-/* Memory controller command that loads dramData into the mode register of
- * the SGRAM/SDRAM */
+/* Bits of dramInit0/1 strapped by the board at reset: the number, size and
+ * banks of the memory chips, and SGRAM or SDRAM. The tables of the BIOS only
+ * have the timings, so these must not be overwritten. */
+#define DRAMINIT0_STRAP_BITS \
+  (SST_SGRAM_NUM_CHIPSETS | SST_H5_SGRAM_TYPE | SST_MCTL_DRAM_NUMBANKS)
+#define DRAMINIT1_STRAP_BITS SST_MCTL_TYPE_SDRAM
+
+/* PCI straps of miscInit1: fast device, BIOS size, 66 MHz, AGP and device
+ * type */
+#define MISCINIT1_STRAP_BITS                                       \
+  (SST_PCI_FAST_DEVICE | SST_PCI_BIOS_SIZE | SST_PCI_66_MHZ |      \
+   SST_PCI_AGP_ENABLED | SST_PCI_DEVICE_TYPE)
+
+/* Memory controller commands that load dramData into the mode register of
+ * the SGRAM/SDRAM, and into the write mask and color registers of SGRAM */
 #define DRAM_CMD_LOAD_MODE 0x10d
+#define DRAM_CMD_LOAD_MASK 0x10e
+#define DRAM_CMD_LOAD_COLOR 0x10f
+
+/* Resets of miscInit0, pulsed once the clocks and the memory are set up */
+#define MISCINIT0_RESET_BITS                                               \
+  (SST_GRX_RESET | SST_FBI_FIFO_RESET | SST_VIDEO_RESET | SST_2D_RESET |    \
+   SST_MEMORY_TIMING_RESET | SST_VGA_TIMING_RESET)
+
+/* Clears the CLUT invert address */
+#define MISCINIT1_CLUT_INVERT BIT(0)
+
+/* vgaInit0 with the extensions of the chip enabled and the legacy VGA decode
+ * disabled. Without the extensions, the chip is a plain VGA, whose writes to
+ * the frame buffer are masked off after reset. */
+#define VGAINIT0_BOOT                                                      \
+  (SST_VGA0_EXTENSIONS | (SST_WAKEUP_3C3 << SST_VGA0_WAKEUP_SELECT_SHIFT) | \
+   (SST_VGA0_DISABLE_DECODE << SST_VGA0_LEGACY_DECODE_SHIFT) |             \
+   (SST_ENABLE_ALT_READBACK << SST_VGA0_CONFIG_READBACK_SHIFT))
 
 /* lfbMemoryConfig of the BIOS at boot */
 #define LFB_MEMORY_CONFIG_BOOT 0x1fff
@@ -21,7 +54,8 @@
 FxBool
 hwcBootNeeded(SstIORegs *io, const hwcBiosCfg *cfg)
 {
-  return io->dramInit0 != cfg->dramInit0;
+  return (io->dramInit0 & ~DRAMINIT0_STRAP_BITS) !=
+         (cfg->dramInit0 & ~DRAMINIT0_STRAP_BITS);
 }
 
 void
@@ -37,18 +71,37 @@ hwcBootWithCfg(SstIORegs *io, const hwcBiosCfg *cfg)
   (void)io->pllCtrl1;
   usleep(PLL_LOCK_TIME);
 
-  io->miscInit1 = cfg->miscInit1;
-  io->dramInit0 = cfg->dramInit0;
-  io->dramInit1 = cfg->dramInit1;
+  io->miscInit1 = (cfg->miscInit1 & ~MISCINIT1_STRAP_BITS) |
+                  (io->miscInit1 & MISCINIT1_STRAP_BITS);
+  io->dramInit0 = (cfg->dramInit0 & ~DRAMINIT0_STRAP_BITS) |
+                  (io->dramInit0 & DRAMINIT0_STRAP_BITS);
+  io->dramInit1 = (cfg->dramInit1 & ~DRAMINIT1_STRAP_BITS) |
+                  (io->dramInit1 & DRAMINIT1_STRAP_BITS);
   if (cfg->hasTmuGbeInit)
     io->tmuGbeInit = (cfg->tmuGbeInit & ~TMUGBEINIT_KEEP_BITS) |
                      (io->tmuGbeInit & TMUGBEINIT_KEEP_BITS);
 
   io->dramData = cfg->sgramMode;
   io->dramCommand = DRAM_CMD_LOAD_MODE;
+  if (io->dramInit1 & SST_MCTL_TYPE_SDRAM) {
+    io->miscInit1 = io->miscInit1 | SST_DISABLE_2D_BLOCK_WRITE;
+  } else {
+    io->dramData = 0xffffffff;
+    io->dramCommand = DRAM_CMD_LOAD_MASK;
+    io->dramData = 0;
+    io->dramCommand = DRAM_CMD_LOAD_COLOR;
+  }
+
+  io->miscInit1 = io->miscInit1 | SST_CMDSTREAM_RESET;
+  io->miscInit0 = cfg->miscInit0 | MISCINIT0_RESET_BITS;
+  io->miscInit0 = cfg->miscInit0 & ~MISCINIT0_RESET_BITS;
+  io->miscInit1 = io->miscInit1 & ~SST_CMDSTREAM_RESET;
+
+  io->vgaInit0 = VGAINIT0_BOOT;
+  io->vgaInit1 = 0;
+  io->miscInit1 = io->miscInit1 | MISCINIT1_CLUT_INVERT;
 
   io->lfbMemoryConfig = LFB_MEMORY_CONFIG_BOOT;
-  io->miscInit0 = cfg->miscInit0;
 }
 
 hwcBootResult
