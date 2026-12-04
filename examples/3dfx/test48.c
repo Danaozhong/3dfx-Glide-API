@@ -251,7 +251,8 @@ main(int argc, char **argv)
     cur_frame++;
     frame_offset = cur_frame%time_samples;
 
-    glideext.grTBufferWriteMask( tmask );    
+    if (glideext.grTBufferWriteMask)
+      glideext.grTBufferWriteMask( tmask );
 
     grBufferClear(0xff0000, 0, zrange[1]);
 

@@ -13,6 +13,7 @@
 // with the teapot turning a full circle over the frames.
 
 #include <chrono>
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
@@ -28,6 +29,11 @@ constexpr int kWidth = 640;
 constexpr int kHeight = 480;
 constexpr float kStartAngle = 30.0f;
 constexpr float kDegreesPerSecond = 60.0f;
+
+// Ctrl+C quits like a key, so that the board leaves the mode of the window.
+volatile std::sig_atomic_t interrupted = 0;
+
+void onInterrupt(int) { interrupted = 1; }
 
 }  // namespace
 
@@ -66,15 +72,19 @@ int main(int argc, char **argv)
     std::printf("Press a key to quit.\n");
 #endif
     std::fflush(stdout);
+    std::signal(SIGINT, onInterrupt);
+    std::signal(SIGTERM, onInterrupt);
     example::Keyboard keyboard;
     const auto start = std::chrono::steady_clock::now();
-    while (example::displayOpen() && !keyboard.pressed()) {
+    while (example::displayOpen() && !interrupted && !keyboard.pressed()) {
       const std::chrono::duration<float> elapsed = std::chrono::steady_clock::now() - start;
       scene.draw(kStartAngle + kDegreesPerSecond * elapsed.count(), kWidth, kHeight);
       example::showFrame();
     }
   } else {
-    for (int frame = 0; frame < frames; frame++) {
+    std::signal(SIGINT, onInterrupt);
+    std::signal(SIGTERM, onInterrupt);
+    for (int frame = 0; frame < frames && !interrupted; frame++) {
       scene.draw(kStartAngle + 360.0f * static_cast<float>(frame) / static_cast<float>(frames),
                  kWidth, kHeight);
       if (!example::saveFrame(prefix, frame, kWidth, kHeight)) {
