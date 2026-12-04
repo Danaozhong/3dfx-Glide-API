@@ -1025,6 +1025,10 @@ static void _aligned_free8(void *ptr) {
 #define HWC_LFB_STRIDE     0x2000UL
 #define HWC_RAW_LFB_STRIDE SST_RAW_LFB_ADDR_STRIDE_8K
 
+/* Size of the two memory ranges (BAR 0 and 1) of every chip: the tiled LFB of
+ * a 16 MB card ends beyond 16 MB, and the 3D LFB begins at SST_LFB_OFFSET. */
+#define HWC_MEM_RANGE_SIZE 0x2000000UL
+
 static hwcInfo hInfo;
 #if GL_X86
 static _p_info *CPUInfo = NULL;
@@ -1962,16 +1966,14 @@ hwcMapBoard(hwcBoardInfo *bInfo, FxU32 bAddrMask)
     bInfo->procHandle = getpid();
     */
 
-    /* Both memory ranges are 32 MB on every chip: the tiled LFB of a 16 MB
-     * card ends beyond 16 MB, and the 3D LFB begins at SST_LFB_OFFSET. */
-    length = 0x2000000;
+    length = (IS_NAPALM(bInfo->pciInfo.deviceID))?  0x2000000 : 0x1000000;
 
     /* memory mapped register spaces */
     for (bAddr = 0; bAddr < 2; bAddr++) {
       if ((bAddrMask & (0x01UL << bAddr)) != 0x00UL) {
         bInfo->linearInfo.linearAddress[bAddr] = (unsigned long)
           pciMapCardMulti(bInfo->pciInfo.vendorID, bInfo->pciInfo.deviceID,
-                                 length, &bInfo->deviceNum, bInfo->boardNum, bAddr);
+                                 HWC_MEM_RANGE_SIZE, &bInfo->deviceNum, bInfo->boardNum, bAddr);
       }
     }
 
@@ -1980,8 +1982,7 @@ hwcMapBoard(hwcBoardInfo *bInfo, FxU32 bAddrMask)
      */
     bInfo->linearInfo.linearAddress[2] = (unsigned long)
       pciMapCardMulti(bInfo->pciInfo.vendorID, bInfo->pciInfo.deviceID,
-                             IS_NAPALM(bInfo->pciInfo.deviceID) ? 0x2000000 : 0x1000000,
-                             &bInfo->deviceNum, bInfo->boardNum, 2);
+                             length, &bInfo->deviceNum, bInfo->boardNum, 2);
 
     /* Does the caller want the rom bios? */
     if ((bAddrMask & 0x08UL) != 0x00UL) {
