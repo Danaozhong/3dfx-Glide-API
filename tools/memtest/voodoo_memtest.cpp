@@ -193,15 +193,19 @@ public:
   /// @return False on failure.
   bool map()
   {
-    if (readSysfsHex(dir_, "enable") == 0ull)
-      std::ofstream(dir_ / "enable") << '1';
+    if (!enableMemoryDecoding())
+      return false;
 
     io_ = Mapping::open(dir_ / "resource0");
     frameBuffer_ = Mapping::open(dir_ / "resource1");
-    return io_ && frameBuffer_ && io_->size() >= sizeof(SstIORegs);
+    return io_ && frameBuffer_ && io_->size() >= SST_CMDAGP_OFFSET + sizeof(SstCRegs);
   }
 
   SstIORegs &regs() const { return *reinterpret_cast<SstIORegs *>(io_->words()); }
+  SstCRegs &cmdRegs() const
+  {
+    return *reinterpret_cast<SstCRegs *>(io_->words() + SST_CMDAGP_OFFSET / sizeof(std::uint32_t));
+  }
   volatile std::uint32_t *frameBuffer() const { return frameBuffer_->words(); }
   std::size_t frameBufferSize() const { return frameBuffer_->size(); }
 
@@ -209,6 +213,21 @@ public:
   /// BIOS did not do it.
   /// @return What was done.
   hwcBootResult boot() const { return hwcSysfsBoot(dir_.c_str(), &regs(), isNapalm()); }
+
+  /// @return The configuration table of the BIOS, no value if the ROM has none.
+  std::optional<hwcBiosCfg> biosCfg() const
+  {
+    FxU8 *rom = nullptr;
+    FxU32 romSize = 0;
+    if (!hwcSysfsReadRom(dir_.c_str(), &rom, &romSize))
+      return std::nullopt;
+    hwcBiosCfg cfg{};
+    bool parsed = hwcBiosParseCfg(rom, romSize, isNapalm() ? FXTRUE : FXFALSE, &cfg);
+    std::free(rom);
+    if (!parsed)
+      return std::nullopt;
+    return cfg;
+  }
 
   /**
    * @brief Memory size per chip, from the strapping of the memory controller.
@@ -247,6 +266,42 @@ public:
 private:
   Card(fs::path dir, std::uint32_t deviceId) : dir_(std::move(dir)), deviceId_(deviceId) {}
 
+  /**
+   * @brief Sets the memory space bit of the PCI command register.
+   *
+   * Writes the configuration space directly. Enabling the device through
+   * sysfs "enable" changes its power state to D0 first, which leaves a
+   * Banshee behind a PCIe to PCI bridge inaccessible.
+   *
+   * @return False if the configuration space can not be accessed.
+   */
+  bool enableMemoryDecoding() const
+  {
+    constexpr std::streamoff kCommandOffset = 0x04;
+    constexpr unsigned char kMemorySpace = 0x02;
+
+    fs::path file = dir_ / "config";
+    std::fstream config(file, std::ios::in | std::ios::out | std::ios::binary);
+    unsigned char command[2] = {};
+    if (!config.seekg(kCommandOffset).read(reinterpret_cast<char *>(command), sizeof(command))) {
+      std::cerr << file.string() << ": can not read the command register\n";
+      return false;
+    }
+    if (command[0] == 0xff && command[1] == 0xff) {
+      std::cerr << "The card does not respond, its configuration space reads 0xffff.\n";
+      return false;
+    }
+    if (command[0] & kMemorySpace)
+      return true;
+
+    command[0] |= kMemorySpace;
+    if (!config.seekp(kCommandOffset).write(reinterpret_cast<char *>(command), sizeof(command))) {
+      std::cerr << file.string() << ": can not write the command register\n";
+      return false;
+    }
+    return true;
+  }
+
   static bool isFirstFunction(const std::string &device)
   {
     return device.size() >= 2 && device.compare(device.size() - 2, 2, ".0") == 0;
@@ -263,17 +318,79 @@ private:
   std::optional<Mapping> frameBuffer_;
 };
 
+/**
+ * @brief Accesses to the frame buffer, paced by the PCI FIFO of the chip.
+ *
+ * Writes wait for free entries in the FIFO, reads until the chip is idle, so
+ * that the chip never has to retry an access. Some PCIe to PCI bridges, like
+ * the ASM1083, do not cope with the retries: they lose the writes, return
+ * 0xffffffff for the reads, and in the end the link is reset.
+ */
+class PacedFrameBuffer {
+public:
+  PacedFrameBuffer(SstIORegs &regs, volatile std::uint32_t *words) : regs_(regs), words_(words) {}
+
+  /// @return True once the chip stayed busy for a whole wait. It is not
+  /// waited for any more then.
+  bool stuck() const { return stuck_; }
+
+  std::uint32_t read(std::size_t index)
+  {
+    waitFor([](std::uint32_t status) { return (status & SST_BUSY) == 0; });
+    freeEntries_ = 0;
+    return words_[index];
+  }
+
+  void write(std::size_t index, std::uint32_t value)
+  {
+    if (freeEntries_ == 0)
+      freeEntries_ = waitFor([](std::uint32_t status) { return (status & SST_PCIFIFO_FREE) != 0; }) &
+                     SST_PCIFIFO_FREE;
+    if (freeEntries_ > 0)
+      freeEntries_--;
+    words_[index] = value;
+  }
+
+private:
+  /// Polls of the status register before an access is made anyway, about a
+  /// second
+  static constexpr int kMaxPolls = 1000000;
+
+  /// @return The last status.
+  template <typename Ready> std::uint32_t waitFor(Ready ready)
+  {
+    std::uint32_t status = regs_.status;
+    if (stuck_)
+      return status;
+    for (int poll = 0; poll < kMaxPolls && !ready(status); poll++)
+      status = regs_.status;
+    stuck_ = !ready(status);
+    return status;
+  }
+
+  SstIORegs &regs_;
+  volatile std::uint32_t *words_;
+  std::uint32_t freeEntries_ = 0;
+  bool stuck_ = false;
+};
+
 /// @brief The frame buffer of a card, as memory under test.
 class FrameBufferMemory : public memtest::Memory {
 public:
-  FrameBufferMemory(volatile std::uint32_t *words, std::uint32_t size) : words_(words), size_(size) {}
+  FrameBufferMemory(PacedFrameBuffer &frameBuffer, std::uint32_t size)
+      : frameBuffer_(frameBuffer), size_(size)
+  {
+  }
 
   std::uint32_t size() const override { return size_; }
-  std::uint32_t read(std::uint32_t offset) override { return words_[offset / 4]; }
-  void write(std::uint32_t offset, std::uint32_t value) override { words_[offset / 4] = value; }
+  std::uint32_t read(std::uint32_t offset) override { return frameBuffer_.read(offset / 4); }
+  void write(std::uint32_t offset, std::uint32_t value) override
+  {
+    frameBuffer_.write(offset / 4, value);
+  }
 
 private:
-  volatile std::uint32_t *words_;
+  PacedFrameBuffer &frameBuffer_;
   std::uint32_t size_;
 };
 
@@ -297,22 +414,23 @@ private:
 /// @brief Saves the content of the memory, and restores it when destroyed.
 class SavedContent {
 public:
-  SavedContent(volatile std::uint32_t *words, std::uint32_t size) : words_(words), saved_(size / 4)
+  SavedContent(PacedFrameBuffer &frameBuffer, std::uint32_t size)
+      : frameBuffer_(frameBuffer), saved_(size / 4)
   {
     for (std::size_t i = 0; i < saved_.size(); i++)
-      saved_[i] = words_[i];
+      saved_[i] = frameBuffer_.read(i);
   }
   ~SavedContent()
   {
     for (std::size_t i = 0; i < saved_.size(); i++)
-      words_[i] = saved_[i];
+      frameBuffer_.write(i, saved_[i]);
   }
 
   SavedContent(const SavedContent &) = delete;
   SavedContent &operator=(const SavedContent &) = delete;
 
 private:
-  volatile std::uint32_t *words_;
+  PacedFrameBuffer &frameBuffer_;
   std::vector<std::uint32_t> saved_;
 };
 
@@ -322,7 +440,12 @@ struct Options {
   std::uint32_t seed = 1;
   bool force = false;
   bool boot = true;
+  bool info = false;
+  bool probe = false;
+  bool keepGoing = false;
   bool help = false;
+  /// Offset and size in bytes of the memory to print.
+  std::optional<std::pair<std::uint32_t, std::uint32_t>> dump;
 };
 
 void printUsage(const char *program)
@@ -336,6 +459,13 @@ void printUsage(const char *program)
       << "  -s, --seed <n>              seed of the random pattern, default 1, changes per pass\n"
       << "  -f, --force                 runs even if a frame buffer driver uses the card\n"
       << "  -b, --no-boot               does not boot a card that its BIOS did not boot\n"
+      << "  -i, --info                  only prints the registers and the BIOS table, changes\n"
+      << "                              nothing\n"
+      << "  -p, --probe                 only a few single accesses to the frame buffer, with\n"
+      << "                              the status of the chip after each\n"
+      << "  -k, --keep-going            runs all tests, also after the first failed one\n"
+      << "  -D, --dump <offset>:<bytes> only prints that part of the memory as words, changes\n"
+      << "                              nothing\n"
       << "  -h, --help                  this help\n"
       << "\n"
       << "Exit code 0 if the memory passed, 1 if it failed, 2 on other errors.\n";
@@ -350,19 +480,35 @@ std::optional<Options> parseOptions(int argc, char **argv)
       {"seed", required_argument, nullptr, 's'},
       {"force", no_argument, nullptr, 'f'},
       {"no-boot", no_argument, nullptr, 'b'},
+      {"info", no_argument, nullptr, 'i'},
+      {"probe", no_argument, nullptr, 'p'},
+      {"keep-going", no_argument, nullptr, 'k'},
+      {"dump", required_argument, nullptr, 'D'},
       {"help", no_argument, nullptr, 'h'},
       {nullptr, 0, nullptr, 0},
   };
   Options options;
   int opt = 0;
+  char *end = nullptr;
 
-  while ((opt = getopt_long(argc, argv, "d:n:s:fbh", longOptions, nullptr)) != -1) {
+  while ((opt = getopt_long(argc, argv, "d:n:s:fbipkD:h", longOptions, nullptr)) != -1) {
     switch (opt) {
     case 'd': options.device = optarg; break;
     case 'n': options.passes = static_cast<std::uint32_t>(std::strtoul(optarg, nullptr, 0)); break;
     case 's': options.seed = static_cast<std::uint32_t>(std::strtoul(optarg, nullptr, 0)); break;
     case 'f': options.force = true; break;
     case 'b': options.boot = false; break;
+    case 'i': options.info = true; break;
+    case 'p': options.probe = true; break;
+    case 'k': options.keepGoing = true; break;
+    case 'D': {
+      auto offset = static_cast<std::uint32_t>(std::strtoul(optarg, &end, 0));
+      if (*end != ':')
+        return std::nullopt;
+      auto bytes = static_cast<std::uint32_t>(std::strtoul(end + 1, nullptr, 0));
+      options.dump = std::make_pair(offset, bytes);
+      break;
+    }
     case 'h': options.help = true; break;
     default: return std::nullopt;
     }
@@ -388,6 +534,68 @@ void printBootResult(hwcBootResult result)
     std::cout << "no usable configuration table in the ROM, the card is used as it is\n";
     break;
   }
+}
+
+/// @brief Prints the registers of a command FIFO, and the words around its
+/// read pointer.
+void printCmdFifo(const Card &card, const char *name, CmdFifo &fifo)
+{
+  constexpr std::uint32_t kWordsAround = 8;
+
+  std::uint32_t readPtr = fifo.readPtrL;
+  std::cout << name << ":   baseAddr " << hex(fifo.baseAddrL) << ", baseSize " << hex(fifo.baseSize)
+            << ", readPtr " << hex(readPtr) << ", aMin " << hex(fifo.aMin) << ", aMax "
+            << hex(fifo.aMax) << ", depth " << hex(fifo.depth) << ", holeCount "
+            << hex(fifo.holeCount) << '\n';
+  if (readPtr == 0)
+    return;
+
+  std::uint32_t index = readPtr / sizeof(std::uint32_t);
+  std::uint32_t first = index > kWordsAround ? index - kWordsAround : 0;
+  std::uint32_t end = index + kWordsAround;
+  if (end > card.frameBufferSize() / sizeof(std::uint32_t))
+    return;
+  for (std::uint32_t word = first; word < end; word++)
+    std::cout << (word == index ? "  > " : "    ") << hex(word * sizeof(std::uint32_t)) << ": "
+              << hex(card.frameBuffer()[word]) << '\n';
+}
+
+/// @brief Prints the registers of the card and the table of its BIOS.
+void printInfo(const Card &card)
+{
+  SstIORegs &regs = card.regs();
+  std::cout << "status:      " << hex(regs.status) << '\n'
+            << "pciInit0:    " << hex(regs.pciInit0) << '\n'
+            << "vgaInit0:    " << hex(regs.vgaInit0) << '\n'
+            << "vgaInit1:    " << hex(regs.vgaInit1) << '\n'
+            << "miscInit0:   " << hex(regs.miscInit0) << '\n'
+            << "miscInit1:   " << hex(regs.miscInit1) << '\n'
+            << "dramInit0:   " << hex(regs.dramInit0) << '\n'
+            << "dramInit1:   " << hex(regs.dramInit1) << '\n'
+            << "strapInfo:   " << hex(regs.strapInfo) << '\n'
+            << "pllCtrl0:    " << hex(regs.pllCtrl0) << ", " << hwcBiosPllToKHz(regs.pllCtrl0)
+            << " kHz\n"
+            << "pllCtrl1:    " << hex(regs.pllCtrl1) << ", " << hwcBiosPllToKHz(regs.pllCtrl1)
+            << " kHz\n"
+            << "pllCtrl2:    " << hex(regs.pllCtrl2) << '\n'
+            << "Memory size: " << (card.memorySize() >> 20) << " MB, aperture "
+            << (card.frameBufferSize() >> 20) << " MB\n"
+            << "lfbMemoryConfig: " << hex(regs.lfbMemoryConfig) << '\n';
+  printCmdFifo(card, "cmdFifo0", card.cmdRegs().cmdFifo0);
+  printCmdFifo(card, "cmdFifo1", card.cmdRegs().cmdFifo1);
+
+  std::optional<hwcBiosCfg> cfg = card.biosCfg();
+  if (!cfg) {
+    std::cout << "BIOS table:  none\n";
+    return;
+  }
+  std::cout << "BIOS table:  dramInit0 " << hex(cfg->dramInit0) << ", dramInit1 "
+            << hex(cfg->dramInit1) << ", pllCtrl1 " << hex(cfg->pllCtrl1) << " ("
+            << hwcBiosPllToKHz(cfg->pllCtrl1) << " kHz), pllCtrl2 " << hex(cfg->pllCtrl2)
+            << ", sgramMode " << hex(cfg->sgramMode) << '\n'
+            << "             miscInit0 " << hex(cfg->miscInit0) << ", miscInit1 "
+            << hex(cfg->miscInit1) << ", pciInit0 " << hex(cfg->pciInit0) << '\n'
+            << "BIOS ran:    " << (hwcBootNeeded(&regs, &*cfg) ? "no" : "yes") << '\n';
 }
 
 void printResult(const memtest::Result &result)
@@ -426,10 +634,122 @@ std::uint32_t runTests(memtest::Memory &memory, const Options &options)
         std::cout << "FAILED\n";
         printResult(result);
         failed++;
+        if (!options.keepGoing)
+          return failed;
       }
     }
   }
   return failed;
+}
+
+/// @brief Reads a word of the frame buffer, and prints it with the status of
+/// the chip.
+void probeRead(SstIORegs &regs, volatile std::uint32_t *frameBuffer, std::uint32_t index)
+{
+  std::uint32_t value = frameBuffer[index];
+  std::cout << "    read  [" << index << "] " << hex(value) << ", status " << hex(regs.status)
+            << '\n';
+}
+
+/// @brief Writes a word of the frame buffer, and prints the status of the chip
+/// right after and 1 ms later.
+void probeWrite(SstIORegs &regs, volatile std::uint32_t *frameBuffer, std::uint32_t index,
+                std::uint32_t value)
+{
+  frameBuffer[index] = value;
+  std::uint32_t status = regs.status;
+  usleep(1000);
+  std::cout << "    write [" << index << "] " << hex(value) << ", status " << hex(status)
+            << ", 1 ms later " << hex(regs.status) << '\n';
+}
+
+/// @brief Waits until the chip is idle, at most about a second.
+void waitForIdle(SstIORegs &regs)
+{
+  for (int poll = 0; poll < 1000000 && (regs.status & SST_BUSY); poll++) {
+  }
+}
+
+/// @brief 16 bit writes and reads, like the pixels of Glide's LFB accesses.
+void probeHalfWords(SstIORegs &regs, volatile std::uint32_t *frameBuffer)
+{
+  auto *halfWords = reinterpret_cast<volatile std::uint16_t *>(frameBuffer);
+  std::cout << "  16 bit accesses\n";
+  halfWords[0] = 0x1234;
+  waitForIdle(regs);
+  halfWords[1] = 0x5678;
+  waitForIdle(regs);
+  std::uint32_t low = halfWords[0];
+  std::uint32_t high = halfWords[1];
+  std::cout << "    read 16 bit " << hex(low) << ' ' << hex(high) << ", 32 bit "
+            << hex(frameBuffer[0]) << ", expected 0x00001234 0x00005678, 0x56781234\n";
+}
+
+/**
+ * @brief Bursts of accesses without pacing, checked with paced accesses.
+ *
+ * The words are behind the first two of the single accesses.
+ */
+void probeBursts(SstIORegs &regs, volatile std::uint32_t *frameBuffer)
+{
+  constexpr std::uint32_t kFirst = 16;
+  constexpr std::uint32_t kWords = 4096;
+  PacedFrameBuffer paced(regs, frameBuffer);
+  if (regs.status & SST_BUSY) {
+    std::cout << "  no bursts, the chip is busy\n";
+    return;
+  }
+
+  std::cout << "  " << kWords << " writes without pacing" << std::flush;
+  for (std::uint32_t i = 0; i < kWords && !interrupted; i++)
+    frameBuffer[kFirst + i] = 0xa5000000 | i;
+  waitForIdle(regs);
+  std::uint32_t errors = 0;
+  for (std::uint32_t i = 0; i < kWords && !interrupted; i++)
+    errors += paced.read(kFirst + i) != (0xa5000000 | i);
+  std::cout << ": " << errors << " words wrong\n";
+
+  std::cout << "  " << kWords << " writes with pacing" << std::flush;
+  for (std::uint32_t i = 0; i < kWords && !interrupted; i++)
+    paced.write(kFirst + i, 0x5a000000 | i);
+  errors = 0;
+  for (std::uint32_t i = 0; i < kWords && !interrupted; i++)
+    errors += paced.read(kFirst + i) != (0x5a000000 | i);
+  std::cout << ": " << errors << " words wrong\n";
+
+  std::cout << "  " << kWords << " reads without pacing" << std::flush;
+  waitForIdle(regs);
+  errors = 0;
+  for (std::uint32_t i = 0; i < kWords && !interrupted; i++)
+    errors += frameBuffer[kFirst + i] != (0x5a000000 | i);
+  std::cout << ": " << errors << " words wrong, status " << hex(regs.status) << '\n';
+}
+
+/**
+ * @brief Makes a few single accesses to the frame buffer.
+ *
+ * The status register has the free entries of the PCI FIFO in bits 0-4, and
+ * the busy bits of the chip in bits 5-9. The accesses are repeated without
+ * the PCI retry interval of pciInit0.
+ */
+void probe(SstIORegs &regs, volatile std::uint32_t *frameBuffer)
+{
+  for (int round = 0; round < 2; round++) {
+    if (round == 1)
+      regs.pciInit0 = regs.pciInit0 & ~SST_PCI_RETRY_INTERVAL;
+    std::cout << "  pciInit0 " << hex(regs.pciInit0) << ", status " << hex(regs.status) << '\n';
+    probeRead(regs, frameBuffer, 0);
+    probeRead(regs, frameBuffer, 0);
+    probeWrite(regs, frameBuffer, 0, round ? 0x13579bdf : 0x12345678);
+    probeRead(regs, frameBuffer, 0);
+    probeWrite(regs, frameBuffer, 1, round ? 0x02468ace : 0x9abcdef0);
+    probeRead(regs, frameBuffer, 1);
+    probeRead(regs, frameBuffer, 0);
+    if (interrupted)
+      return;
+  }
+  probeHalfWords(regs, frameBuffer);
+  probeBursts(regs, frameBuffer);
 }
 
 } // namespace
@@ -469,11 +789,33 @@ int main(int argc, char **argv)
     std::cerr << "The card does not respond.\n";
     return kExitError;
   }
+  if (options->info) {
+    printInfo(*card);
+    return kExitPassed;
+  }
+  if (options->dump) {
+    auto [offset, bytes] = *options->dump;
+    if (offset + bytes > card->frameBufferSize()) {
+      std::cerr << "The dump is outside of the frame buffer.\n";
+      return kExitError;
+    }
+    for (std::uint32_t at = offset & ~3u; at < offset + bytes; at += sizeof(std::uint32_t))
+      std::cout << hex(at) << ": " << hex(card->frameBuffer()[at / sizeof(std::uint32_t)]) << '\n';
+    return kExitPassed;
+  }
   if (options->boot)
     printBootResult(card->boot());
-  std::cout << "dramInit0:   " << hex(regs.dramInit0) << '\n'
+  // Like Glide: without the wait states, the bus can be too fast for the
+  // chip, which then loses writes and returns wrong reads.
+  regs.pciInit0 = regs.pciInit0 | SST_PCI_READ_WS | SST_PCI_WRITE_WS;
+  std::cout << "pciInit0:    " << hex(regs.pciInit0) << '\n'
+            << "miscInit1:   " << hex(regs.miscInit1) << '\n'
+            << "dramInit0:   " << hex(regs.dramInit0) << '\n'
             << "dramInit1:   " << hex(regs.dramInit1) << '\n'
             << "strapInfo:   " << hex(regs.strapInfo) << '\n'
+            << "vgaInit0:    " << hex(regs.vgaInit0) << '\n'
+            << "pllCtrl2:    " << hex(regs.pllCtrl2) << ", " << hwcBiosPllToKHz(regs.pllCtrl2)
+            << " kHz\n"
             << "Memory:      " << (regs.dramInit1 & SST_MCTL_TYPE_SDRAM ? "SDRAM" : "SGRAM")
             << ", " << hwcBiosPllToKHz(regs.pllCtrl1) << " kHz\n";
 
@@ -483,16 +825,27 @@ int main(int argc, char **argv)
     return kExitError;
   }
   size = static_cast<std::uint32_t>(std::min<std::size_t>(size, card->frameBufferSize()));
-  std::cout << "Memory size: " << (size >> 20) << " MB\n\n";
+  std::cout << "Memory size: " << (size >> 20) << " MB\n"
+            << "status:      " << hex(regs.status) << "\n\n";
+  if (regs.status & SST_BUSY)
+    std::cout << "The chip is busy, e.g. with the commands of a Glide program that was "
+                 "killed. The accesses are not paced then; power the card off to reset it.\n\n";
 
   std::signal(SIGINT, onInterrupt);
   std::signal(SIGTERM, onInterrupt);
 
+  if (options->probe) {
+    LinearFrameBuffer linear(regs, card->isNapalm());
+    probe(regs, card->frameBuffer());
+    return kExitPassed;
+  }
+
   std::uint32_t failed = 0;
   {
     LinearFrameBuffer linear(regs, card->isNapalm());
-    SavedContent saved(card->frameBuffer(), size);
-    FrameBufferMemory memory(card->frameBuffer(), size);
+    PacedFrameBuffer frameBuffer(regs, card->frameBuffer());
+    SavedContent saved(frameBuffer, size);
+    FrameBufferMemory memory(frameBuffer, size);
     failed = runTests(memory, *options);
   }
 
