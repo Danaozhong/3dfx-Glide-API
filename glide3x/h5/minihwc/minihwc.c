@@ -1980,7 +1980,8 @@ hwcMapBoard(hwcBoardInfo *bInfo, FxU32 bAddrMask)
      */
     bInfo->linearInfo.linearAddress[2] = (unsigned long)
       pciMapCardMulti(bInfo->pciInfo.vendorID, bInfo->pciInfo.deviceID,
-                             0x1000000, &bInfo->deviceNum, bInfo->boardNum, 2);
+                             IS_NAPALM(bInfo->pciInfo.deviceID) ? 0x2000000 : 0x1000000,
+                             &bInfo->deviceNum, bInfo->boardNum, 2);
 
     /* Does the caller want the rom bios? */
     if ((bAddrMask & 0x08UL) != 0x00UL) {
