@@ -6,10 +6,6 @@ The code has been ported to CMake and works on all major modern platforms (Linux
 
 The source is licensed under the 3DFX GLIDE Source Code General Public License.
 
-![Running the Glide Lib built by the CI on Win98](docs/win98_running_glide_lib_built_by_ci.jpeg)
-
-The 32-bit Glide library built by the CI (using MinGW and GCC 13) running on Win98.
-
 
 ## CI Status
 ![win-glide3-voodoo345-msvc-build](https://github.com/Danaozhong/3dfx-Glide-API/actions/workflows/build_glide3_voodoo45_msvc.yml/badge.svg)
@@ -30,12 +26,39 @@ The Glide API is, similar to OpenGL/Direct3D, a 3D API. It is used by many old-s
 
 This project is a port of the Open-Source Linux Glide libraries to CMake to make cross-platform builds possible, and get rid of a large set of hard-to-use makefiles.
 
-The library supports builds for the following platforms:
-- Windows 9x/2000/XP 32-bit
-- Windows 64-bit. It's pretty useless, since there is no 3dfx kernel driver, but you can run the chip simulator (see below) with it.
-- Linux legacy DRI/`tdfx` - useful if you run an old Linux and want to use Mesa3D
-- Modern Linux x86/x64. You can use a 3dfx video card if you enable direct hardware access.
-- macOS. 3dfx cards are not supported by the Apple architecture, but you can run the chip simulator.
+## Differences from Original 3dfx Glide
+
+This library does not intend to change the original 3dfx Glide API or its behavior - the goal is compatibility with existing Glide games and applications. However, occasional exceptions are necessary to fix bugs in the original sources or to support modern systems and displays:
+
+- **Widescreen resolutions** ([#45](https://github.com/Danaozhong/3dfx-Glide-API/pull/45)): Adds `GR_RESOLUTION_1280x720` through `GR_RESOLUTION_1400x600` to Glide3x for Voodoo3/4/5, using the same resolution constants as `NejcDolicanin/3dfx_glide_sourceforge` (along with fixes ported from that fork in [#44](https://github.com/Danaozhong/3dfx-Glide-API/pull/44)).
+- **Voodoo Banshee / Voodoo3 direct frame-buffer access on Linux** ([#54](https://github.com/Danaozhong/3dfx-Glide-API/pull/54), [#58](https://github.com/Danaozhong/3dfx-Glide-API/pull/58)): Maps the full 32 MB for both memory ranges on Linux. This resolves crashes and lockups in games that directly access the frame buffer when running a Voodoo Banshee/Voodoo3 on Linux.
+- **FXT1 alpha texture compression fix** ([#52](https://github.com/Danaozhong/3dfx-Glide-API/pull/52)): Fixes `texus2` misclassifying partially transparent FXT1 blocks. This resolves visual artifacts on partially transparent compressed textures (all platforms).
+- **BIOS-less card boot on Linux** ([#47](https://github.com/Danaozhong/3dfx-Glide-API/pull/47), [#55](https://github.com/Danaozhong/3dfx-Glide-API/pull/55)): Initializes secondary or UEFI-hosted Voodoo Banshee/3/4/5 cards from the OEM configuration table in their ROM so that they work without a legacy BIOS POST.
+- **SourceForge, 64-bit, and MinGW fixes** ([#39](https://github.com/Danaozhong/3dfx-Glide-API/pull/39), [#43](https://github.com/Danaozhong/3dfx-Glide-API/pull/43)): Fixes an out-of-bounds loop in `_grBufferNumPending` and 32-bit MinGW thread-local context lookup. These bugs were introduced by the community in ~2003 and do not affect the original Glide releases.
+
+## Build Targets
+
+### Windows 9x / 2000 / XP (32-bit, MinGW cross-compile)
+
+Cross-compiled on Linux with `mingw-w64` using `mingw-w64-x86_32.cmake`. The toolchain targets Pentium CPUs, sets Windows 9x compatibility and uses MSVC6-compatible symbol mangling ([#13](https://github.com/Danaozhong/3dfx-Glide-API/pull/13)).
+
+**Test evidence:** Verified on real Windows 98 hardware with the CI-built 32-bit MinGW `glide3x.dll`, running Unreal Tournament on Windows 98 on a Voodoo 5 5500:
+
+![Running the Glide Lib built by the CI on Win98](docs/win98_running_glide_lib_built_by_ci.jpeg)
+
+### Modern Linux (x86 / x64, standalone)
+
+Native Linux builds drive the card directly through `minihwc` without a kernel framebuffer driver (requires root and Secure Boot disabled so memory resources can be mapped). On UEFI machines without CSM, Glide boots uninitialized cards from their ROM configuration table, similar to what the original card BIOS does on older platforms ([#47](https://github.com/Danaozhong/3dfx-Glide-API/pull/47), [#55](https://github.com/Danaozhong/3dfx-Glide-API/pull/55)).
+
+**Test evidence:** Tested on Linux Mint x64 (UEFI host) with a Guillemot Maxi Gamer Phoenix (Voodoo Banshee, 16 MB SGRAM) behind an ASM1083 PCIe-to-PCI bridge. The Voodoo runs as a secondary video card, and both Glide and test applications are native x64 builds.
+
+![Running Glide3x on Linux x64 with a Voodoo Banshee](docs/linux_x64_banshee.jpg)
+
+### Other Targets
+
+- **Windows (Visual Studio, 32-bit / 64-bit):** Builds Glide3x for Voodoo3/4/5 natively. Current Visual Studio versions cannot target Windows 9x, and Windows 64-bit has no 3dfx kernel driver, so 64-bit Windows builds are mainly used with the chip simulator (`CSIM`).
+- **Linux legacy DRI / `tdfx` (`-DUSE_DRI=ON`):** Backend for Mesa's old `tdfx` OpenGL driver (Mesa <= 7.11, Linux < 6.3). Compiled in CI only.
+- **Chip Simulator (`-DBUILD_HAL_CSIM=ON`, Linux / Windows / macOS):** Runs Glide3x against the software VSA-100 simulator without 3dfx hardware, including on macOS and ARM64.
 
 
 ## `CSIM` - The Chip Simulator
@@ -46,7 +69,7 @@ The [Utah teapot](https://en.wikipedia.org/wiki/Utah_teapot) rendered with the G
 
 > The process of driver development and testing with the CSIM will allow significant portions of the hardware design and driver implementation to be verified well before chips come back. The act of writing the driver should flesh out any problems with the software interface to the chip. [...]
 
-(quote of the 3dfx engineers)
+(quote of the 3dfx documentation)
 
 3dfx engineers initially used a software implementation (`CSIM`) of the Napalm chip to test driver development. Although leaked, the source code of this simulator is proprietary. However, it gives us insights into how the Napalm chip behaves internally: how the command FIFO takes the commands from the driver, how the registers are mapped, and more. This knowledge was used to re-implement the chip simulator in C++ (`swlibs/csim`).
 
