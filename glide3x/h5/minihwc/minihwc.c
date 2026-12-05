@@ -778,6 +778,7 @@
 #include <h3cinit.h>
 #include <minihwc.h>
 #include "hwcio.h"
+#include "hwcmap.h"
 #include "setmode.h"
 
 #ifdef __WIN32__
@@ -1024,10 +1025,6 @@ static void _aligned_free8(void *ptr) {
 
 #define HWC_LFB_STRIDE     0x2000UL
 #define HWC_RAW_LFB_STRIDE SST_RAW_LFB_ADDR_STRIDE_8K
-
-/* Size of the two memory ranges (BAR 0 and 1) of every chip: the tiled LFB of
- * a 16 MB card ends beyond 16 MB, and the 3D LFB begins at SST_LFB_OFFSET. */
-#define HWC_MEM_RANGE_SIZE 0x2000000UL
 
 static hwcInfo hInfo;
 #if GL_X86
@@ -1958,22 +1955,22 @@ hwcMapBoard(hwcBoardInfo *bInfo, FxU32 bAddrMask)
   {
     FxU32
       bAddr;
-    FxI32
-     length;
+    FxBool
+      isNapalm;
 
     bInfo->isMapped = FXTRUE;
     /* [dBorca] Hack alert:
     bInfo->procHandle = getpid();
     */
 
-    length = (IS_NAPALM(bInfo->pciInfo.deviceID))?  0x2000000 : 0x1000000;
+    isNapalm = IS_NAPALM(bInfo->pciInfo.deviceID) ? FXTRUE : FXFALSE;
 
     /* memory mapped register spaces */
     for (bAddr = 0; bAddr < 2; bAddr++) {
       if ((bAddrMask & (0x01UL << bAddr)) != 0x00UL) {
         bInfo->linearInfo.linearAddress[bAddr] = (unsigned long)
           pciMapCardMulti(bInfo->pciInfo.vendorID, bInfo->pciInfo.deviceID,
-                                 HWC_MEM_RANGE_SIZE, &bInfo->deviceNum, bInfo->boardNum, bAddr);
+                                 hwcMapRangeSize(bAddr, isNapalm), &bInfo->deviceNum, bInfo->boardNum, bAddr);
       }
     }
 
@@ -1982,13 +1979,13 @@ hwcMapBoard(hwcBoardInfo *bInfo, FxU32 bAddrMask)
      */
     bInfo->linearInfo.linearAddress[2] = (unsigned long)
       pciMapCardMulti(bInfo->pciInfo.vendorID, bInfo->pciInfo.deviceID,
-                             length, &bInfo->deviceNum, bInfo->boardNum, 2);
+                             hwcMapRangeSize(2, isNapalm), &bInfo->deviceNum, bInfo->boardNum, 2);
 
     /* Does the caller want the rom bios? */
     if ((bAddrMask & 0x08UL) != 0x00UL) {
       bInfo->linearInfo.linearAddress[3] = (unsigned long)
         pciMapCardMulti(bInfo->pciInfo.vendorID, bInfo->pciInfo.deviceID,
-                               0x1000000, &bInfo->deviceNum, bInfo->boardNum, 3);
+                               hwcMapRangeSize(3, isNapalm), &bInfo->deviceNum, bInfo->boardNum, 3);
     }
 
     /* Map in slaves too */

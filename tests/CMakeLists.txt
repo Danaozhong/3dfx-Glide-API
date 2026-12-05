@@ -4,7 +4,8 @@
 #   csim/  Integration tests of the Glide3x library against the chip simulator
 #          simulator, only built with BUILD_HAL_CSIM.
 #   win32/ Unit tests of the Windows specific code of the Glide3x library.
-#   hwinit/  Unit tests of the boot code of glide3x/h5/hwinit.
+#   hwinit/  Unit tests of the boot code of glide3x/h5/hwinit, and of the
+#            sizes of the mappings of the card (minihwc/hwcmap.h).
 #   memtest/ Unit tests of the memory test patterns of tools/memtest.
 
 include(GlideGoogleTest)
