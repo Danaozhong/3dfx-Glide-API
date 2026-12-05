@@ -6,7 +6,7 @@ glide_add_gtest(thread_storage_test
     SOURCES thread_storage_test.cpp
             thread_storage_access.c
             $<TARGET_OBJECTS:glide_objects>
-    LIBRARIES $<TARGET_PROPERTY:${CMAKE_PROJECT_NAME},LINK_LIBRARIES>
+    LIBRARIES $<TARGET_PROPERTY:glide3x_voodoo345,LINK_LIBRARIES>
 )
 target_include_directories(thread_storage_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 add_dependencies(thread_storage_test glide_objects)
