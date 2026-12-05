@@ -6,10 +6,6 @@ The code has been ported to CMake and works on all major modern platforms (Linux
 
 The source is licensed under the 3DFX GLIDE Source Code General Public License.
 
-![Running the Glide Lib built by the CI on Win98](docs/win98_running_glide_lib_built_by_ci.jpeg)
-
-The 32-bit Glide library built by the CI (using MinGW and GCC 13) running on Win98.
-
 
 ## CI Status
 ![win-glide3-voodoo345-msvc-build](https://github.com/Danaozhong/3dfx-Glide-API/actions/workflows/build_glide3_voodoo45_msvc.yml/badge.svg)
@@ -32,34 +28,31 @@ This project is a port of the Open-Source Linux Glide libraries to CMake to make
 
 ## Differences from Original 3dfx Glide
 
-This library does not intend to change the original 3dfx Glide API or its behavior — the goal is compatibility with existing Glide games and applications. However, occasional exceptions are necessary to fix bugs in the original sources or to support modern systems and displays:
+This library does not intend to change the original 3dfx Glide API or its behavior - the goal is compatibility with existing Glide games and applications. However, occasional exceptions are necessary to fix bugs in the original sources or to support modern systems and displays:
 
 - **Widescreen resolutions** ([#45](https://github.com/Danaozhong/3dfx-Glide-API/pull/45)): Adds `GR_RESOLUTION_1280x720` through `GR_RESOLUTION_1400x600` to Glide3x for Voodoo3/4/5, using the same resolution constants as `NejcDolicanin/3dfx_glide_sourceforge` (along with fixes ported from that fork in [#44](https://github.com/Danaozhong/3dfx-Glide-API/pull/44)).
-- **Voodoo Banshee / Voodoo3 direct frame-buffer access on Linux** ([#54](https://github.com/Danaozhong/3dfx-Glide-API/pull/54), [#58](https://github.com/Danaozhong/3dfx-Glide-API/pull/58)): Maps the full 32 MB for both memory ranges (`memBase0` and `memBase1`) in the standalone Linux build instead of 16 MB. With 16 MB mappings, tiled LFB writes beyond 16 MB overflowed into the card's register mapping and disabled the command FIFO, and the 3D LFB window at `SST_LFB_OFFSET` was unmapped.
-- **FXT1 alpha texture compression fix** ([#52](https://github.com/Danaozhong/3dfx-Glide-API/pull/52)): Fixes `texus2` misclassifying partially transparent FXT1 blocks as `CC_MIXED` when a fully transparent texel followed a partially transparent one, which caused partially transparent texels to become opaque.
-- **BIOS-less card boot on Linux** ([#47](https://github.com/Danaozhong/3dfx-Glide-API/pull/47), [#55](https://github.com/Danaozhong/3dfx-Glide-API/pull/55)): Initializes secondary or UEFI-hosted Voodoo Banshee/3/4/5 cards from the OEM configuration table in their ROM while preserving hardware strap bits, so standalone Linux Glide works without a legacy BIOS POST.
-- **SourceForge, 64-bit, and MinGW fixes** ([#39](https://github.com/Danaozhong/3dfx-Glide-API/pull/39), [#43](https://github.com/Danaozhong/3dfx-Glide-API/pull/43), [#46](https://github.com/Danaozhong/3dfx-Glide-API/pull/46)): Fixes `FX_GLIDE_BPP` validation, an out-of-bounds loop in `_grBufferNumPending`, 32-bit MinGW thread-local context lookup, and re-enables x86 assembly routines in 32-bit Windows builds.
+- **Voodoo Banshee / Voodoo3 direct frame-buffer access on Linux** ([#54](https://github.com/Danaozhong/3dfx-Glide-API/pull/54), [#58](https://github.com/Danaozhong/3dfx-Glide-API/pull/58)): Maps the full 32 MB for both memory ranges on Linux. This resolves crashes and lockups in games that directly access the frame buffer when running a Voodoo Banshee/Voodoo3 on Linux.
+- **FXT1 alpha texture compression fix** ([#52](https://github.com/Danaozhong/3dfx-Glide-API/pull/52)): Fixes `texus2` misclassifying partially transparent FXT1 blocks. This resolves visual artifacts on partially transparent compressed textures (all platforms).
+- **BIOS-less card boot on Linux** ([#47](https://github.com/Danaozhong/3dfx-Glide-API/pull/47), [#55](https://github.com/Danaozhong/3dfx-Glide-API/pull/55)): Initializes secondary or UEFI-hosted Voodoo Banshee/3/4/5 cards from the OEM configuration table in their ROM so that they work without a legacy BIOS POST.
+- **SourceForge, 64-bit, and MinGW fixes** ([#39](https://github.com/Danaozhong/3dfx-Glide-API/pull/39), [#43](https://github.com/Danaozhong/3dfx-Glide-API/pull/43)): Fixes an out-of-bounds loop in `_grBufferNumPending` and 32-bit MinGW thread-local context lookup. These bugs were introduced by the community in ~2003 and do not affect the original Glide releases.
 
 ## Build Targets
 
 ### Windows 9x / 2000 / XP (32-bit, MinGW cross-compile)
 
-Cross-compiled on Linux with `mingw-w64` using `mingw-w64-x86_32.cmake`. The toolchain targets Pentium CPUs, sets Windows 4.0 subsystem compatibility, links `libgcc` statically, and uses MSVC6-compatible symbol mangling ([#13](https://github.com/Danaozhong/3dfx-Glide-API/pull/13)). After linking, the build automatically verifies that the DLL does not import functions or runtimes missing on Windows 9x.
+Cross-compiled on Linux with `mingw-w64` using `mingw-w64-x86_32.cmake`. The toolchain targets Pentium CPUs, sets Windows 9x compatibility and uses MSVC6-compatible symbol mangling ([#13](https://github.com/Danaozhong/3dfx-Glide-API/pull/13)).
 
-**Test evidence:** Verified on real Windows 98 hardware with the CI-built 32-bit MinGW `glide3x.dll`, and tested in CI under Wine.
+**Test evidence:** Verified on real Windows 98 hardware with the CI-built 32-bit MinGW `glide3x.dll`, running Unreal Tournament on Windows 98 on a Voodoo 5 5500:
 
 ![Running the Glide Lib built by the CI on Win98](docs/win98_running_glide_lib_built_by_ci.jpeg)
-<!-- TODO: Add additional Windows 9x screenshot(s) here -->
 
 ### Modern Linux (x86 / x64, standalone)
 
-Native Linux builds drive the card directly through `minihwc` without a kernel framebuffer driver (requires root or `/dev/3dfx`, and Secure Boot / kernel lockdown disabled so memory resources can be mapped). On UEFI machines without CSM, Glide boots uninitialized cards from their ROM configuration table ([#47](https://github.com/Danaozhong/3dfx-Glide-API/pull/47), [#55](https://github.com/Danaozhong/3dfx-Glide-API/pull/55)).
+Native Linux builds drive the card directly through `minihwc` without a kernel framebuffer driver (requires root and Secure Boot disabled so memory resources can be mapped). On UEFI machines without CSM, Glide boots uninitialized cards from their ROM configuration table, similar to what the original card BIOS does on older platforms ([#47](https://github.com/Danaozhong/3dfx-Glide-API/pull/47), [#55](https://github.com/Danaozhong/3dfx-Glide-API/pull/55)).
 
-**Test evidence:** Tested on Linux Mint x64 (UEFI host) with a Guillemot Maxi Gamer Phoenix (Voodoo Banshee, 16 MB SGRAM) behind an ASM1083 PCIe-to-PCI bridge: `voodoo_memtest` passes all memory patterns, the Utah teapot example renders cleanly, and the 3dfx Glide3 SDK test suite (`examples/3dfx/run_on_board.sh`, [#57](https://github.com/Danaozhong/3dfx-Glide-API/pull/57)) passes including direct LFB read/write (`test11`).
+**Test evidence:** Tested on Linux Mint x64 (UEFI host) with a Guillemot Maxi Gamer Phoenix (Voodoo Banshee, 16 MB SGRAM) behind an ASM1083 PCIe-to-PCI bridge. The Voodoo runs as a secondary video card, and both Glide and test applications are native x64 builds.
 
-<!-- TODO: Add Linux x64 hardware screenshot here, e.g.:
 ![Running Glide3x on Linux x64 with a Voodoo Banshee](docs/linux_x64_banshee.jpg)
--->
 
 ### Other Targets
 
@@ -76,7 +69,7 @@ The [Utah teapot](https://en.wikipedia.org/wiki/Utah_teapot) rendered with the G
 
 > The process of driver development and testing with the CSIM will allow significant portions of the hardware design and driver implementation to be verified well before chips come back. The act of writing the driver should flesh out any problems with the software interface to the chip. [...]
 
-(quote of the 3dfx engineers)
+(quote of the 3dfx documentation)
 
 3dfx engineers initially used a software implementation (`CSIM`) of the Napalm chip to test driver development. Although leaked, the source code of this simulator is proprietary. However, it gives us insights into how the Napalm chip behaves internally: how the command FIFO takes the commands from the driver, how the registers are mapped, and more. This knowledge was used to re-implement the chip simulator in C++ (`swlibs/csim`).
 
