@@ -961,6 +961,7 @@ void expectLikeGolden(const SwappedImage &image, const std::string &name)
 // the lightmaps on TMU1, in the views of the map.
 TEST_F(GlideCsim, DrawsALibreQuakeMap)
 {
+  if (boardIsBanshee()) GTEST_SKIP() << "Needs the second TMU, a Banshee has one";
   quake::Map map;
   quake::Palette palette;
   std::string error;
@@ -1298,6 +1299,7 @@ std::vector<FxU16> splitTexture(FxU16 first, FxU16 second, bool columns)
 // mirrored in s.
 TEST_F(GlideCsim, CombinesTheTexturesOfBothTmus)
 {
+  if (boardIsBanshee()) GTEST_SKIP() << "Needs the second TMU, a Banshee has one";
   FxI32 numTmus = 0;
   grGet(GR_NUM_TMU, sizeof(numTmus), &numTmus);
   ASSERT_EQ(numTmus, 2);
@@ -1383,6 +1385,7 @@ const double kTrilinearLods[] = {0.25, 0.5, 0.75, 1.25, 1.5, 1.75, 2.5};
 // to the next one with the fraction, also from odd to even levels.
 TEST_F(GlideCsim, FiltersTrilinearlyWithBothTmus)
 {
+  if (boardIsBanshee()) GTEST_SKIP() << "Needs the second TMU, a Banshee has one";
   ASSERT_NO_FATAL_FAILURE(openWindow());
   setupTexturedTriangles();
   setupSecondTmu();

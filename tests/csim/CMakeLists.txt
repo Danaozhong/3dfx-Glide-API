@@ -18,12 +18,11 @@ target_compile_definitions(csim_smoke_test PRIVATE
     CSIM_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/data"
 )
 
-# The same program on a Voodoo Banshee (CSIM_BOARD), which Glide limits to one
-# TMU and no pixel extensions.
+# All tests again on a Voodoo Banshee (CSIM_BOARD), which Glide limits to one
+# TMU and no pixel extensions; the tests that need more skip themselves.
 add_test(NAME csim_banshee_board
-         COMMAND ${CMAKE_CROSSCOMPILING_EMULATOR} $<TARGET_FILE:csim_smoke_test>
-                 --gtest_filter=GlideCsim.ReportsTheBoard:GlideCsim.DrawsGouraudShadedTriangles:GlideCsim.BlendsWithTheColorBuffer:GlideCsim.FogsWithTheFogTable)
-set_tests_properties(csim_banshee_board PROPERTIES TIMEOUT 60
+         COMMAND ${CMAKE_CROSSCOMPILING_EMULATOR} $<TARGET_FILE:csim_smoke_test>)
+set_tests_properties(csim_banshee_board PROPERTIES TIMEOUT 300
                      ENVIRONMENT "CSIM_WINDOW=0;CSIM_BOARD=banshee")
 
 # Unit tests of the texture decoders, built from their source file alone.
