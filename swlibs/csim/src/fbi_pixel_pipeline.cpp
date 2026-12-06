@@ -96,6 +96,25 @@ constexpr int kGreen8888Shift = 8;
 constexpr int kAlpha8888Shift = 24;
 /// @}
 
+/// @name The 16-bit floating point W of the fog table
+/// @{
+constexpr int kWFloatExponentShift = 12;
+constexpr FxU32 kWFloatMantissaMask = 0xFFF;
+constexpr FxU32 kWFloatMax = 0xFFFF;
+constexpr int kWFloatMantissaTopBit = 19;  ///< Where the mantissa starts, minus the exponent.
+constexpr int kFogW0_32Shift = 2;          ///< 2.30 to 0.32.
+/// @}
+
+/// @name The fog table lookup
+/// @{
+constexpr int kFogIndexShift = 10;     ///< 64 entries: the exponent and 2 bits of the mantissa.
+constexpr int kFogFractionShift = 2;   ///< The next 8 bits interpolate between two entries.
+constexpr FxU32 kFogDeltaMask = 0xFC;  ///< The delta has 2 fraction bits.
+constexpr FxU32 kFogDeltaZoneBit = 2;  ///< With fog zones, the delta is negative.
+constexpr int kFogDeltaShift = 6;
+constexpr int kFogDitherShift = 4;     ///< The dither matrix has 4 bits.
+/// @}
+
 /// @brief A pixel of the color buffer, 8 bits per channel: red, green, blue
 /// and alpha.
 using Rgba8 = std::array<FxU32, kNumChannelsRgba>;
@@ -205,6 +224,84 @@ void blend(FxU8 pixel[kNumChannelsRgba], const Rgba8 &dest, const BlendConfig &c
     const FxU32 sum = ((src[i] * (srcFactor + 1)) >> kFactorFractionBits) +
                       ((dest[i] * (dstFactor + 1)) >> kFactorFractionBits);
     pixel[i] = static_cast<FxU8>(std::min(sum, kChannelMax));
+  }
+}
+
+/**
+ * @brief The 16-bit floating point W that indexes the fog table: 4 bits of
+ * exponent and 12 of mantissa of 1/(1/W), increasing with the distance.
+ *
+ * A fog table entry i is at W = 2^(3 + i / 4) / (8 - i % 4), see
+ * guFogTableIndexToW(): the exponent of 1/W selects 4 entries, 2 mantissa
+ * bits one of them.
+ *
+ * @param[in] oow 1/W of the pixel, 2.30.
+ * @return 0 for W up to 1, 0xFFFF for W beyond 65536.
+ */
+FxU32 fogWFloat(FxI64 oow)
+{
+  if (oow < 0 || oow >= (FxI64{1} << SST_W_FRACBITS)) return 0;
+  const FxU32 fraction = static_cast<FxU32>(oow) << kFogW0_32Shift;  // 0.32
+  if ((fraction & 0xFFFF0000u) == 0) return kWFloatMax;
+  int exponent = 0;
+  while (!(fraction & (0x80000000u >> exponent))) exponent++;
+  FxU32 wfloat = (static_cast<FxU32>(exponent) << kWFloatExponentShift) |
+                 ((~fraction >> (kWFloatMantissaTopBit - exponent)) & kWFloatMantissaMask);
+  if (wfloat < kWFloatMax) wfloat++;
+  return wfloat;
+}
+
+/**
+ * @brief Fogs the color after the color combine: the color moves towards the
+ * fog color by the blend factor, which comes from the fog table, the alpha
+ * or the depth.
+ *
+ * @param[in,out] rgb Red, green and blue.
+ * @param[in] fog The decoded fog registers.
+ * @param[in] oow 1/W of the pixel, 2.30.
+ * @param[in] alpha The iterated alpha.
+ * @param[in] depth The pixel depth, kDepthBits.
+ * @param[in] x Pixel column.
+ * @param[in] y Pixel row, after the y origin is applied.
+ */
+void applyFog(FxU8 rgb[kNumChannelsRgb], const FogConfig &fog, FxI64 oow, FxU32 alpha, FxU32 depth,
+              int x, int y)
+{
+  const FxU32 fogRgb[kNumChannelsRgb] = {(fog.color >> kRed8888Shift) & kChannelMax,
+                                         (fog.color >> kGreen8888Shift) & kChannelMax,
+                                         fog.color & kChannelMax};
+  if (fog.constant) {
+    for (int i = 0; i < kNumChannelsRgb; i++) rgb[i] = static_cast<FxU8>(std::min(rgb[i] + fogRgb[i], kChannelMax));
+    return;
+  }
+
+  FxI32 blendFactor = 0;
+  switch (fog.source) {
+  case FogSource::Table: {
+    const FxU32 wfloat = fogWFloat(oow);
+    const FxU32 index = wfloat >> kFogIndexShift;
+    const FxU32 delta = fog.delta[index];
+    FxI32 step = static_cast<FxI32>((delta & kFogDeltaMask) * ((wfloat >> kFogFractionShift) & kChannelMax));
+    if (fog.zones && (delta & kFogDeltaZoneBit)) step = -step;
+    step >>= kFogDeltaShift;
+    if (fog.dither) step += kDitherMatrix[y & 3][x & 3];
+    step >>= kFogDitherShift;
+    blendFactor = fog.blend[index] + step;
+    break;
+  }
+  case FogSource::IteratedAlpha: blendFactor = static_cast<FxI32>(alpha); break;
+  case FogSource::IteratedZ: blendFactor = static_cast<FxI32>(depth >> (kDepthBits - 8)); break;
+  case FogSource::Unsupported: return;
+  }
+  // A factor f scales by (f + 1) / 256.
+  blendFactor = std::clamp(blendFactor, 0, static_cast<FxI32>(kChannelMax)) + 1;
+
+  for (int i = 0; i < kNumChannelsRgb; i++) {
+    FxI32 fogged = fog.add ? 0 : static_cast<FxI32>(fogRgb[i]);
+    if (!fog.mult) fogged -= rgb[i];
+    fogged = (fogged * blendFactor) >> kFactorFractionBits;
+    if (!fog.mult) fogged += rgb[i];
+    rgb[i] = static_cast<FxU8>(std::clamp(fogged, 0, static_cast<FxI32>(kChannelMax)));
   }
 }
 
@@ -342,6 +439,7 @@ void FbiPixelPipeline::shade(const Fragment &fragment, const RenderState &state)
     }
   }
 
+  if (state.fog.enabled) applyFog(local, state.fog, fragment.w, colors.iterated[kAlpha], z, x, y);
   if (state.alphaBlend) blend(local, readDestination(frameBuffer_, state, x, y), state.blend);
 
   if (is32Bpp) {
