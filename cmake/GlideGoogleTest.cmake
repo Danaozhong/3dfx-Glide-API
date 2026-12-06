@@ -5,10 +5,10 @@
 # so it also works for the 32-bit builds, where a system wide GoogleTest is
 # 64-bit only.
 #
-#   glide_add_gtest(<target> SOURCES <files...> LIBRARIES <libraries...> [NO_DISCOVERY])
+#   glide_add_gtest(<target> SOURCES <files...> LIBRARIES <libraries...>)
 #
 # Creates the test program <target>, linked with GoogleTest's main(), and
-# registers its tests with CTest (not with NO_DISCOVERY, the caller adds them). If one of the LIBRARIES is a Glide DLL on
+# registers its tests with CTest. If one of the LIBRARIES is a Glide DLL on
 # Windows, it is copied next to the program so that it can be started.
 
 if(CMAKE_VERSION VERSION_LESS 3.14)
@@ -33,7 +33,7 @@ FetchContent_MakeAvailable(googletest)
 include(GoogleTest)
 
 function(glide_add_gtest target)
-    cmake_parse_arguments(ARG "NO_DISCOVERY" "" "SOURCES;LIBRARIES" ${ARGN})
+    cmake_parse_arguments(ARG "" "" "SOURCES;LIBRARIES" ${ARGN})
 
     add_executable(${target} ${ARG_SOURCES})
     target_compile_features(${target} PRIVATE cxx_std_14)
@@ -55,10 +55,6 @@ function(glide_add_gtest target)
                 endif()
             endif()
         endforeach()
-    endif()
-
-    if(ARG_NO_DISCOVERY)
-        return()
     endif()
 
     # The tests check the swapped images, the simulator window (CSIM_WINDOW,

@@ -222,7 +222,9 @@ TextureUnit::Level TextureUnit::level(int lod) const
   for (int l = state_.splitLevels ? (lod & 1) : 0; l < lod; l += step) offset += levelBytes(l);
   Level result;
   sides(lod, result.width, result.height);
-  result.address = state_.base + offset;
+  // The address of the largest level is before the start of the texture
+  // memory of a small texture, and the chip adds with 26 bits.
+  result.address = (state_.base + offset) & SST_TEXTURE_FULL_ADDRESS;
   return result;
 }
 

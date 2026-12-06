@@ -964,6 +964,7 @@ void expectLikeGolden(const SwappedImage &image, const std::string &name)
 // the lightmaps on TMU1, in the views of the map.
 TEST_F(GlideCsim, DrawsALibreQuakeMap)
 {
+  if (boardIsBanshee()) GTEST_SKIP() << "Needs the second TMU, a Banshee has one";
   quake::Map map;
   quake::Palette palette;
   std::string error;
@@ -1252,6 +1253,8 @@ TEST_F(GlideCsim, DecodesTextureFormats)
   const CsimStats before = getStats();
   for (const FormatCase &c : cases) {
     SCOPED_TRACE(c.name);
+    // A Banshee has no 32 bit textures.
+    if (boardIsBanshee() && (c.format == kTexFmtArgb8888)) continue;
     std::vector<FxU8> texture(8 * 8 * c.bytesPerTexel);
     for (unsigned int j = 0; j < 8; j++) {
       for (unsigned int i = 0; i < 8; i++) {
@@ -1301,6 +1304,7 @@ std::vector<FxU16> splitTexture(FxU16 first, FxU16 second, bool columns)
 // mirrored in s.
 TEST_F(GlideCsim, CombinesTheTexturesOfBothTmus)
 {
+  if (boardIsBanshee()) GTEST_SKIP() << "Needs the second TMU, a Banshee has one";
   FxI32 numTmus = 0;
   grGet(GR_NUM_TMU, sizeof(numTmus), &numTmus);
   ASSERT_EQ(numTmus, 2);
@@ -1386,6 +1390,7 @@ const double kTrilinearLods[] = {0.25, 0.5, 0.75, 1.25, 1.5, 1.75, 2.5};
 // to the next one with the fraction, also from odd to even levels.
 TEST_F(GlideCsim, FiltersTrilinearlyWithBothTmus)
 {
+  if (boardIsBanshee()) GTEST_SKIP() << "Needs the second TMU, a Banshee has one";
   ASSERT_NO_FATAL_FAILURE(openWindow());
   setupTexturedTriangles();
   setupSecondTmu();
@@ -1582,6 +1587,7 @@ std::vector<FxU8> compressedQuadrants(GrTextureFormat_t format, const unsigned i
 // of the texture. The color and the alpha are drawn side by side.
 TEST_F(GlideCsim, DecodesCompressedTextureFormats)
 {
+  if (boardIsBanshee()) GTEST_SKIP() << "A Banshee has no compressed textures";
   ASSERT_NO_FATAL_FAILURE(openWindow());
   setupTexturedTriangles();
 
@@ -1663,6 +1669,7 @@ std::vector<FxU8> compressedLevels(GrTextureFormat_t format, unsigned int width,
 // the levels smaller than a block.
 TEST_F(GlideCsim, AddressesTheMipmapLevelsOfCompressedTextures)
 {
+  if (boardIsBanshee()) GTEST_SKIP() << "A Banshee has no compressed textures";
   ASSERT_NO_FATAL_FAILURE(openWindow());
   setupTexturedTriangles();
   grTexMipMapMode(GR_TMU0, GR_MIPMAP_NEAREST, FXFALSE);
@@ -1931,6 +1938,7 @@ typedef void(FX_CALL *TxImgQuantizeProc)(char *dst, char *src, int w, int h, FxU
 // the textures again and writes them and the golden image.
 TEST_F(GlideCsim, CompressesSampleTexturesLikeTheGoldenImage)
 {
+  if (boardIsBanshee()) GTEST_SKIP() << "A Banshee has no compressed textures";
   ASSERT_NO_FATAL_FAILURE(openWindow());
   setupTexturedTriangles();
 
