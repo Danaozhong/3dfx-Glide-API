@@ -30,6 +30,7 @@ struct Fragment {
   FxI32 b = 0;  ///< Blue, 12.12 with SST_RGBA_SIZE bits.
   FxI32 a = 0;  ///< Alpha, 12.12 with SST_RGBA_SIZE bits.
   FxI64 z64 = 0;  ///< Z, 4.24.20 in 32bpp and 4.16.28 in 16bpp.
+  FxI64 w = 0;    ///< 1/W of the FBI, 2.30 (SST_W_FRACBITS), for the fog table.
   TexCoords tmu[kNumTmus];  ///< Texture coordinates of the TMUs.
   FxU8 texture[4] = {};  ///< The color the TMUs deliver, r, g, b, a.
 };
