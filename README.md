@@ -54,6 +54,10 @@ Native Linux builds drive the card directly through `minihwc` without a kernel f
 
 ![Running Glide3x on Linux x64 with a Voodoo Banshee](docs/linux_x64_banshee.jpg)
 
+### DOS (32-bit protected mode, DJGPP cross-compile)
+
+Glide2x for Voodoo2 (`glide2x/cvg`) builds for DOS with the DJGPP cross compiler, using `cmake/djgpp-i586.cmake`. The result is `libglide2x.a` to link into DJGPP programs, and `glide2x.dxe` (a DJGPP dynamic module) with its import library `libglide2i.a`. The PCI access goes through DPMI. The CI Docker image has DJGPP in `/opt/djgpp`.
+
 ### Other Targets
 
 - **Windows (Visual Studio, 32-bit / 64-bit):** Builds Glide3x for Voodoo3/4/5 natively. Current Visual Studio versions cannot target Windows 9x, and Windows 64-bit has no 3dfx kernel driver, so 64-bit Windows builds are mainly used with the chip simulator (`CSIM`).
@@ -136,6 +140,16 @@ cmake --build .
 The DLLs are in the directories of the libraries, e.g. `glide3x/h5/glide3x.dll` and `glide2x/cvg/glide2x.dll`.
 
 `BUILD_32BIT` is detected from the compiler. It only needs to be set for native 32-bit Linux builds (`-DBUILD_32BIT=ON`, which adds `-m32`).
+
+### Build Example (DOS, DJGPP cross compile)
+
+Needs the DJGPP cross compiler (GCC 12.2, e.g. the [build-djgpp](https://github.com/andrewwutw/build-djgpp) releases) in the `PATH`, and NASM. The `djgpp-i586.cmake` toolchain file generates code for Pentium CPUs (override with `-DGLIDE_TARGET_CPU=...`):
+```sh
+export PATH=/opt/djgpp/bin:$PATH
+cmake -DCMAKE_TOOLCHAIN_FILE=$PWD/cmake/djgpp-i586.cmake -S glide2x/cvg -B bin_dos
+cmake --build bin_dos
+```
+`bin_dos` then has `libglide2x.a`, `glide2x.dxe` and `libglide2i.a`. This replaces `glide2x/Makefile.DJ`, which no longer works (it still looks for `fxgasm.c` in the old place, and the assembler sources have changed since). The `.OVL` module of the original 3dfx DOS drivers is built with a different (Watcom) toolchain and is not part of this build.
 
 ### Build Example (Windows, Visual Studio)
 
