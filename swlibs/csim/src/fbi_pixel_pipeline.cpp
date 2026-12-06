@@ -1,6 +1,10 @@
+#include <algorithm>
+#include <array>
+
 #include "color_combine.h"
 #include "fixed_point.h"
 #include "fbi_pixel_pipeline.h"
+#include "texture_compression.h"
 
 namespace csim {
 
@@ -70,6 +74,139 @@ FxU32 dither6(FxU32 v, int d) { return ((v << 2) - (v >> 4) + (v >> 6) + d) >> 4
  * @param[in,out] counter The register.
  */
 void increment(volatile FxU32 &counter) { counter = (counter + 1) & 0xFFFFFF; }
+
+/// @brief The alpha comes after the red, green and blue channels.
+constexpr int kAlpha = kNumChannelsRgb;
+/// @brief The largest value of an 8-bit channel or blend factor.
+constexpr FxU32 kChannelMax = 0xFF;
+/// @brief Fraction bits of a blend factor: factor f scales by (f + 1) / 256.
+constexpr int kFactorFractionBits = 8;
+
+/// @name The fields of a 565, 1555 or 8888 pixel of the color buffer
+/// @{
+constexpr int kRed565Shift = 11;
+constexpr int kGreen565Shift = 5;
+constexpr int kRed1555Shift = 10;
+constexpr int kGreen1555Shift = 5;
+constexpr int kBits5 = 5;
+constexpr int kBits6 = 6;
+constexpr FxU32 kAlphaBit1555 = 0x8000;
+constexpr int kRed8888Shift = 16;
+constexpr int kGreen8888Shift = 8;
+constexpr int kAlpha8888Shift = 24;
+/// @}
+
+/// @brief A pixel of the color buffer, 8 bits per channel: red, green, blue
+/// and alpha.
+using Rgba8 = std::array<FxU32, kNumChannelsRgba>;
+
+/**
+ * @brief Expands a channel of a 16bpp pixel to 8 bits by repeating its high
+ * bits, so that all ones is 0xFF.
+ * @param[in] value The channel.
+ * @param[in] bits Its width, 5 or 6.
+ */
+FxU32 expandChannel(FxU32 value, int bits)
+{
+  return (value << (8 - bits)) | (value >> (2 * bits - 8));
+}
+
+/**
+ * @brief Reads the destination pixel of the alpha blend.
+ *
+ * The alpha comes from the 32bpp color buffer, from the alpha buffer if there
+ * is one, from the alpha bit of 15bpp, and is 0xFF otherwise.
+ *
+ * @param[in] frameBuffer The memory.
+ * @param[in] state The decoded mode registers.
+ * @param[in] x Pixel column.
+ * @param[in] y Pixel row, after the y origin is applied.
+ */
+Rgba8 readDestination(const FrameBuffer &frameBuffer, const RenderState &state, int x, int y)
+{
+  const FxU32 pixel = frameBuffer.readPixel(state.color, x, y);
+  const FxU32 bufferAlpha =
+      state.alphaBuffer ? (frameBuffer.readPixel(state.aux, x, y) & kChannelMax) : kChannelMax;
+  switch (state.format) {
+  case PixelFormat::Argb8888:
+    return {(pixel >> kRed8888Shift) & kChannelMax, (pixel >> kGreen8888Shift) & kChannelMax,
+            pixel & kChannelMax, pixel >> kAlpha8888Shift};
+  case PixelFormat::Argb1555:
+    return {expandChannel((pixel >> kRed1555Shift) & mask(kBits5), kBits5),
+            expandChannel((pixel >> kGreen1555Shift) & mask(kBits5), kBits5),
+            expandChannel(pixel & mask(kBits5), kBits5),
+            state.alphaBuffer ? bufferAlpha : ((pixel & kAlphaBit1555) ? kChannelMax : 0)};
+  default:
+    return {expandChannel((pixel >> kRed565Shift) & mask(kBits5), kBits5),
+            expandChannel((pixel >> kGreen565Shift) & mask(kBits6), kBits6),
+            expandChannel(pixel & mask(kBits5), kBits5), bufferAlpha};
+  }
+}
+
+/**
+ * @brief One blend factor, 0 to 0xFF.
+ *
+ * "Color" of a source factor is the destination color, and the other way
+ * round; "same color" is the color of the factor's own operand.
+ *
+ * @param[in] code The SST_A_* code.
+ * @param[in] isSource The factor of the source (the new pixel), not of the
+ * destination.
+ * @param[in] src The source channel (a color channel, or the alpha for the
+ * alpha blend).
+ * @param[in] dst The destination channel.
+ * @param[in] srcAlpha Alpha of the source.
+ * @param[in] dstAlpha Alpha of the destination.
+ */
+FxU32 blendFactor(FxU32 code, bool isSource, FxU32 src, FxU32 dst, FxU32 srcAlpha, FxU32 dstAlpha)
+{
+  const FxU32 other = isSource ? dst : src;  // the color of the other operand
+  const FxU32 same = isSource ? src : dst;
+  switch (code) {
+  case SST_A_ZERO: return 0;
+  case SST_A_SRCALPHA: return srcAlpha;
+  case SST_A_COLOR: return other;
+  case SST_A_DSTALPHA: return dstAlpha;
+  case SST_A_ONE: return kChannelMax;
+  case SST_AOM_SRCALPHA: return kChannelMax - srcAlpha;
+  case SST_AOM_COLOR: return kChannelMax - other;
+  case SST_AOM_DSTALPHA: return kChannelMax - dstAlpha;
+  case SST_A_SAMECOLOR: return same;
+  case SST_AOM_SAMECOLOR: return kChannelMax - same;
+  case SST_A_SATURATE:  // for the destination: the color before the fog, which is not simulated
+    return isSource ? std::min(srcAlpha, kChannelMax - dstAlpha) : kChannelMax;
+  default: return isSource ? kChannelMax : 0;  // reserved
+  }
+}
+
+/**
+ * @brief Blends the new pixel with the one in the color buffer:
+ * source * source factor + destination * destination factor, per channel.
+ *
+ * A factor of 0xFF keeps the value, 0 clears it; the others scale it with
+ * (factor + 1) / 256, as the hardware does.
+ *
+ * @param[in,out] pixel Red, green, blue and alpha of the new pixel; the result.
+ * @param[in] dest The pixel of the color buffer.
+ * @param[in] config The blend factors.
+ */
+void blend(FxU8 pixel[kNumChannelsRgba], const Rgba8 &dest, const BlendConfig &config)
+{
+  Rgba8 src;
+  for (int i = 0; i < kNumChannelsRgba; i++) src[i] = pixel[i];
+  for (int i = 0; i < kNumChannelsRgba; i++) {
+    // The alpha channel is blended with its own factors, and its "color" is
+    // the alpha.
+    const bool isAlpha = (i == kAlpha);
+    const FxU32 srcCode = isAlpha ? config.alphaSrc : config.rgbSrc;
+    const FxU32 dstCode = isAlpha ? config.alphaDst : config.rgbDst;
+    const FxU32 srcFactor = blendFactor(srcCode, true, src[i], dest[i], src[kAlpha], dest[kAlpha]);
+    const FxU32 dstFactor = blendFactor(dstCode, false, src[i], dest[i], src[kAlpha], dest[kAlpha]);
+    const FxU32 sum = ((src[i] * (srcFactor + 1)) >> kFactorFractionBits) +
+                      ((dest[i] * (dstFactor + 1)) >> kFactorFractionBits);
+    pixel[i] = static_cast<FxU8>(std::min(sum, kChannelMax));
+  }
+}
 
 /// @brief The inputs of the color path for one pixel.
 struct Colors {
@@ -204,6 +341,8 @@ void FbiPixelPipeline::shade(const Fragment &fragment, const RenderState &state)
       return;
     }
   }
+
+  if (state.alphaBlend) blend(local, readDestination(frameBuffer_, state, x, y), state.blend);
 
   if (is32Bpp) {
     // Stencil and depth share the aux buffer, the stencil gets the reference
