@@ -60,6 +60,14 @@ enum class RgbSource { Iterated, Texture, Color0, Color1, IteratedAlpha, Texture
 /// @brief Alpha inputs of the color combine unit.
 enum class AlphaSource { Iterated, Texture, Color0, Color1, Z, W, Zero };
 
+/// @brief The alpha blend factors of alphaMode, as the SST_A_* codes.
+struct BlendConfig {
+  FxU32 rgbSrc = SST_A_ONE;
+  FxU32 rgbDst = SST_A_ZERO;
+  FxU32 alphaSrc = SST_A_ONE;
+  FxU32 alphaDst = SST_A_ZERO;
+};
+
 /// @brief Mode bits of the color combine unit (CCU), shared with the TMUs.
 struct CombineConfig {
   FxU32 mode = 0;          ///< Combine function, SST_TC_* / SST_TCA_* layout.
@@ -120,6 +128,8 @@ struct RenderState {
   bool chromaKey = false;
   FxU32 chromaKeyColor = 0;
   FxU32 chromaRange = 0;
+  bool alphaBlend = false;  ///< Blend with the color buffer, see blend.
+  BlendConfig blend;
   bool alphaTest = false;
   CompareFunc alphaFunc;
   FxU32 alphaRef = 0;
@@ -145,7 +155,7 @@ struct RenderState {
   FxU32 stencilRef = 0;
   /// @}
 
-  /// Fog, alpha blending, stencil test, W-buffer, stipple or AA.
+  /// Fog, stencil test, W-buffer, stipple or AA.
   bool needsUnsimulated = false;
 };
 

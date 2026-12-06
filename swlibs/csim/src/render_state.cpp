@@ -176,6 +176,11 @@ RenderState RenderState::decode(const SstRegs &s, const SstIORegs &io)
   r.chromaKey = (fbz & SST_ENCHROMAKEY) != 0;
   r.chromaKeyColor = s.chromaKey;
   r.chromaRange = s.chromaRange;
+  r.alphaBlend = (alp & SST_ENALPHABLEND) != 0;
+  r.blend.rgbSrc = (alp & SST_RGBSRCFACT) >> SST_RGBSRCFACT_SHIFT;
+  r.blend.rgbDst = (alp & SST_RGBDSTFACT) >> SST_RGBDSTFACT_SHIFT;
+  r.blend.alphaSrc = (alp & SST_ASRCFACT) >> SST_ASRCFACT_SHIFT;
+  r.blend.alphaDst = (alp & SST_ADSTFACT) >> SST_ADSTFACT_SHIFT;
   r.alphaTest = (alp & SST_ENALPHAFUNC) != 0;
   r.alphaFunc = compareFunc(alp, SST_ALPHAFUNC_LT, SST_ALPHAFUNC_EQ, SST_ALPHAFUNC_GT);
   r.alphaRef = (alp & SST_ALPHAREF) >> SST_ALPHAREF_SHIFT;
@@ -202,7 +207,7 @@ RenderState RenderState::decode(const SstRegs &s, const SstIORegs &io)
   r.stencilRef = (stencilMode & SST_STENCIL_REF) >> SST_STENCIL_REF_SHIFT;
 
   r.needsUnsimulated = (s.fogMode & SST_ENFOGGING) ||
-                       (alp & SST_ENALPHABLEND) || (stencilMode & SST_STENCIL_ENABLE) ||
+                       (stencilMode & SST_STENCIL_ENABLE) ||
                        (fbz & (SST_WBUFFER | SST_ENSTIPPLE)) || (s.aaCtrl & SST_AA_CONTROL_AA_ENABLE);
   return r;
 }

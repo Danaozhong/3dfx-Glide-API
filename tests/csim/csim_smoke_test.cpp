@@ -509,6 +509,97 @@ TEST_F(GlideCsim, DrawsGouraudShadedTriangles)
   EXPECT_NEAR(blue(mixed), 64.0, 8.0);
 }
 
+// Alpha blending with what is in the color buffer: x, y, r, g, b, a.
+struct AlphaVertex {
+  float x, y;
+  float r, g, b, a;
+};
+
+TEST_F(GlideCsim, BlendsWithTheColorBuffer)
+{
+  ASSERT_NO_FATAL_FAILURE(openWindow());
+  grVertexLayout(GR_PARAM_XY,  0,                 GR_PARAM_ENABLE);
+  grVertexLayout(GR_PARAM_RGB, 2 * sizeof(float), GR_PARAM_ENABLE);
+  grVertexLayout(GR_PARAM_A,   5 * sizeof(float), GR_PARAM_ENABLE);
+  grColorCombine(GR_COMBINE_FUNCTION_LOCAL, GR_COMBINE_FACTOR_NONE, GR_COMBINE_LOCAL_ITERATED,
+                 GR_COMBINE_OTHER_NONE, FXFALSE);
+  grAlphaCombine(GR_COMBINE_FUNCTION_LOCAL, GR_COMBINE_FACTOR_NONE, GR_COMBINE_LOCAL_ITERATED,
+                 GR_COMBINE_OTHER_NONE, FXFALSE);
+  grCullMode(GR_CULL_DISABLE);
+  grDitherMode(GR_DITHER_DISABLE);
+
+  // Draws a square with the color and alpha at (x, y).
+  const int size = 40;
+  auto square = [size](float x, float y, float r, float g, float b, float a) {
+    const float s = static_cast<float>(size);
+    const AlphaVertex v[4] = {{x, y, r, g, b, a},
+                              {x + s, y, r, g, b, a},
+                              {x + s, y + s, r, g, b, a},
+                              {x, y + s, r, g, b, a}};
+    grDrawTriangle(&v[0], &v[1], &v[2]);
+    grDrawTriangle(&v[0], &v[2], &v[3]);
+  };
+
+  // A quarter of the alpha is drawn twice: (3/4)^2 of the blue is left.
+  const double kKeptTwice = 0.75 * 0.75;
+  const float full = 255.0f, half = 128.0f, quarter = 64.0f, none = 0.0f;
+  const GrColor_t clearBlue = 0xFF0000FF, opaqueRed = 0xFFFF0000, black = 0xFF000000;
+
+  const CsimStats before = getStats();
+  grBufferClear(clearBlue, 0, 0xFFFF);
+
+  // Red with half alpha: the usual transparency.
+  grAlphaBlendFunction(GR_BLEND_SRC_ALPHA, GR_BLEND_ONE_MINUS_SRC_ALPHA, GR_BLEND_ONE, GR_BLEND_ZERO);
+  square(10, 10, full, none, none, half);
+  // Added to the blue: the glow of the flames.
+  grAlphaBlendFunction(GR_BLEND_SRC_ALPHA, GR_BLEND_ONE, GR_BLEND_ONE, GR_BLEND_ZERO);
+  square(100, 10, full, none, none, half);
+  // Opaque, and fully transparent.
+  grAlphaBlendFunction(GR_BLEND_SRC_ALPHA, GR_BLEND_ONE_MINUS_SRC_ALPHA, GR_BLEND_ONE, GR_BLEND_ZERO);
+  square(190, 10, full, none, none, full);
+  square(280, 10, full, none, none, none);
+  // Without blending the alpha is ignored.
+  grAlphaBlendFunction(GR_BLEND_ONE, GR_BLEND_ZERO, GR_BLEND_ONE, GR_BLEND_ZERO);
+  square(370, 10, full, none, none, half);
+  // Source color times destination color (the destination factor is the
+  // color of the source): green on blue leaves nothing, white keeps blue.
+  grAlphaBlendFunction(GR_BLEND_ZERO, GR_BLEND_SRC_COLOR, GR_BLEND_ONE, GR_BLEND_ZERO);
+  square(10, 100, none, full, none, full);
+  square(100, 100, full, full, full, full);
+  // Drawn twice, a quarter of the alpha: 1 - (3/4)^2 of the red.
+  grAlphaBlendFunction(GR_BLEND_SRC_ALPHA, GR_BLEND_ONE_MINUS_SRC_ALPHA, GR_BLEND_ONE, GR_BLEND_ZERO);
+  square(190, 100, full, none, none, quarter);
+  square(190, 100, full, none, none, quarter);
+  grBufferSwap(1);
+  grFinish();
+  const CsimStats after = getStats();
+  EXPECT_EQ(after.unsimulated, before.unsimulated);
+
+  const SwappedImage image(0);
+  ASSERT_TRUE(image.valid());
+  auto center = [&](int x, int y) { return image.at(x + size / 2, y + size / 2); };
+
+  EXPECT_NEAR(red(center(10, 10)), half, 6.0);
+  EXPECT_NEAR(green(center(10, 10)), 0.0, 1.0);
+  EXPECT_NEAR(blue(center(10, 10)), full - half, 8.0);  // 565 truncates
+
+  EXPECT_NEAR(red(center(100, 10)), half, 6.0);
+  EXPECT_GE(blue(center(100, 10)), 0xF8u);  // the blue stays
+
+  EXPECT_EQ(center(190, 10), as565(opaqueRed));
+  EXPECT_EQ(center(280, 10), as565(clearBlue));
+  EXPECT_EQ(center(370, 10), as565(opaqueRed));
+
+  EXPECT_EQ(center(10, 100), as565(black));
+  EXPECT_EQ(center(100, 100), as565(clearBlue));
+
+  EXPECT_NEAR(red(center(190, 100)), full * (1.0 - kKeptTwice), 6.0);
+  EXPECT_NEAR(blue(center(190, 100)), full * kKeptTwice, 10.0);
+
+  // What was not drawn is still the clear color.
+  EXPECT_EQ(image.at(5, 5), as565(clearBlue));
+}
+
 // The scene of examples/teapot: depth buffered triangle strips.
 TEST_F(GlideCsim, DrawsTheUtahTeapot)
 {
