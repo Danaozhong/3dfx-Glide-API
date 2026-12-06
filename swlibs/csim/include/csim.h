@@ -19,6 +19,8 @@
 **   as "W <board> <offset> <value>".
 ** - CSIM_DUMP: a file name prefix; the swapped images are written to
 **   "<CSIM_DUMP><n>.ppm", see src/frame_buffer.h.
+** - CSIM_BOARD: "banshee" makes the board a Voodoo Banshee instead of a
+**   Voodoo4/5: one TMU, and Glide offers neither 32bpp nor the stencil buffer.
 ** - CSIM_WINDOW: 0 disables the window that shows the swapped images, see
 **   src/display.h.
 **

@@ -37,6 +37,7 @@
 
 #include <glide.h>
 #include <glideutl.h>
+#include <g3ext.h>
 #include <csimstats.h>
 
 #include "bsp.h"
@@ -667,6 +668,179 @@ TEST_F(GlideCsim, FogsWithTheFogTable)
   EXPECT_GE(blue(center(100, 10)), 0xF8u);
   // Without fog the distance does not matter.
   EXPECT_EQ(center(370, 10), as565(0xFFFFFFFF));
+}
+
+// A depth buffer of 24 bits with 8 bits of stencil, in 32bpp: x, y, z, r, g, b, a.
+struct StencilVertex {
+  float x, y, z;
+  float r, g, b, a;
+};
+
+// The Napalm extensions, which are only available through grGetProcAddress.
+struct NapalmProcs {
+  GrContext_t (FX_CALL *winOpen)(FxU32, GrScreenResolution_t, GrScreenRefresh_t, GrColorFormat_t,
+                                 GrOriginLocation_t, GrPixelFormat_t, int, int) = nullptr;
+  void (FX_CALL *stencilFunc)(GrCmpFnc_t, GrStencil_t, GrStencil_t) = nullptr;
+  void (FX_CALL *stencilMask)(GrStencil_t) = nullptr;
+  void (FX_CALL *stencilOp)(GrStencilOp_t, GrStencilOp_t, GrStencilOp_t) = nullptr;
+  void (FX_CALL *bufferClear)(GrColor_t, GrAlpha_t, FxU32, GrStencil_t) = nullptr;
+
+  NapalmProcs()
+  {
+    winOpen = reinterpret_cast<decltype(winOpen)>(grGetProcAddress(const_cast<char *>("grSstWinOpenExt")));
+    stencilFunc = reinterpret_cast<decltype(stencilFunc)>(grGetProcAddress(const_cast<char *>("grStencilFuncExt")));
+    stencilMask = reinterpret_cast<decltype(stencilMask)>(grGetProcAddress(const_cast<char *>("grStencilMaskExt")));
+    stencilOp = reinterpret_cast<decltype(stencilOp)>(grGetProcAddress(const_cast<char *>("grStencilOpExt")));
+    bufferClear = reinterpret_cast<decltype(bufferClear)>(grGetProcAddress(const_cast<char *>("grBufferClearExt")));
+  }
+};
+
+// True if the board is a Voodoo Banshee, see CSIM_BOARD in csim.h.
+bool boardIsBanshee()
+{
+  const char *board = std::getenv("CSIM_BOARD");
+  return (board != nullptr) && (std::string(board) == "banshee");
+}
+
+// The default board is a Voodoo4/5 with 2 TMUs and the pixel extensions
+// (32bpp, stencil). The test is also run with CSIM_BOARD=banshee, which has
+// none of that.
+TEST_F(GlideCsim, ReportsTheBoard)
+{
+  ASSERT_NO_FATAL_FAILURE(openWindow());
+  const std::string extensions = grGetString(GR_EXTENSION);
+  FxU32 tmus = 0;
+  ASSERT_EQ(grGet(GR_NUM_TMU, sizeof(tmus), reinterpret_cast<FxI32 *>(&tmus)), sizeof(tmus));
+  if (boardIsBanshee()) {
+    EXPECT_EQ(extensions.find("PIXEXT"), std::string::npos);
+    EXPECT_EQ(tmus, 1u);
+  } else {
+    EXPECT_NE(extensions.find("PIXEXT"), std::string::npos);
+    EXPECT_EQ(tmus, 2u);
+  }
+}
+
+TEST_F(GlideCsim, StencilsInA32BppFrameBuffer)
+{
+  if (boardIsBanshee()) GTEST_SKIP() << "A Banshee has no stencil buffer";
+  const NapalmProcs napalm;
+  ASSERT_NE(napalm.winOpen, nullptr);
+  ASSERT_NE(napalm.stencilFunc, nullptr);
+  ASSERT_NE(napalm.stencilMask, nullptr);
+  ASSERT_NE(napalm.stencilOp, nullptr);
+  ASSERT_NE(napalm.bufferClear, nullptr);
+
+  window.reset(new TestWindow);
+  ASSERT_TRUE(window->valid());
+  grSstSelect(0);
+  context = napalm.winOpen(window->handle(), GR_RESOLUTION_640x480, GR_REFRESH_60Hz,
+                            GR_COLORFORMAT_ARGB, GR_ORIGIN_UPPER_LEFT, GR_PIXFMT_ARGB_8888, 2, 1);
+  ASSERT_NE(context, static_cast<GrContext_t>(0)) << "grSstWinOpenExt failed";
+
+  FxI32 zRange[2] = {0, 0};
+  ASSERT_EQ(grGet(GR_ZDEPTH_MIN_MAX, sizeof(zRange), zRange), sizeof(zRange));
+  // Glide can use either end for near, here 0 is near like for most renderers.
+  const FxU32 depthRange = static_cast<FxU32>(zRange[0]);
+  ASSERT_EQ(depthRange, 0xFFFFFFu);
+
+  grVertexLayout(GR_PARAM_XY,  0,                 GR_PARAM_ENABLE);
+  grVertexLayout(GR_PARAM_Z,   2 * sizeof(float), GR_PARAM_ENABLE);
+  grVertexLayout(GR_PARAM_RGB, 3 * sizeof(float), GR_PARAM_ENABLE);
+  grVertexLayout(GR_PARAM_A,   6 * sizeof(float), GR_PARAM_ENABLE);
+  grColorCombine(GR_COMBINE_FUNCTION_LOCAL, GR_COMBINE_FACTOR_NONE, GR_COMBINE_LOCAL_ITERATED,
+                 GR_COMBINE_OTHER_NONE, FXFALSE);
+  grAlphaCombine(GR_COMBINE_FUNCTION_LOCAL, GR_COMBINE_FACTOR_NONE, GR_COMBINE_LOCAL_ITERATED,
+                 GR_COMBINE_OTHER_NONE, FXFALSE);
+  grCullMode(GR_CULL_DISABLE);
+  grDepthBufferMode(GR_DEPTHBUFFER_ZBUFFER);
+  grDepthBufferFunction(GR_CMP_LEQUAL);
+  grDepthMask(FXTRUE);
+
+  // A square, 40 pixels wide, at a depth from 0 (near) to 1 (far).
+  const float size = 40;
+  auto square = [size, depthRange](float x, float y, float depth, float r, float g, float b, float a) {
+    const float z = static_cast<float>(depthRange) * depth;
+    const StencilVertex v[4] = {{x, y, z, r, g, b, a},
+                                {x + size, y, z, r, g, b, a},
+                                {x + size, y + size, z, r, g, b, a},
+                                {x, y + size, z, r, g, b, a}};
+    grDrawTriangle(&v[0], &v[1], &v[2]);
+    grDrawTriangle(&v[0], &v[2], &v[3]);
+  };
+  const float surface = 0.5f, behind = 0.75f, inFront = 0.25f;
+  const float full = 255.0f, half = 128.0f, none = 0.0f;
+
+  const CsimStats before = getStats();
+  grEnable(GR_STENCIL_MODE_EXT);
+  napalm.stencilMask(0xFF);
+  napalm.bufferClear(0xFF000000, 0, depthRange, 0);
+
+  // Two rows of five squares of surface, at y = 10 and y = 100.
+  const float rows[2] = {10, 100};
+  napalm.stencilFunc(GR_CMP_ALWAYS, 0, 0xFF);
+  napalm.stencilOp(GR_STENCILOP_KEEP, GR_STENCILOP_KEEP, GR_STENCILOP_KEEP);
+  napalm.stencilMask(0);
+  for (const float y : rows) {
+    for (int i = 0; i < 5; i++) square(10 + 50.0f * i, y, surface, full, full, full, full);
+  }
+
+  // Volumes that only change the stencil: where the depth test fails the
+  // value counts up, or down for the second one. Square 0 gets one volume
+  // behind it, square 1 two (one counts up, one down), square 2 two that both
+  // count up, square 3 one in front of the surface, which does nothing.
+  grColorMask(FXFALSE, FXFALSE);
+  grDepthMask(FXFALSE);
+  napalm.stencilMask(0xFF);
+  napalm.stencilFunc(GR_CMP_ALWAYS, 0, 0xFF);
+  for (const float y : rows) {
+    napalm.stencilOp(GR_STENCILOP_KEEP, GR_STENCILOP_INCR_WRAP, GR_STENCILOP_KEEP);
+    square(10, y, behind, full, full, full, full);
+    square(60, y, behind, full, full, full, full);
+    square(110, y, behind, full, full, full, full);
+    square(110, y, behind, full, full, full, full);
+    square(160, y, inFront, full, full, full, full);
+    napalm.stencilOp(GR_STENCILOP_KEEP, GR_STENCILOP_DECR_WRAP, GR_STENCILOP_KEEP);
+    square(60, y, behind, full, full, full, full);
+  }
+
+  // Row 1 is darkened where there is a stencil value: squares 0 and 2.
+  grColorMask(FXTRUE, FXFALSE);
+  grDepthBufferMode(GR_DEPTHBUFFER_DISABLE);
+  napalm.stencilMask(0);
+  napalm.stencilFunc(GR_CMP_NOTEQUAL, 0, 0xFF);
+  napalm.stencilOp(GR_STENCILOP_KEEP, GR_STENCILOP_KEEP, GR_STENCILOP_KEEP);
+  grAlphaBlendFunction(GR_BLEND_SRC_ALPHA, GR_BLEND_ONE_MINUS_SRC_ALPHA, GR_BLEND_ONE, GR_BLEND_ZERO);
+  for (int i = 0; i < 5; i++) square(10 + 50.0f * i, rows[0], surface, none, none, none, half);
+
+  // Row 2: a stencil value of exactly 2 is only in square 2, which turns green.
+  grAlphaBlendFunction(GR_BLEND_ONE, GR_BLEND_ZERO, GR_BLEND_ONE, GR_BLEND_ZERO);
+  napalm.stencilFunc(GR_CMP_EQUAL, 2, 0xFF);
+  for (int i = 0; i < 5; i++) square(10 + 50.0f * i, rows[1], surface, none, full, none, full);
+  // Comparing only the lowest bit (the mask is 1) matches the value 1 of
+  // square 0, but not the 2 of square 2, which is green already.
+  napalm.stencilFunc(GR_CMP_EQUAL, 1, 0x01);
+  for (int i = 0; i < 5; i++) square(10 + 50.0f * i, rows[1], surface, full, none, none, full);
+
+  grBufferSwap(1);
+  grFinish();
+  const CsimStats after = getStats();
+  EXPECT_EQ(after.unsimulated, before.unsimulated);
+
+  const SwappedImage image(0);
+  ASSERT_TRUE(image.valid());
+  auto center = [&](int x, int y) { return image.at(x + size / 2, y + size / 2); };
+  const int row0 = static_cast<int>(rows[0]), row1 = static_cast<int>(rows[1]);
+  EXPECT_NEAR(red(center(10, row0)), 128.0, 4.0);   // 1
+  EXPECT_EQ(center(60, row0), 0xFFFFFFFFu);         // 1 - 1 = 0
+  EXPECT_NEAR(red(center(110, row0)), 128.0, 4.0);  // 2
+  EXPECT_EQ(center(160, row0), 0xFFFFFFFFu);        // not behind the surface
+  EXPECT_EQ(center(210, row0), 0xFFFFFFFFu);        // no volume
+
+  EXPECT_EQ(center(10, row1), 0xFFFF0000u);
+  EXPECT_EQ(center(60, row1), 0xFFFFFFFFu);
+  EXPECT_EQ(center(110, row1), 0xFF00FF00u);
+  EXPECT_EQ(center(160, row1), 0xFFFFFFFFu);
+  EXPECT_EQ(center(210, row1), 0xFFFFFFFFu);
 }
 
 // The scene of examples/teapot: depth buffered triangle strips.

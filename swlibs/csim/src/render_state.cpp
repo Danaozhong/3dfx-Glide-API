@@ -51,6 +51,17 @@ CompareFunc compareFunc(FxU32 reg, FxU32 less, FxU32 equal, FxU32 greater)
 }
 
 /**
+ * @brief Decodes a stencil operation of stencilOp.
+ * @param[in] reg The stencilOp register.
+ * @param[in] mask The field of the operation.
+ * @param[in] shift The bit position of the field.
+ */
+StencilOp decodeStencilOp(FxU32 reg, FxU32 mask, int shift)
+{
+  return static_cast<StencilOp>((reg & mask) >> shift);
+}
+
+/**
  * @brief Decodes the selects of fbzColorPath.
  * @param[in] fbzCP The fbzColorPath register.
  * @param[out] r Receives the color and alpha selects.
@@ -250,9 +261,19 @@ RenderState RenderState::decode(const SstRegs &s, const SstIORegs &io)
   }
   r.stencilWriteMask = (stencilMode & SST_STENCIL_WMASK) >> SST_STENCIL_WMASK_SHIFT;
   r.stencilRef = (stencilMode & SST_STENCIL_REF) >> SST_STENCIL_REF_SHIFT;
+  r.stencil.enabled = (stencilMode & SST_STENCIL_ENABLE) != 0;
+  if (r.stencil.enabled) {
+    r.stencil.func = compareFunc(stencilMode, SST_SFUNC_LT, SST_SFUNC_EQ, SST_SFUNC_GT);
+    r.stencil.ref = r.stencilRef;
+    r.stencil.mask = (stencilMode & SST_STENCIL_MASK) >> SST_STENCIL_MASK_SHIFT;
+    const FxU32 ops = s.stencilOp;
+    r.stencil.onStencilFail = decodeStencilOp(ops, SST_STENCIL_SFAIL_OP, SST_STENCIL_SFAIL_OP_SHIFT);
+    r.stencil.onDepthFail = decodeStencilOp(ops, SST_STENCIL_ZFAIL_OP, SST_STENCIL_ZFAIL_OP_SHIFT);
+    r.stencil.onPass = decodeStencilOp(ops, SST_STENCIL_ZPASS_OP, SST_STENCIL_ZPASS_OP_SHIFT);
+  }
 
   r.needsUnsimulated = (r.fog.enabled && (r.fog.source == FogSource::Unsupported)) ||
-                       (stencilMode & SST_STENCIL_ENABLE) ||
+                       (r.stencil.enabled && !is32Bpp) ||
                        (fbz & (SST_WBUFFER | SST_ENSTIPPLE)) || (s.aaCtrl & SST_AA_CONTROL_AA_ENABLE);
   return r;
 }

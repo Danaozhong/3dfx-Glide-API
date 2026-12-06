@@ -1005,11 +1005,16 @@ _grSstDetectResources(void)
         GC.rawLfb = (FxU32 *) SST_RAW_LFB_ADDRESS(devRegs);
         /* GC.rawLfb = (FxU32 *) SST_LFB_ADDRESS(devRegs); */
 #ifdef FX_GLIDE_NAPALM
-        /* force the deviceID to 7 for code development */
+        /* The simulated board says what it is (a Voodoo4/5 unless told otherwise). */
         {
           static hwcBoardInfo tmpbInfo;
           GC.bInfo = &tmpbInfo;
+#ifdef HAL_CSIM
+          GC.bInfo->pciInfo.deviceID = curDev->deviceID ;
+#else
+          /* force the deviceID to 7 for code development */
           GC.bInfo->pciInfo.deviceID = SST_DEVICE_ID_AP_OEM ;
+#endif
         }
 #endif
 
