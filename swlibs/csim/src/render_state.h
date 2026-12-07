@@ -68,6 +68,26 @@ struct BlendConfig {
   FxU32 alphaDst = SST_A_ZERO;
 };
 
+/// @brief Entries of the fog table, two per register word.
+constexpr int kFogTableEntries = 64;
+
+/// @brief What controls the fog blend factor.
+enum class FogSource { Table, IteratedAlpha, IteratedZ, Unsupported };
+
+/// @brief The fog registers: fogMode, fogColor and fogTable.
+struct FogConfig {
+  bool enabled = false;
+  bool constant = false;  ///< Add the fog color to the color, without a blend.
+  bool add = false;       ///< SST_FOGADD: do not start with the fog color.
+  bool mult = false;      ///< SST_FOGMULT: do not subtract the color.
+  bool dither = false;
+  bool zones = false;     ///< Negative deltas of the fog table.
+  FogSource source = FogSource::Table;
+  FxU32 color = 0;        ///< fogColor, 0xAARRGGBB.
+  FxU8 blend[kFogTableEntries] = {};  ///< Blend factor at the start of each table entry.
+  FxU8 delta[kFogTableEntries] = {};  ///< Change of the factor to the next entry, .2 format.
+};
+
 /// @brief Mode bits of the color combine unit (CCU), shared with the TMUs.
 struct CombineConfig {
   FxU32 mode = 0;          ///< Combine function, SST_TC_* / SST_TCA_* layout.
@@ -128,6 +148,7 @@ struct RenderState {
   bool chromaKey = false;
   FxU32 chromaKeyColor = 0;
   FxU32 chromaRange = 0;
+  FogConfig fog;
   bool alphaBlend = false;  ///< Blend with the color buffer, see blend.
   BlendConfig blend;
   bool alphaTest = false;
@@ -155,7 +176,7 @@ struct RenderState {
   FxU32 stencilRef = 0;
   /// @}
 
-  /// Fog, stencil test, W-buffer, stipple or AA.
+  /// Stencil test, W-buffer, stipple or AA.
   bool needsUnsimulated = false;
 };
 

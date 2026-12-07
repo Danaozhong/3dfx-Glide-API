@@ -24,8 +24,8 @@
  * RenderState (render_state.h), and pass pixels on as Fragments.
  *
  * TMU1 textures before TMU0 if TMU0 combines its color, else it passes on
- * 0. Not simulated are tiled and big textures, LOD dither, fog, alpha
- * blending, stencil, W-buffering, stipple, anti-aliasing and SLI.
+ * 0. Not simulated are tiled and big textures, LOD dither, blend
+ * operations, stencil, W-buffering, stipple, anti-aliasing and SLI.
  * Pixels that would need any of them are counted in CsimStats.unsimulated
  * and drawn without it. 3D LFB writes through the pixel pipeline are
  * dithered and masked, but not combined or tested.

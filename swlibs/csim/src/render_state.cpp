@@ -124,6 +124,50 @@ void decodeCombineMode(FxU32 cm, RenderState &r)
   }
 }
 
+/**
+ * @brief Decodes the fog registers.
+ *
+ * Each word of fogTable holds two entries: the blend factor of the first in
+ * bits 15..8 with its delta to the next in bits 7..0, and the same for the
+ * second one in bits 31..24 and 23..16.
+ *
+ * @param[in] s The 3D registers.
+ * @param[out] fog The decoded registers.
+ */
+void decodeFog(const SstRegs &s, FogConfig &fog)
+{
+  const FxU32 mode = s.fogMode;
+  fog.enabled = (mode & SST_ENFOGGING) != 0;
+  if (!fog.enabled) return;
+
+  fog.constant = (mode & SST_FOG_CONSTANT) != 0;
+  fog.add = (mode & SST_FOGADD) != 0;
+  fog.mult = (mode & SST_FOGMULT) != 0;
+  fog.dither = (mode & SST_FOG_DITHER) != 0;
+  fog.zones = (mode & SST_FOG_ZONES) != 0;
+  fog.color = s.fogColor;
+
+  const bool alpha = (mode & SST_FOG_ALPHA) != 0;
+  const bool z = (mode & SST_FOG_Z) != 0;
+  if (alpha && z) fog.source = FogSource::Unsupported;  // W, not simulated
+  else if (alpha) fog.source = FogSource::IteratedAlpha;
+  else if (z) fog.source = FogSource::IteratedZ;
+  else fog.source = FogSource::Table;
+
+  constexpr int kEntriesPerWord = 2;
+  constexpr int kFogEntryShift = 16;
+  constexpr FxU32 kByteMask = 0xFF;
+  constexpr int kBlendShift = 8;
+  for (int word = 0; word < kFogTableEntries / kEntriesPerWord; word++) {
+    const FxU32 data = s.fogTable[word];
+    for (int i = 0; i < kEntriesPerWord; i++) {
+      const FxU32 entry = data >> (i * kFogEntryShift);
+      fog.delta[word * kEntriesPerWord + i] = static_cast<FxU8>(entry & kByteMask);
+      fog.blend[word * kEntriesPerWord + i] = static_cast<FxU8>((entry >> kBlendShift) & kByteMask);
+    }
+  }
+}
+
 }  // namespace
 
 RenderState RenderState::decode(const SstRegs &s, const SstIORegs &io)
@@ -176,6 +220,7 @@ RenderState RenderState::decode(const SstRegs &s, const SstIORegs &io)
   r.chromaKey = (fbz & SST_ENCHROMAKEY) != 0;
   r.chromaKeyColor = s.chromaKey;
   r.chromaRange = s.chromaRange;
+  decodeFog(s, r.fog);
   r.alphaBlend = (alp & SST_ENALPHABLEND) != 0;
   r.blend.rgbSrc = (alp & SST_RGBSRCFACT) >> SST_RGBSRCFACT_SHIFT;
   r.blend.rgbDst = (alp & SST_RGBDSTFACT) >> SST_RGBDSTFACT_SHIFT;
@@ -206,7 +251,7 @@ RenderState RenderState::decode(const SstRegs &s, const SstIORegs &io)
   r.stencilWriteMask = (stencilMode & SST_STENCIL_WMASK) >> SST_STENCIL_WMASK_SHIFT;
   r.stencilRef = (stencilMode & SST_STENCIL_REF) >> SST_STENCIL_REF_SHIFT;
 
-  r.needsUnsimulated = (s.fogMode & SST_ENFOGGING) ||
+  r.needsUnsimulated = (r.fog.enabled && (r.fog.source == FogSource::Unsupported)) ||
                        (stencilMode & SST_STENCIL_ENABLE) ||
                        (fbz & (SST_WBUFFER | SST_ENSTIPPLE)) || (s.aaCtrl & SST_AA_CONTROL_AA_ENABLE);
   return r;

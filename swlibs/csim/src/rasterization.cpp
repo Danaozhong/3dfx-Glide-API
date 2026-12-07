@@ -159,6 +159,7 @@ void Rasterizer::setupTriangle(const RenderState &state, ZIterator &z)
   p.b = s.b;
   p.a = s.a;
   p.z64 = z.start;
+  p.w = s.w;
   for (int i = 0; i < kNumTmus; i++) {
     SstRegs &t = context_.tmu(i);
     TexCoords &c = p.tmu[i];
@@ -179,6 +180,7 @@ void Rasterizer::setupTriangle(const RenderState &state, ZIterator &z)
     p.g += adjust(s.dgdx, s.dgdy, dx, dy);
     p.b += adjust(s.dbdx, s.dbdy, dx, dy);
     p.a += adjust(s.dadx, s.dady, dx, dy);
+    p.w += adjustTexture(s.dwdx, s.dwdy, dx, dy);
     if (!is32Bpp) {
       p.z64 &= kZ64Mask16Bpp;
       z.dzdx &= kZ64Mask16Bpp;
@@ -192,6 +194,7 @@ void Rasterizer::setupTriangle(const RenderState &state, ZIterator &z)
     s.g = static_cast<FxI32>(p.g & mask(SST_RGBA_SIZE));
     s.b = static_cast<FxI32>(p.b & mask(SST_RGBA_SIZE));
     s.a = static_cast<FxI32>(p.a & mask(SST_RGBA_SIZE));
+    s.w = static_cast<FxI32>(p.w);
     z.start = p.z64;
   }
   p.r &= mask(SST_RGBA_SIZE);
@@ -279,6 +282,7 @@ void Rasterizer::span(int y, const Edge &edge1, const RenderState &state)
     f.b = iterate(start_.b, dbdx, dbdy, dx, dy);
     f.a = iterate(start_.a, dadx, dady, dx, dy);
     f.z64 = iterateZ(start_.z64, dzdx_, dzdy_, dx, dy);
+    f.w = iterateTexture(start_.w, s.dwdx, s.dwdy, dx, dy);
     if (state.texture) {
       const int tmus = tmu1Chained_ ? 2 : 1;
       for (int i = 0; i < tmus; i++) {

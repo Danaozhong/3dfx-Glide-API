@@ -36,6 +36,7 @@
 #endif
 
 #include <glide.h>
+#include <glideutl.h>
 #include <csimstats.h>
 
 #include "bsp.h"
@@ -598,6 +599,74 @@ TEST_F(GlideCsim, BlendsWithTheColorBuffer)
 
   // What was not drawn is still the clear color.
   EXPECT_EQ(image.at(5, 5), as565(clearBlue));
+}
+
+// Fog on 1/W: x, y, r, g, b, q.
+struct FogVertex {
+  float x, y;
+  float r, g, b, q;
+};
+
+TEST_F(GlideCsim, FogsWithTheFogTable)
+{
+  ASSERT_NO_FATAL_FAILURE(openWindow());
+  grVertexLayout(GR_PARAM_XY,  0,                 GR_PARAM_ENABLE);
+  grVertexLayout(GR_PARAM_RGB, 2 * sizeof(float), GR_PARAM_ENABLE);
+  grVertexLayout(GR_PARAM_Q,   5 * sizeof(float), GR_PARAM_ENABLE);
+  grColorCombine(GR_COMBINE_FUNCTION_LOCAL, GR_COMBINE_FACTOR_NONE, GR_COMBINE_LOCAL_ITERATED,
+                 GR_COMBINE_OTHER_NONE, FXFALSE);
+  grCullMode(GR_CULL_DISABLE);
+  grDitherMode(GR_DITHER_DISABLE);
+
+  // No fog at W = 1, all fog from W = 128 on.
+  const float nearW = 1.0f, farW = 128.0f;
+  const int tableEntries = 64;
+  GrFog_t table[tableEntries];
+  guFogGenerateLinear(table, nearW, farW);
+  grFogTable(table);
+  grFogColorValue(0xFF0000FF);  // blue
+  grFogMode(GR_FOG_WITH_TABLE_ON_Q);
+
+  const int size = 40;
+  auto square = [size](float x, float y, float w) {
+    const float s = static_cast<float>(size), q = 1.0f / w, full = 255.0f;
+    const FogVertex v[4] = {{x, y, full, full, full, q},
+                            {x + s, y, full, full, full, q},
+                            {x + s, y + s, full, full, full, q},
+                            {x, y + s, full, full, full, q}};
+    grDrawTriangle(&v[0], &v[1], &v[2]);
+    grDrawTriangle(&v[0], &v[2], &v[3]);
+  };
+
+  const CsimStats before = getStats();
+  grBufferClear(0xFF000000, 0, 0xFFFF);
+  const float midW = 32.0f, beyondW = 1000.0f;
+  square(10, 10, nearW);
+  square(100, 10, midW);
+  square(190, 10, farW);
+  square(280, 10, beyondW);
+  grFogMode(GR_FOG_DISABLE);
+  square(370, 10, beyondW);
+  grBufferSwap(1);
+  grFinish();
+  const CsimStats after = getStats();
+  EXPECT_EQ(after.unsimulated, before.unsimulated);
+
+  const SwappedImage image(0);
+  ASSERT_TRUE(image.valid());
+  auto center = [&](int x, int y) { return image.at(x + size / 2, y + size / 2); };
+
+  // White stays white near, and is the fog color far away.
+  EXPECT_EQ(center(10, 10), as565(0xFFFFFFFF));
+  EXPECT_EQ(center(190, 10), as565(0xFF0000FF));
+  EXPECT_EQ(center(280, 10), as565(0xFF0000FF));
+  // The red and green are what is left of the white.
+  const double fogged = (midW - nearW) / (farW - nearW);
+  EXPECT_NEAR(red(center(100, 10)), 255.0 * (1.0 - fogged), 16.0);
+  EXPECT_NEAR(green(center(100, 10)), 255.0 * (1.0 - fogged), 16.0);
+  EXPECT_GE(blue(center(100, 10)), 0xF8u);
+  // Without fog the distance does not matter.
+  EXPECT_EQ(center(370, 10), as565(0xFFFFFFFF));
 }
 
 // The scene of examples/teapot: depth buffered triangle strips.
