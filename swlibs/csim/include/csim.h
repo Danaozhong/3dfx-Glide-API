@@ -14,6 +14,10 @@
 ** fxhal.h and accesses their address space through halLoad32, halStore32
 ** and friends, which src/csim.cpp implements as well.
 **
+** The board is a Voodoo4/5 if Glide is built with FX_GLIDE_NAPALM (GLIDE_NAPALM
+** in CMake), else a Voodoo Banshee: one TMU, neither 32bpp nor the stencil
+** buffer.
+**
 ** Environment variables:
 ** - CSIM_TRACE: a file name; all writes into board memory are logged there
 **   as "W <board> <offset> <value>".

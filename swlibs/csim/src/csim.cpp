@@ -13,6 +13,24 @@ namespace {
 
 constexpr FxU32 kVendorId = 0x121a;  ///< 3dfx
 
+/**
+ * @brief The PCI device ID of the simulated board: a Voodoo4/5 if Glide is
+ * built with FX_GLIDE_NAPALM, a Voodoo Banshee if not.
+ *
+ * The Banshee build of Glide has none of the Napalm registers, so the board
+ * has to be a chip that does not have them either: one TMU, no 32bpp
+ * rendering and no stencil buffer. The simulated chip is the same, it just
+ * is not asked for more than the Banshee can do.
+ */
+constexpr FxU32 deviceId()
+{
+#ifdef FX_GLIDE_NAPALM
+  return SST_DEVICE_ID_AP_OEM;
+#else
+  return SST_DEVICE_ID_H3;
+#endif
+}
+
 /// @brief The simulated boards, and the HAL state Glide sees.
 class Simulator {
 public:
@@ -117,14 +135,15 @@ Board *Simulator::board(FxU32 index)
   info.virtAddr[1] = board.rawLfb();
   // There is no physical address, physAddr[] stays 0.
   info.vendorID = kVendorId;
-  info.deviceID = SST_DEVICE_ID_AP_OEM;
+  info.deviceID = deviceId();
   info.fbiRevision = 1;
   info.fbiVideoWidth = 640;
   info.fbiVideoHeight = 480;
   info.fbiMemSize = kFbiMemMB;
-  info.numberTmus = kNumTmus;
+  const bool banshee = info.deviceID == SST_DEVICE_ID_H3;
+  info.numberTmus = banshee ? 1 : kNumTmus;
   info.tmuMemSize[0] = kTmuMemMB;
-  info.tmuMemSize[1] = kTmuMemMB;
+  info.tmuMemSize[1] = banshee ? 0 : kTmuMemMB;
   info.parentDevice = (index == 0);
   info.sstCSIM = board.regs();
 

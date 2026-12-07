@@ -1004,7 +1004,15 @@ _grSstDetectResources(void)
 #define SST_RAW_LFB_ADDRESS(sst)    (SST_RAW_LFB_OFFSET+SST_BASE_ADDRESS(sst))
         GC.rawLfb = (FxU32 *) SST_RAW_LFB_ADDRESS(devRegs);
         /* GC.rawLfb = (FxU32 *) SST_LFB_ADDRESS(devRegs); */
-#ifdef FX_GLIDE_NAPALM
+#ifdef HAL_CSIM
+        /* The simulated board says what it is: a Voodoo4/5 with Napalm
+           support, a Voodoo Banshee/3 without. */
+        {
+          static hwcBoardInfo tmpbInfo;
+          GC.bInfo = &tmpbInfo;
+          GC.bInfo->pciInfo.deviceID = curDev->deviceID ;
+        }
+#elif defined(FX_GLIDE_NAPALM)
         /* force the deviceID to 7 for code development */
         {
           static hwcBoardInfo tmpbInfo;

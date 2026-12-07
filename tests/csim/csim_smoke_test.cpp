@@ -695,8 +695,37 @@ struct NapalmProcs {
   }
 };
 
+// True if the board is a Voodoo Banshee: Glide is built without Napalm
+// support (GLIDE_NAPALM=OFF), see csim.h.
+constexpr bool boardIsBanshee()
+{
+#ifdef FX_GLIDE_NAPALM
+  return false;
+#else
+  return true;
+#endif
+}
+
+// The Napalm build has a Voodoo4/5 with 2 TMUs and the pixel extensions
+// (32bpp, stencil), the build without it a Banshee with none of that.
+TEST_F(GlideCsim, ReportsTheBoard)
+{
+  ASSERT_NO_FATAL_FAILURE(openWindow());
+  const std::string extensions = grGetString(GR_EXTENSION);
+  FxU32 tmus = 0;
+  ASSERT_EQ(grGet(GR_NUM_TMU, sizeof(tmus), reinterpret_cast<FxI32 *>(&tmus)), sizeof(tmus));
+  if (boardIsBanshee()) {
+    EXPECT_EQ(extensions.find("PIXEXT"), std::string::npos);
+    EXPECT_EQ(tmus, 1u);
+  } else {
+    EXPECT_NE(extensions.find("PIXEXT"), std::string::npos);
+    EXPECT_EQ(tmus, 2u);
+  }
+}
+
 TEST_F(GlideCsim, StencilsInA32BppFrameBuffer)
 {
+  if (boardIsBanshee()) GTEST_SKIP() << "A Banshee has no stencil buffer";
   const NapalmProcs napalm;
   ASSERT_NE(napalm.winOpen, nullptr);
   ASSERT_NE(napalm.stencilFunc, nullptr);

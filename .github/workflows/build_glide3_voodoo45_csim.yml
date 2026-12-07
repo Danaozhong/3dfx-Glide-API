@@ -8,7 +8,8 @@ name: Build Glide3x for Voodoo4/5 Library (HAL_CSIM, chip simulator)
 # not simulated yet.
 # The integration tests in tests/csim render through Glide and check the
 # swapped images: on Linux (GCC, x64 and x32) and on Windows (MSVC, x64 and
-# x32). The 3dfx SDK examples run in build_glide3_voodoo45_3dfx_examples.yml.
+# x32). The build without Napalm support (GLIDE_NAPALM=OFF) runs against
+# a simulated Voodoo Banshee. The 3dfx SDK examples run in build_glide3_voodoo45_3dfx_examples.yml.
 # The MinGW cross builds do not build the tests: GoogleTest needs std::mutex,
 # which MinGW with the win32 thread model does not have.
 
@@ -60,6 +61,18 @@ jobs:
       run: |
         echo "### Teapot rendered on the chip simulator (${{ matrix.build_type }})" >> "$GITHUB_STEP_SUMMARY"
         echo "[csim_teapot_${{ matrix.build_type }}_000.png](${{ steps.teapot.outputs.artifact-url }})" >> "$GITHUB_STEP_SUMMARY"
+
+    - name: Generate Glide3x Dynamic Link Library (HAL_CSIM, Voodoo Banshee/3, Linux, x64)
+      run: |
+        mkdir bin_csim_banshee_x64
+        cd bin_csim_banshee_x64
+        cmake -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} -DBUILD_HAL_CSIM=ON -DGLIDE_BUILD_TESTS=ON -DGLIDE_NAPALM=OFF ..
+        cmake --build .
+
+    - name: Run Integration Tests (HAL_CSIM, Voodoo Banshee/3, Linux, x64)
+      working-directory: bin_csim_banshee_x64
+      run: |
+        ctest --output-on-failure
 
     - name: Generate Glide3x Dynamic Link Library (HAL_CSIM, Linux, x32)
       run: |
