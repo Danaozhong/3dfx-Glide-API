@@ -1974,8 +1974,8 @@ GR_EXT_ENTRY(grBufferClearExt, void, (GrColor_t color, GrAlpha_t alpha, FxU32 de
 #ifdef FX_GLIDE_NAPALM
     FxU32 oldstencilMode = gc->state.shadow.stencilMode ;
     FxU32 renderMode = gc->state.shadow.renderMode & ~SST_RM_DITHER_ROTATION ;
+    FxBool doStencil = FXFALSE ;
 #endif
-    FxBool doStencil = FXFALSE ; /* Napalm only (stencil buffer), never set otherwise */
     FxBool doColorP, doAuxP = FXFALSE, restoreRenderStencil = FXFALSE;
 
 #ifdef FX_GLIDE_NAPALM
@@ -2315,7 +2315,11 @@ GR_EXT_ENTRY(grBufferClearExt, void, (GrColor_t color, GrAlpha_t alpha, FxU32 de
             }
           } else
     #endif /* FX_GLIDE_NAPALM */
+#ifdef FX_GLIDE_NAPALM
           if (doAuxP || ((gc->grPixelSize == 4) && doStencil)) 
+#else
+          if (doAuxP)
+#endif
           {
             FxU32
                 red, green, blue, convertedDepth ;
