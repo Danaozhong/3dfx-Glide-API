@@ -79,6 +79,9 @@ void increment(volatile FxU32 &counter) { counter = (counter + 1) & 0xFFFFFF; }
 constexpr int kAlpha = kNumChannelsRgb;
 /// @brief The largest value of an 8-bit channel or blend factor.
 constexpr FxU32 kChannelMax = 0xFF;
+constexpr FxU32 kStencilMax = 0xFF;
+constexpr int kStencilShift = 24;  ///< The stencil value is the top byte of the aux buffer.
+constexpr FxU32 kDepthMask = 0x00FFFFFF;
 /// @brief Fraction bits of a blend factor: factor f scales by (f + 1) / 256.
 constexpr int kFactorFractionBits = 8;
 
@@ -305,6 +308,27 @@ void applyFog(FxU8 rgb[kNumChannelsRgb], const FogConfig &fog, FxI64 oow, FxU32 
   }
 }
 
+/**
+ * @brief The stencil value after an operation.
+ * @param[in] op The operation.
+ * @param[in] stencil The value in the buffer.
+ * @param[in] ref The reference value.
+ */
+FxU32 applyStencilOp(StencilOp op, FxU32 stencil, FxU32 ref)
+{
+  switch (op) {
+  case StencilOp::Keep: return stencil;
+  case StencilOp::Zero: return 0;
+  case StencilOp::Replace: return ref;
+  case StencilOp::IncrementClamp: return std::min(stencil + 1, kStencilMax);
+  case StencilOp::DecrementClamp: return stencil > 0 ? stencil - 1 : 0;
+  case StencilOp::Invert: return ~stencil & kStencilMax;
+  case StencilOp::IncrementWrap: return (stencil + 1) & kStencilMax;
+  case StencilOp::DecrementWrap: return (stencil - 1) & kStencilMax;
+  }
+  return stencil;
+}
+
 /// @brief The inputs of the color path for one pixel.
 struct Colors {
   FxU8 iterated[4];
@@ -424,31 +448,53 @@ void FbiPixelPipeline::shade(const Fragment &fragment, const RenderState &state)
     if (z & 0x80000000) z = 0;
   }
   if (z > 0xFFFFFF) z = 0xFFFFFF;
+  // The aux buffer of 32bpp has the stencil value on top of the depth.
+  FxU32 stencilValue = 0;
+  const FxU32 stored = is32Bpp ? frameBuffer_.readPixel(state.aux, x, y) : 0;
+  const FxU32 storedStencil = stored >> kStencilShift;
+  const StencilConfig &stencil = state.stencil;
+  const bool stencilPassed =
+      !is32Bpp || !stencil.enabled ||
+      stencil.func.passes(stencil.ref & stencil.mask, storedStencil & stencil.mask);
+  bool depthPassed = true;
   if (state.depthTest) {
     FxU32 ztest, zref;
     if (is32Bpp) {
-      ztest = state.depthFromZaColor ? (state.zaColor & 0xFFFFFF) : z;
-      zref = frameBuffer_.readPixel(state.aux, x, y) & 0x00FFFFFF;
+      ztest = state.depthFromZaColor ? (state.zaColor & kDepthMask) : z;
+      zref = stored & kDepthMask;
     } else {
       ztest = state.depthFromZaColor ? (state.zaColor & 0xFFFF) : (z >> 8);
       zref = frameBuffer_.readPixel(state.aux, x, y);
     }
-    if (!state.depthFunc.passes(ztest, zref)) {
-      increment(s.stats.fbiZfuncFail);
+    depthPassed = state.depthFunc.passes(ztest, zref);
+  }
+
+  if (is32Bpp) {
+    // The stencil value changes whether the pixel is drawn or not.
+    const StencilOp op = !stencilPassed ? stencil.onStencilFail
+                         : !depthPassed ? stencil.onDepthFail
+                                        : stencil.onPass;
+    const FxU32 changed = applyStencilOp(op, storedStencil, stencil.ref);
+    const FxU32 newStencil = (storedStencil & ~state.stencilWriteMask) | (changed & state.stencilWriteMask);
+    if (!stencilPassed || !depthPassed) {
+      if (!stencilPassed) increment(s.fbiStencilFail);
+      else increment(s.stats.fbiZfuncFail);
+      if (state.stencilWriteMask && (newStencil != storedStencil)) {
+        frameBuffer_.writePixel(state.aux, x, y, (newStencil << kStencilShift) | (stored & kDepthMask));
+      }
       return;
     }
+    stencilValue = newStencil;
+  } else if (!depthPassed) {
+    increment(s.stats.fbiZfuncFail);
+    return;
   }
 
   if (state.fog.enabled) applyFog(local, state.fog, fragment.w, colors.iterated[kAlpha], z, x, y);
   if (state.alphaBlend) blend(local, readDestination(frameBuffer_, state, x, y), state.blend);
 
   if (is32Bpp) {
-    // Stencil and depth share the aux buffer, the stencil gets the reference
-    // value through its write mask.
-    const FxU32 old = frameBuffer_.readPixel(state.aux, x, y);
-    const FxU32 stencil =
-        (((old >> 24) & ~state.stencilWriteMask) | (state.stencilRef & state.stencilWriteMask)) & 0xFF;
-    z = (stencil << 24) | ((state.auxWrite ? z : old) & 0x00FFFFFF);
+            z = (stencilValue << kStencilShift) | ((state.auxWrite ? z : stored) & kDepthMask);
   }
   ditherAndWrite(x, y, local[0], local[1], local[2], local[3], z, state);
 }

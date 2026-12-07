@@ -48,6 +48,26 @@ struct CompareFunc {
   }
 };
 
+/// @brief What a stencil operation does to the stencil value, the SST_SOP_* codes.
+enum class StencilOp { Keep, Zero, Replace, IncrementClamp, DecrementClamp, Invert, IncrementWrap,
+                       DecrementWrap };
+
+/**
+ * @brief The stencil test of stencilMode and its operations of stencilOp.
+ *
+ * With the test disabled the hardware passes it and replaces the stencil
+ * value with the reference, which the write mask turns off.
+ */
+struct StencilConfig {
+  bool enabled = false;
+  CompareFunc func;  ///< Passes if (ref & mask) compares to (stencil & mask).
+  FxU32 ref = 0;
+  FxU32 mask = 0xFF;
+  StencilOp onStencilFail = StencilOp::Replace;
+  StencilOp onDepthFail = StencilOp::Replace;
+  StencilOp onPass = StencilOp::Replace;
+};
+
 /// @brief Dithering of 15 and 16bpp writes.
 enum class Dither { None, Matrix4x4, Matrix2x2 };
 
@@ -174,9 +194,10 @@ struct RenderState {
   Alpha1555 alpha1555 = Alpha1555::Source;
   FxU32 stencilWriteMask = 0;
   FxU32 stencilRef = 0;
+  StencilConfig stencil;  ///< Only in 32bpp, where the aux buffer has stencil bits.
   /// @}
 
-  /// Stencil test, W-buffer, stipple or AA.
+  /// Stencil test in 16bpp, W-buffer, stipple or AA.
   bool needsUnsimulated = false;
 };
 
