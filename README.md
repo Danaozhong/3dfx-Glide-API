@@ -96,7 +96,9 @@ The Glide API comes in two versions, Glide2x and Glide3x. Both versions have dif
 * sst1 is for Voodoo1 cards
 * cvg is for Voodoo2 cards
 * h3 (Glide2x only) is for Voodoo Banshee/Voodoo3/Velocity cards
-* h5 (Glide3x only) is for Voodoo Banshee/Voodoo3/Velocity and Voodoo4/5 cards
+* h5 (Glide3x only) is for Voodoo Banshee/Voodoo3/Velocity and Voodoo4/5 cards. It is one source tree with two configurations:
+  * By default it is built with the Voodoo4/5 (Napalm, `FX_GLIDE_NAPALM`) support, and is meant for Voodoo4/5 cards.
+  * With `-DGLIDE_NAPALM=OFF` it is built without it, for the Voodoo Banshee and Voodoo3. This is the configuration of the former `glide3x/h3`, which has none of the Napalm registers and state.
 
 The simplest way to build the libraries is to use the provided docker container, and refer to the build steps of the GitHub Actions.
 

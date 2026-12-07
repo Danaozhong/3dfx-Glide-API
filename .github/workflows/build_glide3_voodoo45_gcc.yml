@@ -41,6 +41,51 @@ jobs:
         cmake -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} -DBUILD_32BIT=ON ..
         cmake --build .
         
+    # The Glide3x of the Voodoo Banshee and Voodoo3 is the same source tree
+    # without the Napalm (Voodoo4/5) support, FX_GLIDE_NAPALM. The builds above
+    # are the Napalm builds, which cannot drive a Voodoo3.
+    - name: Generate Glide3x for Voodoo3/Banshee, without Napalm (Linux, x64)
+      run: |
+        mkdir bin_voodoo3_x64
+        cd bin_voodoo3_x64
+        cmake -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} -DGLIDE_NAPALM=OFF ..
+        cmake --build . --target glide3x_voodoo345
+
+    - name: Generate Glide3x for Voodoo3/Banshee, without Napalm (Linux, x32)
+      run: |
+        mkdir bin_voodoo3_x32
+        cd bin_voodoo3_x32
+        cmake -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} -DGLIDE_NAPALM=OFF -DBUILD_32BIT=ON ..
+        cmake --build . --target glide3x_voodoo345
+
+    # A shared library links with missing symbols, e.g. when Napalm-only code
+    # is left outside of FX_GLIDE_NAPALM. Everything but the C library has to
+    # be resolved within Glide.
+    - name: Check the Symbols of the Voodoo3/Banshee Libraries
+      run: |
+        for lib in bin_voodoo3_x64/glide3x/h5/libGlide3x.so bin_voodoo3_x32/glide3x/h5/libGlide3x.so; do
+          unresolved=$(nm -D --undefined-only "$lib" | grep -v GLIBC | grep -v ' w ' || true)
+          if [ -n "$unresolved" ]; then
+            echo "Unresolved symbols in $lib:"
+            echo "$unresolved"
+            exit 1
+          fi
+        done
+
+    - name: Generate Glide3x for Voodoo3/Banshee, without Napalm (Windows, GCC cross compile, x64)
+      run: |
+        mkdir bin_voodoo3_win_x64
+        cd bin_voodoo3_win_x64
+        cmake -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} -DCMAKE_TOOLCHAIN_FILE=mingw-w64-x86_64.cmake -DGLIDE_NAPALM=OFF ..
+        cmake --build . --target glide3x_voodoo345
+
+    - name: Generate Glide3x for Voodoo3/Banshee, without Napalm (Windows, GCC cross compile, x32)
+      run: |
+        mkdir bin_voodoo3_win_x32
+        cd bin_voodoo3_win_x32
+        cmake -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} -DCMAKE_TOOLCHAIN_FILE=mingw-w64-x86_32.cmake -DBUILD_32BIT=ON -DGLIDE_NAPALM=OFF ..
+        cmake --build . --target glide3x_voodoo345
+
     - name: Generate Glide3x Dynamic Link Library (Windows, GCC cross compile), x64)
       run: |
         mkdir bin_win_x64
@@ -96,3 +141,13 @@ jobs:
             bin_win_x64/glide3x/h5/*.dll
             bin_win_x32/glide3x/h5/*.dll
         
+
+    - name: Upload Built Glide3x Library for Voodoo3/Banshee
+      uses: actions/upload-artifact@v4
+      with:
+        name: gcc_glide3x_voodoo3_${{ matrix.build_type }}
+        path: |
+            bin_voodoo3_x32/glide3x/h5/*.so
+            bin_voodoo3_x64/glide3x/h5/*.so
+            bin_voodoo3_win_x64/glide3x/h5/*.dll
+            bin_voodoo3_win_x32/glide3x/h5/*.dll

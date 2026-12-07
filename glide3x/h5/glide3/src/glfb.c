@@ -2041,6 +2041,7 @@ static FxBool _grLfbUnlock (GrLock_t type, GrBuffer_t buffer)
       
     }
 
+#ifdef FX_GLIDE_NAPALM
     /* Restore dither rotation (and/or Y origin bit) */
     if(IS_NAPALM(gc->bInfo->pciInfo.deviceID)) {
       GR_SET_EXPECTED_SIZE(sizeof(FxU32), 1);
@@ -2049,6 +2050,7 @@ static FxBool _grLfbUnlock (GrLock_t type, GrBuffer_t buffer)
       if (gc->sliCount > 1) 
         _grEnableSliCtrl() ;
     }
+#endif /* FX_GLIDE_NAPALM */
 
     if(lockCount) gc->cmdTransportInfo.lfbLockCount = lockCount - 1;
   

@@ -1974,8 +1974,8 @@ GR_EXT_ENTRY(grBufferClearExt, void, (GrColor_t color, GrAlpha_t alpha, FxU32 de
 #ifdef FX_GLIDE_NAPALM
     FxU32 oldstencilMode = gc->state.shadow.stencilMode ;
     FxU32 renderMode = gc->state.shadow.renderMode & ~SST_RM_DITHER_ROTATION ;
-    FxBool doStencil = FXFALSE ;
 #endif
+    FxBool doStencil = FXFALSE ; /* Napalm only (stencil buffer), never set otherwise */
     FxBool doColorP, doAuxP = FXFALSE, restoreRenderStencil = FXFALSE;
 
 #ifdef FX_GLIDE_NAPALM
@@ -2241,8 +2241,12 @@ GR_EXT_ENTRY(grBufferClearExt, void, (GrColor_t color, GrAlpha_t alpha, FxU32 de
         /* */
         if((gc->grPixelSize == 2) ||
            ((gc->state.tbufferMask & 0xf) == 0xf) || /* KoolSmoky - come back to this! tbufferMask incorrect! */
+#ifdef FX_GLIDE_NAPALM
            (!doStencil) ||
            (doStencil && ((gc->state.shadow.stencilMode & SST_STENCIL_WMASK) == SST_STENCIL_WMASK))) {
+#else
+           FXTRUE /* no stencil buffer */) {
+#endif
           FxU32 colorBufMode ;
 
           colorBufMode = ((fbzMode & ~(SST_ZAWRMASK | SST_ENDEPTHBUFFER)) |

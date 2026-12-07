@@ -1050,10 +1050,12 @@ assertDefaultState( void )
 
   gc->triSetupProc = CUR_TRI_PROC(FXTRUE, (gc->state.cull_mode != GR_CULL_DISABLE));
 
+#ifdef FX_GLIDE_NAPALM
   /* Napalm-specific initialization kruft */
   if (IS_NAPALM(gc->bInfo->pciInfo.deviceID)) {
     _grSstSetColumnsOfNWidth(8); /* 8 is default for now */
   }
+#endif
   gc->state.mode2ppc = FXFALSE;
   gc->state.mode2ppcTMU = 0xFFFFFFFF;
 } /* assertDefaultState */
@@ -1393,7 +1395,6 @@ GR_ENTRY(grSstWinOpen, GrContext_t, ( FxU32                   hWnd,
 #undef FN_NAME
 } /* grSstWinOpen */
 
-#ifdef FX_GLIDE_NAPALM
 /*-------------------------------------------------------------------
   Function: grSstWinOpenExt
   Date: 3/16
@@ -2938,6 +2939,7 @@ GR_EXT_ENTRY(grSstWinOpenExt, GrContext_t, ( FxU32                   hWnd,
       REG_GROUP_SET(hw, auxBufferStride, gc->state.shadow.auxBufferStride); 
     }
     REG_GROUP_END();
+#ifdef FX_GLIDE_NAPALM
     if (gc->grPixelSample > 1) {
         
       if(gc->enableSecondaryBuffer) {
@@ -2971,6 +2973,7 @@ GR_EXT_ENTRY(grSstWinOpenExt, GrContext_t, ( FxU32                   hWnd,
     if (gc->sliCount > 1) {
       _grEnableSliCtrl();
     }
+#endif /* FX_GLIDE_NAPALM */
 
 #else
 #ifdef HAL_CSIM
@@ -3023,6 +3026,7 @@ GR_EXT_ENTRY(grSstWinOpenExt, GrContext_t, ( FxU32                   hWnd,
         REG_GROUP_SET(hw, auxBufferStride, gc->state.shadow.auxBufferStride); 
       }
       REG_GROUP_END();
+#ifdef FX_GLIDE_NAPALM
       if (gc->grPixelSample > 1) {
         REG_GROUP_BEGIN(BROADCAST_ID, colBufferAddr, 4, 0xf);
         {
@@ -3049,22 +3053,27 @@ GR_EXT_ENTRY(grSstWinOpenExt, GrContext_t, ( FxU32                   hWnd,
                            0, gc->chipCount - 1, FXTRUE, FXTRUE);
         }
       }
+#endif /* FX_GLIDE_NAPALM */
     }
 
+#ifdef FX_GLIDE_NAPALM
     if (gc->sliCount > 1) {
       _grEnableSliCtrl();
     }
+#endif /* FX_GLIDE_NAPALM */
 
 #endif
 #endif
 #endif
     
+#ifdef FX_GLIDE_NAPALM
     {
       /*
       ** setup default rendermode
       */
       _grRenderMode(pixelformat);
     }
+#endif /* FX_GLIDE_NAPALM */
 
     GDBG_INFO( gc->myLevel, "  Setting all Glide state\n" );
     assertDefaultState();
@@ -3101,7 +3110,16 @@ GR_EXT_ENTRY(grSstWinOpenExt, GrContext_t, ( FxU32                   hWnd,
   return retVal;
 #undef FN_NAME
 } /* grSstWinOpenExt */
-#endif /* NAPALM */
+
+#ifndef FX_GLIDE_NAPALM
+/* The Voodoo Banshee and Voodoo3 have one chip and no chip mask register. The
+** shared code selects chips in places that also run there. */
+void
+_grChipMask(FxU32 mask)
+{
+  (void)mask;
+} /* _grChipMask */
+#endif /* !FX_GLIDE_NAPALM */
 
 /*-------------------------------------------------------------------
   Function: grSstWinClose

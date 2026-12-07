@@ -1619,6 +1619,7 @@ _grValidateTMUState()
         if(gc->state.per_tmu[tmu].texSubLodDither)
             g3LodBiasPerChip(tmu, gc->state.shadow.tmuState[tmu].tLOD);
         
+#ifdef FX_GLIDE_NAPALM
         if(IS_NAPALM(gc->bInfo->pciInfo.deviceID)) {
           COPY_TMU_STATE(tmu, tmu, combineMode);
           REG_GROUP_BEGIN(chipField, combineMode, 1, 0x01);
@@ -1630,6 +1631,7 @@ _grValidateTMUState()
           }
           REG_GROUP_END();
         }
+#endif /* FX_GLIDE_NAPALM */
         
       }
       
@@ -1653,10 +1655,13 @@ _grValidateTMUState()
       }
       
       if(NOTVALID_TMU(tmu, texchroma)) {
+#ifdef FX_GLIDE_NAPALM
         if(gc->state.shadow.tmuState[tmu].combineMode & SST_CM_DISABLE_CHROMA_SUBSTITUTION) {
           gc->state.shadow.tmuState[tmu].texchromaKey   = gc->state.tmuColor[tmu];
           gc->state.shadow.tmuState[tmu].texchromaRange = gc->state.tmuColor[tmu];
-        } else {
+        } else
+#endif /* FX_GLIDE_NAPALM */
+        {
           COPY_TMU_STATE(tmu, tmu, texchromaKey);
           COPY_TMU_STATE(tmu, tmu, texchromaRange);
         }
