@@ -182,12 +182,17 @@ target_compile_definitions(glide_config INTERFACE
     # subsystem
     -DH3
     -DH4
-    -DFX_GLIDE_NAPALM=1
     
     # other 
     -DGLIDE_PLUG
     -DGLIDE_SPLASH
 )
+
+# Without GLIDE_NAPALM (root CMakeLists.txt) this is the Glide3x of the Voodoo
+# Banshee and Voodoo3, the former glide3x/h3.
+if(GLIDE_NAPALM)
+    target_compile_definitions(glide_config INTERFACE -DFX_GLIDE_NAPALM=1)
+endif()
 
 if(GLIDE_X86_ASM)
     # Each assembler source is built once per variant, selected by only one

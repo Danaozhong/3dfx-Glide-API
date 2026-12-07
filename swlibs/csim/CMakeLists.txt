@@ -39,8 +39,10 @@ target_compile_definitions(csim PRIVATE
     GLIDE3
     H3
     H4
-    FX_GLIDE_NAPALM=1
 )
+if(GLIDE_NAPALM)
+    target_compile_definitions(csim PRIVATE FX_GLIDE_NAPALM=1)
+endif()
 set_target_properties(csim PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 # The window that shows the swapped images, see src/display.h. Windows has

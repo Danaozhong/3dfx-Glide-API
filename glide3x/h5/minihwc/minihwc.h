@@ -730,10 +730,12 @@ void
 hwcCheckTarget(FxU32 sfcOffset, FxU32 sfcWidth, FxU32 sfcHeight,
                FxU32 sfcDepth, FxU32 auxFifoStart, FxU32 auxFifoSize);
 
-#ifdef FX_GLIDE_NAPALM
+/* PCI configuration space access, also used to find the slave chips of
+ * multi chip boards, which the code detects at run time. */
 extern FxU32 hwcReadConfigRegister(hwcBoardInfo *bInfo, FxU32 chipNumber, FxU32 offset);
 extern void hwcWriteConfigRegister(hwcBoardInfo *bInfo, FxU32 chipNumber, FxU32 offset, FxU32 value);
 
+#ifdef FX_GLIDE_NAPALM
 extern void hwcSLIReadEnable(hwcBoardInfo *bInfo);
 extern void hwcSLIReadDisable(hwcBoardInfo *binfo);
 

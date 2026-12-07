@@ -5752,7 +5752,6 @@ hwcResetVideo(hwcBoardInfo *bInfo) {
 #undef FN_NAME
 } /* hwcResetVideo */
 
-#ifdef FX_GLIDE_NAPALM
 /* These are platform dependant */
 FxU32 hwcReadConfigRegister(hwcBoardInfo *bInfo, FxU32 chipNumber, FxU32 offset)
 {
@@ -5820,6 +5819,7 @@ void hwcWriteConfigRegister(hwcBoardInfo *bInfo, FxU32 chipNumber, FxU32 offset,
 #endif
 }
 
+#ifdef FX_GLIDE_NAPALM
 /* These are not */                        
 void hwcSLIReadEnable(hwcBoardInfo *bInfo)
 {

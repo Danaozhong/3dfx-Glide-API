@@ -33,6 +33,10 @@ OPTION(BUILD_HAL_CSIM
        "Build Glide3x for Voodoo4/5 against the chip simulator (HAL_CSIM) instead of real hardware. Uses the stub in swlibs/csim."
        OFF)
 
+OPTION(GLIDE_NAPALM
+       "Build Glide3x with the Voodoo4/5 (Napalm) support, FX_GLIDE_NAPALM. OFF builds the Glide3x of the Voodoo Banshee and Voodoo3, which has none of the Napalm registers, state and packets."
+       ON)
+
 OPTION(GLIDE_BUILD_TESTS
        "Build the tests in tests/, run them with ctest. Downloads GoogleTest."
        OFF)

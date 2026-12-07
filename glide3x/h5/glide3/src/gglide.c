@@ -2241,8 +2241,12 @@ GR_EXT_ENTRY(grBufferClearExt, void, (GrColor_t color, GrAlpha_t alpha, FxU32 de
         /* */
         if((gc->grPixelSize == 2) ||
            ((gc->state.tbufferMask & 0xf) == 0xf) || /* KoolSmoky - come back to this! tbufferMask incorrect! */
+#ifdef FX_GLIDE_NAPALM
            (!doStencil) ||
            (doStencil && ((gc->state.shadow.stencilMode & SST_STENCIL_WMASK) == SST_STENCIL_WMASK))) {
+#else
+           FXTRUE /* no stencil buffer */) {
+#endif
           FxU32 colorBufMode ;
 
           colorBufMode = ((fbzMode & ~(SST_ZAWRMASK | SST_ENDEPTHBUFFER)) |
@@ -2311,7 +2315,11 @@ GR_EXT_ENTRY(grBufferClearExt, void, (GrColor_t color, GrAlpha_t alpha, FxU32 de
             }
           } else
     #endif /* FX_GLIDE_NAPALM */
+#ifdef FX_GLIDE_NAPALM
           if (doAuxP || ((gc->grPixelSize == 4) && doStencil)) 
+#else
+          if (doAuxP)
+#endif
           {
             FxU32
                 red, green, blue, convertedDepth ;
