@@ -625,7 +625,24 @@ again:
       _GlideRoot.stats.fifoStallDepth += GR_GET(hw->cmdFifoDepth);
 #endif
       /* Have we wrapped yet? */
-      if (lastHwRead > curReadPtr) roomToReadPtr += (FxI32)gc->cmdTransportInfo.fifoSize - FIFO_END_ADJUST;
+      if (lastHwRead > curReadPtr) {
+        roomToReadPtr += (FxI32)gc->cmdTransportInfo.fifoSize - FIFO_END_ADJUST;
+      } else if (curReadPtr == lastHwRead &&
+                 curReadPtr == (FxU32)gc->cmdTransportInfo.fifoPtr) {
+        /* The hw read pointer has not moved and sits exactly on the sw
+         * write pointer: the fifo is empty and the writer has come one full
+         * lap around to the old read pointer. The plain distance test cannot
+         * tell "empty" from "full" here and would wait forever, because the
+         * idle chip never advances. Count the lap explicitly.
+         * (Found by gtxe/voodoo5_glide2x.ovl with Schleichfahrt on a Voodoo5.) */
+        FxBool caughtUp = FXTRUE;
+#if !GLIDE_INIT_HAL
+        if (gc->scanline_interleaved && HW_FIFO_PTR(FXFALSE) != curReadPtr)
+          caughtUp = FXFALSE;
+#endif
+        if (caughtUp)
+          roomToReadPtr += (FxI32)gc->cmdTransportInfo.fifoSize - FIFO_END_ADJUST;
+      }
       lastHwRead = curReadPtr;
     }
 

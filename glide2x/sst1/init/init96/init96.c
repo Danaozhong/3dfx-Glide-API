@@ -1850,7 +1850,18 @@ again:
       const FxU32 curReadDist = curReadPtr - lastHwRead;
       
       roomToReadPtr += curReadDist;
-      if (lastHwRead > curReadPtr) roomToReadPtr += fifoP->hwDep.vg96FIFOData.fifoMax;
+      if (lastHwRead > curReadPtr) {
+        roomToReadPtr += fifoP->hwDep.vg96FIFOData.fifoMax;
+      } else if (curReadPtr == lastHwRead &&
+                 curReadPtr == (FxU32)fifoP->hwDep.vg96FIFOData.fifoPtr) {
+        /* The hw read pointer has not moved and sits exactly on the sw
+         * write pointer: the fifo is empty and the writer has come one full
+         * lap around to the old read pointer. The plain distance test cannot
+         * tell "empty" from "full" here and would wait forever, because the
+         * idle chip never advances. Count the lap explicitly.
+         * (Found by gtxe/voodoo5_glide2x.ovl with Schleichfahrt on a Voodoo5.) */
+        roomToReadPtr += fifoP->hwDep.vg96FIFOData.fifoMax;
+      }
 
       lastHwRead = curReadPtr;
     }
