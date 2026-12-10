@@ -81,3 +81,44 @@ jobs:
             glide2x/cvg/bin_win_x64/*.dll
             glide2x/cvg/bin_win_x32/*.dll
         
+
+  build-dos:
+    # Glide2x for Voodoo2 for DOS (32-bit protected mode), with the DJGPP
+    # cross compiler of the Docker image.
+    runs-on: ubuntu-latest
+    container:
+      image: 'ghcr.io/danaozhong/3dfx_glide_dev_env_linux_x64:latest'
+
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v4
+
+    - name: Generate Glide2x for DOS (DJGPP)
+      run: |
+        cmake -DCMAKE_TOOLCHAIN_FILE=$PWD/cmake/djgpp-i586.cmake -DCMAKE_BUILD_TYPE=Release \
+              -S glide2x/cvg -B bin_dos
+        cmake --build bin_dos
+
+    - name: Check the Exports and Imports of glide2x.dxe
+      run: |
+        # the Glide functions are exported
+        dxe3gen --show-exp bin_dos/glide2x.dxe | grep -x "_grGlideInit"
+        dxe3gen --show-exp bin_dos/glide2x.dxe | grep -x "_grBufferSwap"
+        dxe3gen --show-exp bin_dos/glide2x.dxe | grep -x "_guTexSource"
+        # only the C library and DJGPP are left to be resolved when loading, no
+        # Glide function or global (e.g. a symbol the assembler sources name
+        # with a wrong number of underscores)
+        dxe3gen --show-unres bin_dos/glide2x.dxe | tee unresolved.txt
+        if grep -E "^_(gr|gu)[A-Z]|trisetup|GlideRoot|FifoMakeRoom" unresolved.txt; then
+          echo "glide2x.dxe has unresolved Glide symbols"
+          exit 1
+        fi
+
+    - name: Upload Built Glide2x for DOS
+      uses: actions/upload-artifact@v4
+      with:
+        name: glide2x_dos
+        path: |
+            bin_dos/glide2x.dxe
+            bin_dos/libglide2x.a
+            bin_dos/libglide2i.a
