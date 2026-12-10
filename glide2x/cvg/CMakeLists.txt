@@ -5,10 +5,11 @@ PROJECT(glide2x_voodoo2 VERSION 1.0 DESCRIPTION "Glide2x API for Voodoo2" LANGUA
 list(APPEND CMAKE_MODULE_PATH ${CMAKE_CURRENT_SOURCE_DIR}/../../cmake)
 include(GlideArch)
 include(GlideDll)
+include(GlideDxe)
 include(GlideFxGasm)
 include(GlideWin9x)
 
-# xdraw2.asm is the only assembly source.
+# xdraw2.asm (and for DOS xdrawtri.asm) are the assembly sources.
 if(BUILD_32BIT)
     enable_language(ASM_NASM)
 endif()
@@ -50,7 +51,17 @@ set(GLIDE_SOURCES
     #${CMAKE_CURRENT_SOURCE_DIR}/glide/src/xtexdl.c
 )
 
-if (${BUILD_32BIT})
+if (GLIDE_TARGET_DOS)
+    # The assembler triangle routines and the C texture download, like
+    # Makefile.DJ with USE_X86=1.
+    set (GLIDE_ASM_SOURCE
+       ${CMAKE_CURRENT_SOURCE_DIR}/glide/src/xdraw2.asm
+       ${CMAKE_CURRENT_SOURCE_DIR}/glide/src/xdrawtri.asm
+    )
+    set(GLIDE_SOURCES ${GLIDE_SOURCES}
+        ${CMAKE_CURRENT_SOURCE_DIR}/glide/src/xtexdl.c
+    )
+elseif (${BUILD_32BIT})
     set (GLIDE_ASM_SOURCE
        ${CMAKE_CURRENT_SOURCE_DIR}/glide/src/xdraw2.asm
     )
@@ -61,7 +72,9 @@ else()
     )
 endif()
 
-if (${USE_3DNOW})
+if (GLIDE_TARGET_DOS)
+    # see above
+elseif (${USE_3DNOW})
     set(GLIDE_SOURCES ${GLIDE_SOURCES} 
         ${CMAKE_CURRENT_SOURCE_DIR}/glide/src/xdraw2_3dnow.c
         ${CMAKE_CURRENT_SOURCE_DIR}/glide/src/xdraw3_3dnow.c
@@ -104,7 +117,15 @@ set(LINUX_DEPENDENCIES
     ${NEWPCI_LIB_DIR}/fxlinux.c
 )
 
-if(WIN32)
+set(DOS_DEPENDENCIES
+    ${NEWPCI_LIB_DIR}/fxdpmi2.c
+)
+
+if(GLIDE_TARGET_DOS)
+    set(GLIDE_OUTSIDE_SOURCES ${GLIDE_OUTSIDE_SOURCES}
+       ${DOS_DEPENDENCIES}
+    )
+elseif(WIN32)
     set(GLIDE_OUTSIDE_SOURCES ${GLIDE_OUTSIDE_SOURCES}
        ${WINDOWS_DEPENDENCIES}
     )    
@@ -128,6 +149,29 @@ target_include_directories(${PROJECT_NAME}_config INTERFACE
     ${GENERATED_DIR}
 )
 
+if(GLIDE_TARGET_DOS)
+    # Like CDEFS of Makefile.DJ with USE_X86=1: 32-bit DOS, PCI access through
+    # DPMI, the packet FIFO, and the assembler triangle setup.
+    target_compile_definitions(${PROJECT_NAME}_config INTERFACE
+        -D__DOS__
+        -D__DOS32__
+        -DINIT_DOS
+        -D__3Dfx_PCI_CFG__
+        -DGLIDE_HW_TRI_SETUP=1
+        -DGLIDE_PACKED_RGB=1
+        -DGLIDE_TRI_CULLING=1
+        -DGLIDE_DEFAULT_GAMMA=1.3f
+        -DGLIDE_LIB=1
+        -DGLIDE_CHIP_BROADCAST=1
+        -DGLIDE_BLIT_CLEAR=1
+        -DCVG
+        -DUSE_PACKET_FIFO=1
+        -DGLIDE_PACKET3_TRI_SETUP=1
+        -DGLIDE_DISPATCH_SETUP=1
+        -DGLIDE_DISPATCH_DOWNLOAD=1
+        -DHAVE_XDRAWTRI_ASM=1
+    )
+else()
 target_compile_definitions(${PROJECT_NAME}_config INTERFACE
     -DDIRECTX 
     -DFX_DLL_ENABLE 
@@ -150,6 +194,8 @@ target_compile_definitions(${PROJECT_NAME}_config INTERFACE
     -DGL_X86
     -DGLIDE_USE_C_TRISETUP
 )
+endif()
+
 # $<CONFIG:Debug> is case insensitive and also works with multi-config generators.
 target_compile_definitions(${PROJECT_NAME}_config INTERFACE
     $<$<CONFIG:Debug>:GDBG_INFO_ON>
@@ -165,7 +211,9 @@ if(WIN32 AND NOT MSVC)
 endif()
 
 # OS-specific-specific defines
-if(WIN32)
+if(GLIDE_TARGET_DOS)
+    # The assembler gets __DJGPP__ from GlideArch.cmake
+elseif(WIN32)
     
     # All attributes starting with "_NASM" are needed to be able to build the asm sources correctly.
     # The *.asm files contain os-specific sections, that are switched using the defines below.
@@ -195,15 +243,26 @@ add_library(${PROJECT_NAME}_objects OBJECT
 target_link_libraries(${PROJECT_NAME}_objects PRIVATE ${PROJECT_NAME}_config)
 add_dependencies(${PROJECT_NAME}_objects ${PROJECT_NAME}_fxgasm)
 
-# Create a shared library 
-glide_add_dll(${PROJECT_NAME} OBJECTS ${PROJECT_NAME}_objects OUTPUT_NAME glide2x)
+if(GLIDE_TARGET_DOS)
+    # libglide2x.a to link into DOS programs, and glide2x.dxe with its import
+    # library libglide2i.a (the dynamic modules of DJGPP, made by dxe3gen).
+    add_library(${PROJECT_NAME} STATIC $<TARGET_OBJECTS:${PROJECT_NAME}_objects>)
+    set_target_properties(${PROJECT_NAME} PROPERTIES OUTPUT_NAME glide2x LINKER_LANGUAGE C)
+    target_link_libraries(${PROJECT_NAME} PUBLIC ${PROJECT_NAME}_config)
 
-target_link_libraries(${PROJECT_NAME} PUBLIC ${PROJECT_NAME}_config)
-glide_check_win9x_compatibility(${PROJECT_NAME})
+    glide_add_dxe(${PROJECT_NAME}_dxe OBJECTS ${PROJECT_NAME}_objects OUTPUT_NAME glide2x
+        EXPORTS _gr _gu _ConvertAndDownloadRle)
+else()
+    # Create a shared library
+    glide_add_dll(${PROJECT_NAME} OBJECTS ${PROJECT_NAME}_objects OUTPUT_NAME glide2x)
+
+    target_link_libraries(${PROJECT_NAME} PUBLIC ${PROJECT_NAME}_config)
+    glide_check_win9x_compatibility(${PROJECT_NAME})
+endif()
 
 if(MSVC)
   # disable all warnings for now (too many)
   target_compile_options(${PROJECT_NAME}_objects PRIVATE /W0)
 else()
-  target_compile_options(${PROJECT_NAME}_objects PRIVATE -Wall -Wextra -Wpedantic)
+  target_compile_options(${PROJECT_NAME}_objects PRIVATE $<$<COMPILE_LANGUAGE:C>:-Wall -Wextra -Wpedantic>)
 endif()

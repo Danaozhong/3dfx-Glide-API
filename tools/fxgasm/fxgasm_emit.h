@@ -30,7 +30,7 @@
  * (e.g. section alignment padding) is discarded by the build. */
 #define FXGASM_END_MARKER "@@FXGASM_END@@"
 
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(__DJGPP__)
 /* COFF: no section stack, so return to .text explicitly. This requires the
  * file to be compiled with -O0 and without -ffunction-sections. */
 #define FXGASM_SECTION_BEGIN(sect) ".section " sect ",\"dr\"\n\t"

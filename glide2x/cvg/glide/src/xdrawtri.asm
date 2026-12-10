@@ -22,16 +22,16 @@
 
 %include "fxgasm.h"
 
-extrn   _GlideRoot
+extrn   __GlideRoot
 
 segment SEG_TEXT
 
 align 16
-proc grDrawTriangle, 12
+proc _grDrawTriangle, 12
 
-;;mov edx, dword [_GlideRoot+curGC]
+;;mov edx, dword [__GlideRoot+curGC]
 ;;mov eax, dword [edx+kTriProcOffset]
-  mov eax, dword [_GlideRoot+curGC]
+  mov eax, dword [__GlideRoot+curGC]
   jmp [eax + kTriProcOffset]
 endp
   align 16

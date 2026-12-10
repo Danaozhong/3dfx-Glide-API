@@ -6,6 +6,11 @@
 # It follows the pointer size of the compiler. It can additionally be turned
 # on for 64-bit GCC on Linux, which then builds with -m32.
 #
+# GLIDE_TARGET_DOS is set by the DJGPP toolchain file (cmake/djgpp-i586.cmake)
+# when building for 32-bit protected mode DOS. The objects are COFF, the
+# C symbols have a leading underscore as on Windows, and no -m32 is needed: the DJGPP compiler
+# is a 32-bit x86 compiler.
+#
 # Projects with assembly sources enable ASM_NASM themselves, the rule to
 # assemble them is set here.
 include_guard(GLOBAL)
@@ -32,7 +37,7 @@ endif()
 
 # Set globally, so that the flags also reach the fxgasm header generators.
 # MSVC builds 32-bit with a different generator platform (-A Win32).
-if(BUILD_32BIT AND NOT MSVC)
+if(BUILD_32BIT AND NOT MSVC AND NOT GLIDE_TARGET_DOS)
     set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -m32")
     set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -m32")
     set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -m32")
@@ -47,7 +52,9 @@ endif()
 
 # The *.asm files contain os-specific sections, which are switched with
 # these defines: NASM does not define _WIN32 or unix.
-if(BUILD_32BIT)
+if(GLIDE_TARGET_DOS)
+    set(CMAKE_ASM_NASM_OBJECT_FORMAT coff)
+elseif(BUILD_32BIT)
     if(WIN32)
         set(CMAKE_ASM_NASM_OBJECT_FORMAT win32)
     else()
@@ -61,7 +68,12 @@ else()
     endif()
 endif()
 
-if(WIN32)
+if(GLIDE_TARGET_DOS)
+    # xos.inc selects the DJGPP flavor with __DJGPP__. The names of the C
+    # symbols are written with their leading underscore in the sources, as for
+    # Windows, so NASM must not add one (no --prefix).
+    set(CMAKE_ASM_NASM_DEFINITIONS ${CMAKE_ASM_NASM_DEFINITIONS} -D__DJGPP__)
+elseif(WIN32)
     set(CMAKE_ASM_NASM_DEFINITIONS ${CMAKE_ASM_NASM_DEFINITIONS} -D_NASM_BUILD_FOR_WIN32)
 else()
     set(CMAKE_ASM_NASM_DEFINITIONS ${CMAKE_ASM_NASM_DEFINITIONS} -D_NASM_BUILD_FOR_LINUX)
