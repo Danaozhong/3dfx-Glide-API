@@ -17,8 +17,11 @@
 ** 
 ** COPYRIGHT 3DFX INTERACTIVE, INC. 1999, ALL RIGHTS RESERVED
 ** 
-** 3     3/17/99 6:17p Dow
-** Phantom Menace and other fixes.
+** 7     7/08/99 6:51p Kcd
+** 64-bit texture download code for MacOS.
+** 
+** 6     6/14/99 5:16p Larryw
+** Added 32-bit texture format support.
 ** 
 ** 5     2/18/99 5:28p Peter
 ** download/source for everything
@@ -49,12 +52,62 @@
 #include <glide.h>
 #include "fxglide.h"
 
-/* Because this is uma the memory controller can eitehr direct the
+/* Because this is uma the memory controller can either direct the
  * download indirectly via the texture port which is offset from the
  * hw address in texBaseAddr or we can try to address the bits
  * directly via 2d lfb accesses. 
  */
 #define PACKET5_MODE   SSTCP_PKT5_LFB
+
+void FX_CSTYLE
+_grTexDownload_Default_4_8(struct GrGC_s* gc, const FxU32 tmuBaseAddr,
+                           const FxI32 maxS, const FxI32 minT,
+                           const FxI32 maxT, void* texData)
+{
+#define FN_NAME "_grTexDownload_Default_4_8"
+  const FxU32
+    *src32  = (const FxU32*)texData;
+  FxI32 
+    t = minT;
+
+  for (; t <= maxT; t++) {
+    FxU32 tex_address = tmuBaseAddr + (t << 2UL);
+    const FxU32 t0 = *src32;
+
+    LINEAR_WRITE_BEGIN(1, PACKET5_MODE, (FxU32)tex_address, 0x00UL, 0x00UL);
+    LINEAR_WRITE_SET(tex_address, t0);
+    LINEAR_WRITE_END();
+    tex_address++;
+    src32++;
+  }
+#undef FN_NAME
+}
+
+void FX_CSTYLE
+_grTexDownload_Default_4_WideS(struct GrGC_s* gc, const FxU32 tmuBaseAddr,
+                           const FxI32 maxS, const FxI32 minT,
+                           const FxI32 maxT, void* texData)
+{
+#define FN_NAME "_grTexDownload_Default_4_WideS"
+  const FxU32
+    *src32 = (const FxU32*)texData;
+  FxI32 t = minT;
+
+  for (; t <= maxT; t++) {
+    FxU32 tex_address = tmuBaseAddr + (t * (maxS << 2UL));
+    FxI32 s;
+    
+    LINEAR_WRITE_BEGIN(maxS, PACKET5_MODE, (FxU32)tex_address, 0x00UL, 0x00UL);
+    for (s = 0; s < maxS; s++)  {
+      const FxU32 t0 = *src32;
+      LINEAR_WRITE_SET(tex_address, t0);
+      tex_address++;
+      src32++;
+    }
+    LINEAR_WRITE_END();
+  }
+#undef FN_NAME
+}
 
 void FX_CSTYLE
 _grTexDownload_Default_8_1(struct GrGC_s* gc, const FxU32 tmuBaseAddr,
@@ -70,9 +123,9 @@ _grTexDownload_Default_8_1(struct GrGC_s* gc, const FxU32 tmuBaseAddr,
   FxI32 
     t = minT;
   FxU32
-    tex_address = tmuBaseAddr + (t * 1UL);
+    tex_address = tmuBaseAddr + t;
 
-  for(; t < endTAligned; t += (0x01UL << kTexelAlignShift)) {
+  for(; t < endTAligned; t += (0x01UL << kTexelAlignShift)) {    
     LINEAR_WRITE_BEGIN(1, PACKET5_MODE, (FxU32)tex_address, 0x00UL, 0x00UL);
     LINEAR_WRITE_SET(tex_address, *(const FxU32*)src8);
     LINEAR_WRITE_END();
@@ -94,8 +147,8 @@ _grTexDownload_Default_8_1(struct GrGC_s* gc, const FxU32 tmuBaseAddr,
     FxI32
       shiftTexel = 0;
     FxU32
-      shiftData = 0,
-      shiftMask = 0;
+      shiftData,
+      shiftMask;
       
     for(; t <= maxT; t++) {
       texData |= (*src8++ << (texShift << 3UL));
@@ -159,6 +212,7 @@ _grTexDownload_Default_8_2(struct GrGC_s* gc, const FxU32 tmuBaseAddr,
     tex_address = tmuBaseAddr + (t << 1UL);
 
   for(; t < endTAligned; t += (0x01UL << kTexelAlignShift)) {
+    
     LINEAR_WRITE_BEGIN(1, PACKET5_MODE, (FxU32)tex_address, 0x00UL, 0x00UL);
     LINEAR_WRITE_SET(tex_address, *(const FxU32*)src8);
     LINEAR_WRITE_END();
@@ -186,10 +240,11 @@ _grTexDownload_Default_8_2(struct GrGC_s* gc, const FxU32 tmuBaseAddr,
 #undef FN_NAME
 }
 
+
 void FX_CSTYLE
 _grTexDownload_Default_8_4(struct GrGC_s* gc, const FxU32 tmuBaseAddr,
-                           const FxI32 maxS, const FxI32 minT, const FxI32 maxT,
-                           void* texData)
+                           const FxI32 maxS, const FxI32 minT,
+                           const FxI32 maxT, void* texData)
 {
 #define FN_NAME "_grTexDownload_Default_8_4"
   const FxU8
@@ -202,14 +257,14 @@ _grTexDownload_Default_8_4(struct GrGC_s* gc, const FxU32 tmuBaseAddr,
       tex_address = tmuBaseAddr + (t << 2UL);
     FxI32
       s;
-
+    
     LINEAR_WRITE_BEGIN(maxS, PACKET5_MODE,
                        (FxU32)tex_address, 0x00UL, 0x00UL);
 
     for (s = 0; s < maxS; s++ ) {
       const FxU32 t0 = *(const FxU32*)src8;
       
-      GDBG_INFO(195, "s = %d, t= %d, address = 0x%x\n", s, t,
+      GDBG_INFO(195, "s = %d, t = %d, address = 0x%x\n", s, t,
                 (FxU32) tex_address - (FxU32) gc->tex_ptr + 0x200000);
       
       LINEAR_WRITE_SET_8(tex_address, t0);
@@ -222,6 +277,61 @@ _grTexDownload_Default_8_4(struct GrGC_s* gc, const FxU32 tmuBaseAddr,
   }
 #undef FN_NAME
 }
+
+#if macintosh && !DEBUG && !PCI_BUMP_N_GRIND
+
+void FX_CSTYLE
+_grTexDownload_Default_8_WideS(struct GrGC_s* gc, const FxU32 tmuBaseAddr,
+                               const FxI32 maxS, const FxI32 minT,
+                               const FxI32 maxT, void* texData)
+{
+#define FN_NAME "_grTexDownload_Default_8_WideS"
+  const FxU8
+    *src8  = (const FxU8*)texData;
+  FxI32 
+    t = minT;
+
+  for (; t <= maxT; t++) {
+    FxU32 
+      tex_address = tmuBaseAddr + (t * (maxS << 2));
+    FxI32
+      s;
+
+    /* Align fifo to 64 bits. */
+    { 
+      if((FxU32)gc->cmdTransportInfo.fifoPtr & 4) {
+        GR_CHECK_FOR_ROOM(0, 1);
+        SET_LINEAR_8(*gc->cmdTransportInfo.fifoPtr++,0);
+        gc->cmdTransportInfo.fifoRoom -= sizeof(FxU32);
+      }
+    }
+    
+    LINEAR_WRITE_BEGIN(maxS, PACKET5_MODE,
+                       (FxU32)tex_address, 0x00UL, 0x00UL);
+    for (s = 0; s < maxS; s += 2) {
+      const FxU32 
+        t0 = *(const FxU32*)(src8 + 0),
+        t1 = *(const FxU32*)(src8 + 4);
+      
+      union {
+        FxU32 buff[2];
+        double doub;
+      } buff;
+      
+      SET_LINEAR_8(buff.buff[0],t0);
+      SET_LINEAR_8(buff.buff[1],t1);
+      *(double *)packetPtr = buff.doub;
+      packetPtr += 2;
+      tex_address += 8;
+      src8 += 8;
+    }
+    
+    LINEAR_WRITE_END();
+  }
+#undef FN_NAME
+}
+
+#else
 
 void FX_CSTYLE
 _grTexDownload_Default_8_WideS(struct GrGC_s* gc, const FxU32 tmuBaseAddr,
@@ -247,7 +357,7 @@ _grTexDownload_Default_8_WideS(struct GrGC_s* gc, const FxU32 tmuBaseAddr,
         t0 = *(const FxU32*)(src8 + 0),
         t1 = *(const FxU32*)(src8 + 4);
       
-      GDBG_INFO(195, "s = %d, t= %d, address = 0x%x\n", s, t,
+      GDBG_INFO(195, "s = %d, t = %d, address = 0x%x\n", s, t,
                 (FxU32) tex_address - (FxU32) gc->tex_ptr + 0x200000);
       
       LINEAR_WRITE_SET_8(tex_address + 0, t0);
@@ -261,6 +371,8 @@ _grTexDownload_Default_8_WideS(struct GrGC_s* gc, const FxU32 tmuBaseAddr,
   }
 #undef FN_NAME
 }
+
+#endif
 
 extern void FX_CSTYLE
 _grTexDownload_Default_16_1(struct GrGC_s* gc, const FxU32 tmuBaseAddr,
@@ -279,6 +391,7 @@ _grTexDownload_Default_16_1(struct GrGC_s* gc, const FxU32 tmuBaseAddr,
   
   /* Do dword aligned writes */
   for (; t < endTAligned; t += 2) {
+    
     LINEAR_WRITE_BEGIN(1, PACKET5_MODE, (FxU32)tex_address, 0x00UL, 0x00UL);
     LINEAR_WRITE_SET_16(tex_address, *(const FxU32*)src16);
     LINEAR_WRITE_END();
@@ -292,6 +405,7 @@ _grTexDownload_Default_16_1(struct GrGC_s* gc, const FxU32 tmuBaseAddr,
    * the process.
    */
   if (endTAligned < maxT + 1) {
+    
     LINEAR_WRITE_BEGIN(1, PACKET5_MODE, (FxU32)tex_address, 0x0CUL, 0x00UL);
     LINEAR_WRITE_SET(tex_address, (FxU32)(*src16));
     LINEAR_WRITE_END();
@@ -314,6 +428,7 @@ _grTexDownload_Default_16_2(struct GrGC_s* gc, const FxU32 tmuBaseAddr,
 
   /* Copy things that are going to be dword aligned */
   for (; t <= maxT; t++) {
+    
     LINEAR_WRITE_BEGIN(1, PACKET5_MODE, (FxU32)tex_address, 0x00UL, 0x00UL);
     LINEAR_WRITE_SET(tex_address, *(const FxU32*)src16);
     LINEAR_WRITE_END();
@@ -323,6 +438,8 @@ _grTexDownload_Default_16_2(struct GrGC_s* gc, const FxU32 tmuBaseAddr,
   }
 #undef FN_NAME
 }
+
+#if macintosh && !DEBUG && !PCI_BUMP_N_GRIND
 
 extern void FX_CSTYLE
 _grTexDownload_Default_16_WideS(struct GrGC_s* gc, const FxU32 tmuBaseAddr,
@@ -341,13 +458,66 @@ _grTexDownload_Default_16_WideS(struct GrGC_s* gc, const FxU32 tmuBaseAddr,
     FxI32 
       s;
 
+    /* Align fifo to 64 bits. */
+    { 
+      if((FxU32)gc->cmdTransportInfo.fifoPtr & 4) {
+        GR_CHECK_FOR_ROOM(0, 1);
+        SET_LINEAR_8(*gc->cmdTransportInfo.fifoPtr++,0);
+        gc->cmdTransportInfo.fifoRoom -= sizeof(FxU32);
+      }
+    }
+
+
+    LINEAR_WRITE_BEGIN(maxS, PACKET5_MODE,
+                       (FxU32)tex_address, 0x00UL, 0x00UL);
+    for (s = 0; s < maxS; s += 2) {
+      union {
+        FxU32 buff[2];
+        double doub;
+      } buff;
+      
+      
+      const FxU32 t0 = *(const FxU32*)(src16 + 0);
+      const FxU32 t1 = *(const FxU32*)(src16 + 2);
+      
+      SET_LINEAR_16(buff.buff[0],t0);
+      SET_LINEAR_16(buff.buff[1],t1);
+      *(double *)packetPtr = buff.doub;
+      packetPtr += 2;
+      tex_address += 8;
+      src16 += 4;
+    }
+    
+    LINEAR_WRITE_END();
+  }
+#undef FN_NAME
+}
+#else
+extern void FX_CSTYLE
+_grTexDownload_Default_16_WideS(struct GrGC_s* gc, const FxU32 tmuBaseAddr,
+                                const FxI32 maxS, const FxI32 minT, const FxI32 maxT,
+                                void* texData)
+{
+#define FN_NAME "_grTexDownload_Default_16_WideS"
+  const FxU16
+    *src16 = (const FxU16*)texData;
+  FxI32 
+    t = minT;
+
+  for (; t <= maxT; t++) {
+    FxU32 
+      tex_address = tmuBaseAddr + (t * (maxS << 2));
+    FxI32 
+      s;
+
+    
     LINEAR_WRITE_BEGIN(maxS, PACKET5_MODE,
                        (FxU32)tex_address, 0x00UL, 0x00UL);
     for (s = 0; s < maxS; s += 2) {
       const FxU32 t0 = *(const FxU32*)(src16 + 0);
       const FxU32 t1 = *(const FxU32*)(src16 + 2);
       
-      GDBG_INFO(195, "s = %d, t= %d, address = 0x%x\n", s, t,
+      GDBG_INFO(195, "s = %d, t = %d, address = 0x%x\n", s, t,
                 (FxU32) tex_address - (FxU32) gc->tex_ptr + 0x200000);
       
       LINEAR_WRITE_SET_16(tex_address + 0, t0);
@@ -355,6 +525,73 @@ _grTexDownload_Default_16_WideS(struct GrGC_s* gc, const FxU32 tmuBaseAddr,
       
       tex_address += 8;
       src16 += 4;
+    }
+    
+    LINEAR_WRITE_END();
+  }
+#undef FN_NAME
+}
+#endif
+
+void FX_CSTYLE
+_grTexDownload_Default_32_1(struct GrGC_s* gc, const FxU32 tmuBaseAddr,
+                            const FxI32 maxS, const FxI32 minT,
+                            const FxI32 maxT, void* texData)
+{
+#define FN_NAME "_grTexDownload_Default_32_1"
+  const FxU32
+    *src32 = (const FxU32*)texData;
+  FxI32 
+    t = minT;
+
+  FxU32 
+    tex_address = tmuBaseAddr + (t << 2UL);
+
+  for (; t <= maxT; t++) {
+    
+    LINEAR_WRITE_BEGIN(1, PACKET5_MODE, (FxU32)tex_address, 0x00UL, 0x00UL);
+    LINEAR_WRITE_SET(tex_address, *src32);
+    LINEAR_WRITE_END();
+
+    src32 += 1;
+    tex_address += sizeof(FxU32);
+  }
+#undef FN_NAME
+}
+
+void FX_CSTYLE
+_grTexDownload_Default_32_WideS(struct GrGC_s* gc, const FxU32 tmuBaseAddr,
+                                const FxI32 maxS, const FxI32 minT,
+                                const FxI32 maxT, void* texData)
+     
+{
+#define FN_NAME "_grTexDownload_Default_32_WideS"
+  const FxU32
+    *src32 = (const FxU32*)texData;
+  FxI32 
+    t = minT;
+
+  for (; t <= maxT; t++) {
+    FxU32 
+      tex_address = tmuBaseAddr + (t * (maxS << 2));
+    FxI32 
+      s;
+
+    
+    LINEAR_WRITE_BEGIN(maxS, PACKET5_MODE,
+                       (FxU32)tex_address, 0x00UL, 0x00UL);
+    for (s = 0; s < maxS; s += 2) {
+      const FxU32 t0 = *src32;
+      const FxU32 t1 = *(src32 + 1);
+      
+      GDBG_INFO(195, "s = %d, t = %d, address = 0x%x\n", s, t,
+                (FxU32) tex_address - (FxU32) gc->tex_ptr + 0x200000);
+      
+      LINEAR_WRITE_SET(tex_address,     t0);
+      LINEAR_WRITE_SET(tex_address + 4, t1);
+      
+      tex_address += 8;
+      src32 += 2;
     }
     
     LINEAR_WRITE_END();

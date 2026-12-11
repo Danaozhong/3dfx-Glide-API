@@ -166,7 +166,7 @@ main (int argc, char **argv)
     OFFSET(gc, curBuffer, "gc_curBuffer");
     OFFSET(gc, frontBuffer, "gc_frontBuffer");
     OFFSET(gc, backBuffer, "gc_backBuffer");
-    OFFSET(gc, buffers, "gc_buffers");
+    OFFSET(gc, buffers0, "gc_buffers");
 
     OFFSET(gc, counter, "gc_counter");
 

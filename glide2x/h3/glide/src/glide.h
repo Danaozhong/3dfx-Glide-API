@@ -39,6 +39,7 @@
 #include <3dfx.h>
 #include <glidesys.h>
 #include <sst1vid.h>
+#include <g2ext.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -405,17 +406,20 @@ typedef FxI32 GrTextureFilterMode_t;
 #define GR_TEXTUREFILTER_BILINEAR       0x1
 
 typedef FxI32 GrTextureFormat_t;
+/* KoolSmoky - */
 #define GR_TEXFMT_8BIT                  0x0
-#define GR_TEXFMT_RGB_332 GR_TEXFMT_8BIT
+#define GR_TEXFMT_RGB_332               GR_TEXFMT_8BIT
 #define GR_TEXFMT_YIQ_422               0x1
 #define GR_TEXFMT_ALPHA_8               0x2 /* (0..0xFF) alpha     */
 #define GR_TEXFMT_INTENSITY_8           0x3 /* (0..0xFF) intensity */
 #define GR_TEXFMT_ALPHA_INTENSITY_44    0x4
 #define GR_TEXFMT_P_8                   0x5 /* 8-bit palette */
-#define GR_TEXFMT_RSVD0                 0x6
+#define GR_TEXFMT_RSVD0                 0x6 /* GR_TEXFMT_P_8_RGBA */
+#define GR_TEXFMT_P_8_6666              GR_TEXFMT_RSVD0
+#define GR_TEXFMT_P_8_6666_EXT          GR_TEXFMT_RSVD0
 #define GR_TEXFMT_RSVD1                 0x7
 #define GR_TEXFMT_16BIT                 0x8
-#define GR_TEXFMT_ARGB_8332 GR_TEXFMT_16BIT
+#define GR_TEXFMT_ARGB_8332             GR_TEXFMT_16BIT
 #define GR_TEXFMT_AYIQ_8422             0x9
 #define GR_TEXFMT_RGB_565               0xa
 #define GR_TEXFMT_ARGB_1555             0xb
@@ -423,11 +427,14 @@ typedef FxI32 GrTextureFormat_t;
 #define GR_TEXFMT_ALPHA_INTENSITY_88    0xd
 #define GR_TEXFMT_AP_88                 0xe /* 8-bit alpha 8-bit palette */
 #define GR_TEXFMT_RSVD2                 0xf
+#define GR_TEXFMT_RSVD4                 GR_TEXFMT_RSVD2
+#define GR_TEXFMT_P_8_RGBA              GR_TEXFMT_RSVD0
 
 typedef FxU32 GrTexTable_t;
-#define GR_TEXTABLE_NCC0    0x0
-#define GR_TEXTABLE_NCC1    0x1
-#define GR_TEXTABLE_PALETTE 0x2
+#define GR_TEXTABLE_NCC0                 0x0
+#define GR_TEXTABLE_NCC1                 0x1
+#define GR_TEXTABLE_PALETTE              0x2
+#define GR_TEXTABLE_PALETTE_6666_EXT     0x3
 
 typedef FxU32 GrNCCTable_t;
 #define GR_NCCTABLE_NCC0    0x0
@@ -468,7 +475,7 @@ typedef FxU32 GrCoordinateSpaceMode_t;
 #define GLIDE3_EXTRA_STATE      0
 #endif
 
-#define GLIDE_STATE_PAD_SIZE 312 + GLIDE3_EXTRA_STATE 
+#define GLIDE_STATE_PAD_SIZE 314 + GLIDE3_EXTRA_STATE 
 
 #ifdef GLIDE_LIB
 typedef struct _GrState_s GrState;
@@ -715,6 +722,8 @@ typedef int GrSstType;
 #define GR_SSTTYPE_AT3D      2
 #define GR_SSTTYPE_Voodoo2   3
 #define GR_SSTTYPE_Banshee   4
+#define GR_SSTTYPE_Voodoo3   5
+#define GR_SSTTYPE_Voodoo4   6
 
 typedef struct GrTMUConfig_St {
   int    tmuRev;                /* Rev of Texelfx chip */

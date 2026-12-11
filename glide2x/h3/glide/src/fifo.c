@@ -461,10 +461,12 @@ _grFifoWriteDebug(FxU32 addr, FxU32 val, FxU32 fifoPtr)
       strP, index);
   }
   GDBG_INFO(gc->myLevel + 199, "  Value:       0x%X 0x%X\n", (index << 2), val);
-  
+
+#if !HAL_CSIM
   GDBG_INFO(120, "        SET(0x%X, %ld(0x%X)) 0 %s (0x%X)\n",
-    0x10000000UL + (FxU32)(index << 2), val, val, 
-    h3SstRegNames[index & 0xFF], fifoPtr);
+            0x10000000UL + (FxU32)(index << 2), val, val, 
+            h3SstRegNames[index & 0xFF], fifoPtr);
+#endif
 } /* _grFifoWriteDebug */
 
 void
@@ -481,9 +483,11 @@ _grFifoFWriteDebug(FxU32 addr, float val, FxU32 fifoPtr)
   }
   GDBG_INFO(gc->myLevel + 200, "  Value:       %4.2f\n", val);
 
+#if !HAL_CSIM
   GDBG_INFO(120, "        SET(0x%X, %4.2f (0x%X)) 0 %s\n", 
-    0x10000000UL + (FxU32)(index << 2), val, *(const FxU32*)&val, 
-    h3SstRegNames[index & 0xFF]);
+            0x10000000UL + (FxU32)(index << 2), val, *(const FxU32*)&val, 
+            h3SstRegNames[index & 0xFF]);
+#endif
 } /* _grFifoFWriteDebug */
 
 extern void
@@ -543,6 +547,8 @@ _grErrorCallback(const char* const procName,
                  const char* const format,
                  va_list           args)
 {
+  GR_DCL_GC;
+  
   static FxBool inProcP = FXFALSE;
 
   if (!inProcP) {
@@ -553,7 +559,7 @@ _grErrorCallback(const char* const procName,
       extern void (*GrErrorCallback)( const char *string, FxBool fatal );
 
       vsprintf(errMsgBuf, format, args);
-      (*GrErrorCallback)(errMsgBuf, (GETENV("FX_ERROR_FAIL") != NULL));
+      (*GrErrorCallback)(errMsgBuf, (GETENV("FX_ERROR_FAIL", gc->bInfo->RegPath) != NULL));
     }
     inProcP = FXFALSE;
   }
@@ -586,7 +592,7 @@ extern FxU32
 _grGet32(volatile FxU32* const sstAddr)
 {
 #define FN_NAME "_grGet32"
-  GR_BEGIN_NOFIFOCHECK(FN_NAME, 88);
+  GR_BEGIN_NOFIFOCHECK_RET(FN_NAME, 88);
   GDBG_INFO_MORE(gc->myLevel, "(0x%X)\n", sstAddr);
   GR_RETURN(GR_GET(*sstAddr)); 
 #undef FN_NAME
@@ -603,26 +609,55 @@ _grBumpNGrind()
 #define FN_NAME "_grCheckForBump"
   GR_BEGIN_NOFIFOCHECK(FN_NAME, 400);
 
+#ifdef HAL_CSIM
+  /* WTF? If the csim cannot do agp so we should just be doing the
+   * same thing that the non-csim case is doing.  
+   */
+  GR_CAGP_SET(bump, 0);
+#else /* !HAL_CSIM */
+  FIFO_CACHE_FLUSH(gc->cmdTransportInfo.fifoPtr);
   P6FENCE;
-  GR_CAGP_SET(bump, gc->cmdTransportInfo.fifoPtr - gc->cmdTransportInfo.lastBump);
+
+  /* AH FUK: the bump register can only handle a 16bit value */
+  while ((gc->cmdTransportInfo.fifoPtr - gc->cmdTransportInfo.lastBump) > 0xFFFFL)
+  {
+    GR_CAGP_SET(bump, 0xFFFFL);
+    gc->cmdTransportInfo.lastBump += 0xFFFFL ;
+  }
+
+  if (gc->cmdTransportInfo.fifoPtr - gc->cmdTransportInfo.lastBump)
+    GR_CAGP_SET(bump, gc->cmdTransportInfo.fifoPtr - gc->cmdTransportInfo.lastBump);
+  
   gc->cmdTransportInfo.lastBump = gc->cmdTransportInfo.fifoPtr;
   gc->cmdTransportInfo.bumpPos = gc->cmdTransportInfo.fifoPtr + (gc->cmdTransportInfo.bumpSize);
   if (gc->cmdTransportInfo.bumpPos > gc->cmdTransportInfo.fifoEnd)
     gc->cmdTransportInfo.bumpPos = gc->cmdTransportInfo.fifoEnd;
-
+#endif /* !HAL_CSIM */
+  
   GR_ASSERT(gc->cmdTransportInfo.bumpPos != 0);
   GR_ASSERT(gc->cmdTransportInfo.lastBump != 0);
 #undef FN_NAME
 } /* _grCheckForBump */
 
-void GR_CDECL
+/*void GR_CDECL*/
+void FX_CALL
 _FifoMakeRoom(const FxI32 blockSize, const char* fName, const int fLine)
 {
 #define FN_NAME "_FifoMakeRoom"
-  FxU32 wrapAddr = 0x00UL;
-  FxU32 checks;
-
   GR_BEGIN_NOFIFOCHECK(FN_NAME, 400);
+  /* Check here to see if we have a valid context since the last time
+   * we checked. This is to protect us from loosing our context before
+   * we wrap check the current hw fifo pointer which is going to be the
+   * 2d driver's fifo if we lost our context.
+   */
+#if defined(GLIDE_INIT_HWC) && !defined(DRI_BUILD)
+  gc->contextP = !(*gc->lostContext) ;
+#else /* defined(GLIDE_INIT_HWC) && !defined(DRI_BUILD) */
+  gc->contextP = 1; /* always has context in CSIM */
+#endif /* defined(GLIDE_INIT_HWC) && !defined(DRI_BUILD) */
+  //{
+  if (gc->contextP) {
+  FxU32 checks;
 
   if (!gc->cmdTransportInfo.autoBump)
     GR_BUMP_N_GRIND;
@@ -669,6 +704,32 @@ _FifoMakeRoom(const FxI32 blockSize, const char* fName, const int fLine)
     while (roomToReadPtr < blockSize) {
       FxU32 curReadPtr = HW_FIFO_PTR(FXTRUE);
       FxU32 curReadDist = curReadPtr - lastHwRead;
+      
+      /* Handle slave chips.  This code lifted from cvg and modified
+       * to deal with multiple slave chips. */
+      if(gc->chipCount > 1) {
+        FxU32 slave;
+        for(slave = 1; slave < gc->chipCount; slave++) {              
+          const FxU32 slaveReadPtr = _grHwFifoPtrSlave(slave, 0);
+          const FxU32 slaveReadDist = (slaveReadPtr - lastHwRead);
+          FxI32 distSlave = (FxI32)slaveReadDist;
+          FxI32 distMaster = (FxI32)curReadDist;
+          
+          GR_ASSERT((slaveReadPtr >= (FxU32)gc->cmdTransportInfo.fifoStart) &&
+                    (slaveReadPtr < (FxU32)gc->cmdTransportInfo.fifoEnd));
+          
+          /* Get the actual absolute distance to the respective fifo ptrs */
+          if (distSlave < 0) distSlave += (FxI32)gc->cmdTransportInfo.fifoSize - FIFO_END_ADJUST;
+          if (distMaster < 0) distMaster += (FxI32)gc->cmdTransportInfo.fifoSize - FIFO_END_ADJUST;
+          
+          /* Is this slave closer than the master? */
+          if (distSlave < distMaster) {
+            
+            curReadDist = slaveReadDist;
+            curReadPtr = slaveReadPtr;
+          }
+        }
+      }
 
       checks++;
 
@@ -700,13 +761,38 @@ _FifoMakeRoom(const FxI32 blockSize, const char* fName, const int fLine)
         GDBG_PRINTF("\taMin      = 0x%x\n", aMin);
         GDBG_PRINTF("\taMax      = 0x%x\n", aMax);
 
-        if (
-            (readPtrL < (baseAddrL << 12)) ||
-            (readPtrL > ((baseAddrL + baseSize + 1) << 12))
-            ) {
+        if ((readPtrL < (baseAddrL << 12)) ||
+            (readPtrL > ((baseAddrL + baseSize + 1) << 12))) {
           GDBG_PRINTF("FATAL ERROR:  Read Pointer out of command buffer extents\n");
           exit(-1);
         }
+
+        /*if (gc->chipCount > 1) {
+          FxU32 chip ;
+          
+          for (chip = 0 ;
+               chip < gc->chipCount - 1 ;
+               chip++) {
+            const FxU32
+              baseAddrL = GR_SLAVE_CAGP_GET(chip, baseAddrL),
+              baseSize = GR_SLAVE_CAGP_GET(chip, baseSize),
+              readPtrL = GR_SLAVE_CAGP_GET(chip, readPtrL),
+              aMin = GR_SLAVE_CAGP_GET(chip, aMin),
+              aMax = GR_SLAVE_CAGP_GET(chip, aMax),
+              depth = GR_SLAVE_CAGP_GET(chip, depth),
+              holeCount = GR_SLAVE_CAGP_GET(chip, holeCount);
+            
+            GDBG_INFO(80,"Fifo check timeout slave 0x%x:\n", chip);
+            GDBG_INFO(80,"\tbaseAddrL = 0x%x\n", baseAddrL);
+            GDBG_INFO(80,"\tbaseSize  = 0x%x\n", baseSize);
+            GDBG_INFO(80,"\treadPtrL  = 0x%x\n", readPtrL);
+            GDBG_INFO(80,"\tdepth     = 0x%x\n", depth);
+            GDBG_INFO(80,"\tholeCount = 0x%x\n", holeCount);
+            GDBG_INFO(80,"\taMin      = 0x%x\n", aMin);
+            GDBG_INFO(80,"\taMax      = 0x%x\n", aMax);
+          }
+        }*/
+        
         checks = 0;
       }
 #endif
@@ -724,14 +810,21 @@ _FifoMakeRoom(const FxI32 blockSize, const char* fName, const int fLine)
         roomToReadPtr += (FxI32)gc->cmdTransportInfo.fifoSize - FIFO_END_ADJUST;
       } else if (curReadPtr == lastHwRead &&
                  curReadPtr == (FxU32)gc->cmdTransportInfo.fifoPtr) {
-        /* The hw read pointer has not moved and sits exactly on the sw
-         * write pointer: the fifo is empty and the writer has come one full
-         * lap around to the old read pointer. The plain distance test cannot
-         * tell "empty" from "full" here and would wait forever, because the
-         * idle chip never advances. Count the lap explicitly.
-         * (Found by gtxe/voodoo5_glide2x.ovl with Schleichfahrt: stall with
-         * room2rp=-4, write == hw == lastHw, depth 0.) */
-        roomToReadPtr += (FxI32)gc->cmdTransportInfo.fifoSize - FIFO_END_ADJUST;
+        /* The hw read pointer is where it was when it was last looked at
+         * AND it is exactly at the sw write pointer: the chip has consumed
+         * everything, i.e. the fifo is empty. The writer has come all the way
+         * round to the old read pointer, so the distance is not 0 but one
+         * full lap; the plain distance test cannot tell these two apart and
+         * would wait for ever (the chip is idle and cannot advance).
+         * Schleichfahrt hit this: stall with room2rp=-4, w == hw == lastHw,
+         * depth 0. All other chips must have caught up as well. [gtxe] */
+        FxBool caughtUp = FXTRUE;
+        FxU32 sl;
+        for (sl = 1; sl < gc->chipCount; sl++)
+          if (_grHwFifoPtrSlave(sl, 0) != curReadPtr)
+            caughtUp = FXFALSE;
+        if (caughtUp)
+          roomToReadPtr += (FxI32)gc->cmdTransportInfo.fifoSize - FIFO_END_ADJUST;
       }
       lastHwRead = curReadPtr;
     }
@@ -762,18 +855,25 @@ _FifoMakeRoom(const FxI32 blockSize, const char* fName, const int fLine)
     {
       P6FENCE;
       if (!gc->cmdTransportInfo.autoBump) {
-        SET(*gc->cmdTransportInfo.fifoPtr++, gc->cmdTransportInfo.fifoJmpHdr[0]);
-        SET(*gc->cmdTransportInfo.fifoPtr++, gc->cmdTransportInfo.fifoJmpHdr[1]);
-        GR_CAGP_SET(bump, 2);
-
+#if __POWERPC__ && PCI_BUMP_N_GRIND           
+            SET_FIFO(*gc->cmdTransportInfo.fifoPtr++, gc->cmdTransportInfo.fifoJmpHdr[0]);
+            FIFO_CACHE_FLUSH(gc->cmdTransportInfo.fifoPtr);
+            GR_CAGP_SET(bump, 1);
+#else /* !__POWERPC__ && !PCI_BUMP_N_GRIND */             
+            SET_FIFO(*gc->cmdTransportInfo.fifoPtr++, gc->cmdTransportInfo.fifoJmpHdr[0]);
+            SET_FIFO(*gc->cmdTransportInfo.fifoPtr++, gc->cmdTransportInfo.fifoJmpHdr[1]);
+#ifdef HAL_CSIM
+            GR_CAGP_SET(bump, 0);
+#else /* !defined(HAL_CSIM) */
+            GR_CAGP_SET(bump, 2);
+#endif
+#endif /* !__POWERPC__ && !PCI_BUMP_N_GRIND */
         gc->cmdTransportInfo.lastBump = gc->cmdTransportInfo.fifoStart;
       } else
-        SET(*gc->cmdTransportInfo.fifoPtr, gc->cmdTransportInfo.fifoJmpHdr[0]);
+        SET_FIFO(*gc->cmdTransportInfo.fifoPtr, gc->cmdTransportInfo.fifoJmpHdr[0]);
     }
 
     P6FENCE;
-    
-    wrapAddr = (FxU32)gc->cmdTransportInfo.fifoPtr;
 
     /* Update roomXXX fields for the actual wrap */
     gc->cmdTransportInfo.roomToReadPtr -= gc->cmdTransportInfo.roomToEnd;
@@ -786,6 +886,10 @@ _FifoMakeRoom(const FxI32 blockSize, const char* fName, const int fLine)
 
     /* Reset fifo ptr to start */ 
     gc->cmdTransportInfo.fifoPtr = gc->cmdTransportInfo.fifoStart;
+
+    /*  We havn't really fenced here, but we set the lastFence for */
+    /*  later calculations  */  
+    gc->cmdTransportInfo.lastFence = gc->cmdTransportInfo.fifoStart;
 
 #if GLIDE_USE_DEBUG_FIFO
     {
@@ -826,6 +930,22 @@ _FifoMakeRoom(const FxI32 blockSize, const char* fName, const int fLine)
   grBufferNumPending();
   
   FIFO_ASSERT();
+  } else {
+      /*
+      ** reset the function pointers when the context is gone
+      */ 
+#if GLIDE_DISPATCH_SETUP
+      GrTriSetupProcArchVector* 
+        curTriProcs = _GlideRoot.curTriProcs;
+      
+      _GlideRoot.curTriProcs        = _GlideRoot.nullTriProcs;
+      _GlideRoot.nullTriProcs        = curTriProcs;
+#endif /* GLIDE_DISPATCH_SETUP */
+      
+      gc->archDispatchProcs.texDownloadProcs  = _GlideRoot.nullTexProcs;
+      //gc->archDispatchProcs.triSetupProc = CUR_TRI_PROC(FXFALSE, (gc->state.cull_mode != GR_CULL_DISABLE));
+    }
+  //}
   GR_TRACE_EXIT(FN_NAME);
 #undef FN_NAME
 }
@@ -843,28 +963,88 @@ FxU32
 _grHwFifoPtr(FxBool ignored)
 {
   FxU32 rVal;
-#if 1
+
+  FxU32 status, readPtrL1, readPtrL2;
+  FxU32 chip ; /* AJB SLI MAYHEM */
+  GR_DCL_GC;
+
+  FXUNUSED(ignored);
+
+  if (0 && gc->chipCount > 1) {
+    /*
+      do {
+        readPtrL1 = GET(gc->cRegs->cmdFifo0.readPtrL);
+        for (chip = 0 ;
+             chip < gc->chipCount - 1 ;
+             chip++)
+        readPtrL1 = ((readPtrL1 > gc->slaveCRegs[chip]->cmdFifo0.readPtrL)
+                     ? readPtrL1 : gc->slaveCRegs[chip]->cmdFifo0.readPtrL) ;
+#if __POWERPC__      
+        status = GET(gc->ioRegs->status);
+#else      
+        status = _grSstStatus();
+#endif      
+        readPtrL2 = GET(gc->cRegs->cmdFifo0.readPtrL);
+        for (chip = 0 ;
+             chip < gc->chipCount - 1 ;
+             chip++)
+        readPtrL2 = ((readPtrL2 < gc->slaveCRegs[chip]->cmdFifo0.readPtrL)
+                     ? readPtrL2 : gc->slaveCRegs[chip]->cmdFifo0.readPtrL) ;
+      } while (readPtrL1 != readPtrL2);
+     */
+    
+    readPtrL2 = GET(gc->cRegs->cmdFifo0.readPtrL);
+#if __POWERPC__      
+    status = GET(gc->ioRegs->status);
+#else      
+    status = grSstStatus();
+#endif      
+    for (chip = 0 ;
+         chip < gc->chipCount - 1 ;
+         chip++)
+      readPtrL2 = ((readPtrL2 < gc->slaveCRegs[chip]->cmdFifo0.readPtrL)
+                   ? readPtrL2 : gc->slaveCRegs[chip]->cmdFifo0.readPtrL) ;
+  } else {
+    do {
+      readPtrL1 = GET(gc->cRegs->cmdFifo0.readPtrL);
+#if __POWERPC__      
+      status = GET(gc->ioRegs->status);
+#else      
+      status = grSstStatus();
+#endif      
+      readPtrL2 = GET(gc->cRegs->cmdFifo0.readPtrL);
+    } while (readPtrL1 != readPtrL2);
+  }
+  rVal = (((FxU32)gc->cmdTransportInfo.fifoStart) + 
+          readPtrL2 - 
+          (FxU32)gc->cmdTransportInfo.fifoOffset);
+  
+  return rVal;
+} /* _grHwFifoPtr */
+
+FxU32
+_grHwFifoPtrSlave(FxU32 slave, FxBool ignored)
+{
+  FxU32 rVal = 0;
+
   FxU32 status, readPtrL1, readPtrL2;
   GR_DCL_GC;
 
   FXUNUSED(ignored);
 
   do {
-    readPtrL1 = GET(gc->cRegs->cmdFifo0.readPtrL);
-    status = GET(gc->ioRegs->status);
-    readPtrL2 = GET(gc->cRegs->cmdFifo0.readPtrL);
-  } while (readPtrL1 != readPtrL2);
-  rVal = ((FxU32)gc->cmdTransportInfo.fifoStart) + readPtrL2 - 
-    (FxU32) gc->cmdTransportInfo.fifoOffset;
-#else 
-  GR_DCL_GC;
-  rVal =
-    (FxU32) gc->cmdTransportInfo.fifoStart +
-    GET(gc->cRegs->cmdFifo0.readPtrL) -
-    gc->cmdTransportInfo.fifoOffset;
-#endif
-  return rVal;
+    readPtrL1 = GET(gc->slaveCRegs[slave-1]->cmdFifo0.readPtrL);
 
+    status = GET(gc->slaveSstRegs[slave-1]->status);
+
+    readPtrL2 = GET(gc->slaveCRegs[slave-1]->cmdFifo0.readPtrL);
+  } while (readPtrL1 != readPtrL2);
+
+  rVal = (((FxU32)gc->cmdTransportInfo.fifoStart) + 
+          readPtrL2 - 
+          (FxU32)gc->cmdTransportInfo.fifoOffset);
+  
+  return rVal;
 } /* _grHwFifoPtr */
 
 #endif /* USE_PACKET_FIFO */
