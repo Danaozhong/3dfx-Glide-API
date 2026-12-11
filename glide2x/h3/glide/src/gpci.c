@@ -380,12 +380,42 @@
 #include <glide.h>
 #include "fxglide.h"
 
+#if (GLIDE_PLATFORM & GLIDE_OS_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
+
 /* Some macros to prevent RSI */
 #define GC      _GlideRoot.GCs[ctx]
 #define SST     _GlideRoot.hwConfig.SSTs[ctx]
 
+#define REGSTR_PATH_3DFXSW              "Software\\3Dfx Interactive\\Voodoo2"
+#define REGSTR_PATH_GLIDE               REGSTR_PATH_3DFXSW"\\Glide"
+
+/* Windows */
+#define SEPARATOR '\\'
+/* UNIX */
+#define SEPARATOR2 '/'
+
 #define kRevisionOffset  0x1000
 
+/* null function procs that will get called when !gc->contextP. */
+static FxI32 FX_CALL
+_trisetup_null(const GrVertex* a, const GrVertex* b, const GrVertex* c)
+{
+  /* Not really accurate, but pretend its been culled for some reason */
+  return 0;
+}
+
+static void FX_CALL
+_grTexDownload_null(struct GrGC_s* gc, const FxU32 tmuBaseAddr,
+                    const FxI32 maxS, const FxI32 minT, const FxI32 maxT,
+                    void* texData)
+{
+  /* Do Nothing */
+}
 
 #if GLIDE_DISPATCH_SETUP
 /* Collection of all of the known procs for a given system */
@@ -409,6 +439,14 @@ static GrTriSetupProc _triSetupProcs[][NUM_TRI_PROC_LISTS][2] =
 #endif /* GLIDE_PACKED_RGB */
   },
 #endif /* GL_AMD3D */
+  /* null arch procs */
+  {
+    { _trisetup_null, _trisetup_null },
+#if GLIDE_PACKED_RGB
+    { _trisetup_null, _trisetup_null },
+    { _trisetup_null, _trisetup_null },
+#endif /* GLIDE_PACKED_RGB */
+  },
 };
 #endif /* GLIDE_DISPATCH_SETUP */
 
@@ -443,15 +481,27 @@ static GrTexDownloadProc _texDownloadProcs[][2][4] =
       _grTexDownload_3DNow_MMX,
       _grTexDownload_3DNow_MMX,
     },
-  }
+  },
 #endif /* GL_AMD3D */
+  /* null arch procs */
+  {
+    {
+      _grTexDownload_null,
+      _grTexDownload_null,
+      _grTexDownload_null,
+      _grTexDownload_null,
+    },
+    {
+      _grTexDownload_null,
+      _grTexDownload_null,
+      _grTexDownload_null,
+      _grTexDownload_null,
+    },
+  }
 };
 
-#if (GLIDE_PLATFORM & GLIDE_OS_WIN32)
-#define WIN32_LEAN_AND_MEAN
-#include <windows.h>
-
-
+#if (GLIDE_PLATFORM & GLIDE_OS_WIN32) && !defined(__DOS__)
+/* No DllMain in DOS: the app must call grGlideShutdown() itself [gtxe] */
 BOOL WINAPI 
 DllMain(HANDLE hInst, ULONG  ul_reason_for_call, LPVOID lpReserved) 
 {
@@ -459,6 +509,13 @@ DllMain(HANDLE hInst, ULONG  ul_reason_for_call, LPVOID lpReserved)
   case DLL_PROCESS_DETACH:
     GDBG_INFO(80, "DllMain: DLL_PROCESS_DETACH\n");
     grGlideShutdown();
+#ifdef GLIDE_INIT_HWC
+    {
+      GR_DCL_GC;
+      hwcUnmapMemory();
+      hwcClearContextData();
+    }
+#endif
     break;
   case DLL_PROCESS_ATTACH:
     GDBG_INFO(80, "DllMain: DLL_PROCESS_ATTACH\n");
@@ -477,30 +534,13 @@ DllMain(HANDLE hInst, ULONG  ul_reason_for_call, LPVOID lpReserved)
   return TRUE;
 
 } /* DllMain */
-
-#define REGSTR_PATH_3DFXSW              "Software\\3Dfx Interactive\\Voodoo2"
-#define REGSTR_PATH_GLIDE               REGSTR_PATH_3DFXSW"\\Glide"
-
-#if !defined(GLIDE_INIT_HAL)
-#ifdef GETENV 
-#undef GETENV
-#endif
-#define GETENV(a) hwcGetenv(a)
-#endif /* !defined(GLIDE_INIT_HAL) */
-
-#endif
-
-/* Windows */
-#define SEPARATOR '\\'
-/* UNIX */
-#define SEPARATOR2 '/'
+#endif /* (GLIDE_PLATFORM & GLIDE_OS_WIN32) && !__DOS__ */
 
 /*
  * parseFilename
  *
  *      Return the file name portion of a filename/path.
  */
-
 char *
 _parseFilename(char *name)
 {
@@ -542,22 +582,115 @@ _grSstDetectResources(void)
 {
   static FxBool calledP = FXFALSE;
   FxBool rv = FXFALSE;
+
   FxU32 ctx;
 
   GDBG_INFO(280, "_grSstDetectResources()\n");
 
   if (!calledP) {
 #if GLIDE_INIT_HAL
-    FxU32 count = HAL_MAX_BOARDS;
+  FxU32 count = HAL_MAX_BOARDS;
+  FxU32 chipCount = 1;
 
-    /* The first time through the init code we need to map 
-     * all of the boards. Future calls can just grab this
-     * info out of the halInfo that we have here.
-     */
+  /* The first time through the init code we need to map 
+   * all of the boards. Future calls can just grab this
+   * info out of the halInfo that we have here.
+   */
     FxU32     device;
-    const HalInfo* halInfo = fxHalInit(0);
+    HalInfo* halInfo = fxHalInit(0);
     if (halInfo == NULL) goto __errExit;
     
+    {
+      /*
+      ** hack alert!!
+      ** by default, there is no device around so we hack the device 
+      ** number in here (copy code from diag).
+      */
+      char* envChipNum = GETENV("FX_GLIDE_NUM_CHIPS");
+      FxBool useMultiFunctionDevices=FXFALSE;
+      FxU32 busNumber, deviceNumber, functionNumber;
+      FxU32 counter;
+
+      if (envChipNum)
+        chipCount = atoi(envChipNum);
+
+      switch(chipCount) {
+      case 4:
+        busNumber      = 3;
+        deviceNumber   = 2;
+        functionNumber = 0;
+        halInfo->boardInfo[2].pciBusNumber = busNumber;
+        halInfo->boardInfo[2].pciDeviceNumber = deviceNumber;
+        halInfo->boardInfo[2].pciFunctionNumber = functionNumber; 
+        halInfo->boardInfo[2].deviceNumber = busNumber * 32 + deviceNumber;
+
+        busNumber      = 3;
+        deviceNumber   = 2;
+        functionNumber = 1;
+        halInfo->boardInfo[3].pciBusNumber = busNumber;
+        halInfo->boardInfo[3].pciDeviceNumber = deviceNumber;
+        halInfo->boardInfo[3].pciFunctionNumber = functionNumber; 
+        halInfo->boardInfo[3].deviceNumber = busNumber * 32 + deviceNumber;
+
+      case 2:
+        busNumber      = 2;
+        deviceNumber   = 1;
+        functionNumber = 1;
+        halInfo->boardInfo[1].pciBusNumber = busNumber;
+        halInfo->boardInfo[1].pciDeviceNumber = deviceNumber;
+        halInfo->boardInfo[1].pciFunctionNumber = functionNumber; 
+        halInfo->boardInfo[1].deviceNumber = busNumber * 32 + deviceNumber;
+
+        useMultiFunctionDevices=FXTRUE;
+      case 1:
+      default:
+        busNumber      = 2;
+        deviceNumber   = 1;
+        functionNumber = 0;
+        halInfo->boardInfo[0].pciBusNumber = busNumber;
+        halInfo->boardInfo[0].pciDeviceNumber = deviceNumber;
+        halInfo->boardInfo[0].pciFunctionNumber = functionNumber; 
+        halInfo->boardInfo[0].deviceNumber = busNumber * 32 + deviceNumber;
+        break;
+      }
+      /* Initialize the csim boards/chips */
+      for(counter=0; counter<chipCount; counter++) {
+        halInfo->boardInfo[counter].sstCSIM = csimInit(counter);      
+        if(useMultiFunctionDevices)
+          csimMakeMultiFunctionDevice(halInfo->boardInfo[counter].sstCSIM);
+        CSIM_PRIVATE(halInfo->boardInfo[counter].sstCSIM)->environment.chipCount = chipCount;
+        CSIM_PRIVATE(halInfo->boardInfo[counter].sstCSIM)->environment.sliBandHeight 
+          = _GlideRoot.environment.sliBandHeight;
+        
+      }
+    }
+    
+#if (GLIDE_PLATFORM & GLIDE_SST_SIM)
+    /* The simulator can support any number of boards through
+     * successive calls to fxHalMapBoard.
+     */
+    {
+      const char* envBoardNum = GETENV("FX_SIM_BOARDS");
+      FxU32 temp;
+        
+      count = (((envBoardNum != NULL) && (sscanf(envBoardNum, "%ld", &temp) == 1)) 
+               ? temp
+               : 1);
+      if (count > HAL_MAX_BOARDS) {
+        GDBG_INFO(0, "Error: FX_SIM_BOARDS(%ld) > %d. Using %d.\n",
+                  count, HAL_MAX_BOARDS, HAL_MAX_BOARDS);
+        count = HAL_MAX_BOARDS;
+      }
+      count *= chipCount;
+    }
+#endif /* (GLIDE_PLATFORM & GLIDE_SST_SIM) */
+
+
+    for(ctx = device = 0; device < count; device++) {
+      SstRegs* devRegs;
+      devRegs = fxHalMapBoard(device);
+    }
+
     for(ctx = device = 0; device < count; device++) {
       /* See RSI-prevention macros for usage of [ctx] */
       const FxDeviceInfo* curDev = NULL;
@@ -565,92 +698,97 @@ _grSstDetectResources(void)
       SstRegs* devRegs;
 
       devRegs = fxHalMapBoard(device);
+      if ((device % chipCount) == 0)
+        GC.is_master = FXTRUE;
+      else
+        GC.is_master = FXFALSE;
+
+      GC.chipCount  = chipCount;
+      GC.sliBandHeight = _GlideRoot.environment.sliBandHeight;
+
       curDev = halInfo->boardInfo + device;
+
+      GC.halInfo = halInfo;
 
       if (devRegs != NULL) {
         FxU32 tmuMem = 0x00;
 
-        SST.type = GR_SSTTYPE_VOODOO;
+        SST.type = GR_SSTTYPE_Banshee;
 
         if (!fxHalInitRegisters(curDev->virtAddr[0])) goto __errRegFailure;
           
+#if USE_PACKET_FIFO && GLIDE_DEBUG && HAL_CSIM
+        if ((halInfo->csim == 1) && (GETENV("FX_FIFO_DIRECT_EXEC") != NULL)) {
+          //            halInfo->csim = -1;
+          GDBG_INFO(80, "Turning on direct fifo execution\n");
+        }
+#endif /* USE_PACKET_FIFO && GLIDE_DEBUG && HAL_CSIM */
+
 #ifdef DIRECT_IO
-        GC.sstRegs =
-          (SstRegs *) (curDev->physAddr[0] + 0x200000);
+        GC.sstRegs = (SstRegs *) (curDev->physAddr[0] + 0x200000);
         GC.ioRegs = (SstIORegs *) (curDev->physAddr[0]);
         GC.cRegs = (SstCRegs *) (curDev->physAddr[0] + 0x80000);
         GC.rawLfb = (FxU32 *) curDev->physAddr[1];
-#endif
+#endif /* DIRECT_IO */
 
         /* This device is ready to go. */
         regInitP = FXTRUE;
 
-        GC.reg_ptr   = (FxU32*)devRegs;
-
-#ifdef HAL_HW
         /* Set up pointers to the various address spaces within the hw */
         GC.base_ptr  = (FxU32*)SST_BASE_ADDRESS(curDev->physAddr[0]);
+        GC.reg_ptr   = (FxU32*)devRegs;
         GC.lfb_ptr   = (FxU32*)SST_LFB_ADDRESS(curDev->physAddr[0]);
         GC.tex_ptr   = (FxU32*)SST_TEX_ADDRESS(curDev->physAddr[0]);
-#endif        
-
+        
+        GC.sstRegs = devRegs;
+        GC.ioRegs = (SstIORegs *) SST_IO_ADDRESS(devRegs);
+        GC.cRegs = (SstCRegs *) SST_CMDAGP_ADDRESS(devRegs);
+        GC.gRegs = (SstGRegs *) SST_GUI_ADDRESS(devRegs);
+#define SST_RAW_LFB_ADDRESS(sst)    (SST_RAW_LFB_OFFSET+SST_BASE_ADDRESS(sst))
+        GC.rawLfb = (FxU32 *) SST_RAW_LFB_ADDRESS(devRegs);
+        /* GC.rawLfb = (FxU32 *) SST_LFB_ADDRESS(devRegs); */
+#ifdef FX_GLIDE_NAPALM
+        /* force the deviceID to 7 for code development */
+        {
+          static hwcBoardInfo tmpbInfo;
+          GC.bInfo = &tmpbInfo;
+          GC.bInfo->pciInfo.deviceID = SST_DEVICE_ID_AP_OEM ;
+        }
+#endif
 
         /* Video parameters */
         GC.grSstRez     = GR_RESOLUTION_NONE;
         GC.grSstRefresh = curDev->fbiVideoRefresh;
 
-        GC.scanline_interleaved = FXFALSE;
-        
         /* Chip configuration */
         GC.num_tmu              = curDev->numberTmus;
         GC.fbuf_size            = curDev->fbiMemSize;
         
         _GlideRoot.hwConfig.num_sst++;
+        SST.sstBoard.SST96Config.fbRam    = curDev->fbiMemSize;
+        SST.sstBoard.SST96Config.nTexelfx = curDev->numberTmus;
 
-        /* We claim that we are an sst1 for the sake of Avenger */
         {
           const FxU32 curTmuMemSize = 0x2;
               
-#if 0
-          SST.sstBoard.VoodooConfig.fbRam = 2;
-#else
-          SST.sstBoard.VoodooConfig.fbRam = 16;
-#endif
-
-          /* Banshee's ID is 0x1000. Always check that it's at least 0x1000
-           * for Banshee card. 
-           */
-#if 0
-          /* H4 Note: need to setup 2nd tmu configuration */
-          SST.sstBoard.VoodooConfig.fbiRev = 2 + 0x1000;
-          SST.sstBoard.VoodooConfig.nTexelfx = 1;
-
-          SST.sstBoard.VoodooConfig.tmuConfig[0].tmuRev = (2 + kRevisionOffset);
+          SST.sstBoard.SST96Config.tmuConfig.tmuRev = (2 + kRevisionOffset);
               
-          SST.sstBoard.VoodooConfig.tmuConfig[0].tmuRam = curTmuMemSize;
-#else
-          SST.sstBoard.VoodooConfig.fbiRev = curDev->fbiRevision;
-          SST.sstBoard.VoodooConfig.nTexelfx = GC.num_tmu;
-          SST.sstBoard.VoodooConfig.tmuConfig[0].tmuRev = curDev->tmuRevision;
-          SST.sstBoard.VoodooConfig.tmuConfig[0].tmuRam = curTmuMemSize;
-          SST.sstBoard.VoodooConfig.tmuConfig[1].tmuRev = curDev->tmuRevision;
-              
-          SST.sstBoard.VoodooConfig.tmuConfig[1].tmuRam = curTmuMemSize;
-#endif
+          SST.sstBoard.SST96Config.tmuConfig.tmuRam = curTmuMemSize;
           tmuMem += curTmuMemSize;
 
           /* Clear the tmu state */
           memset(&GC.tmu_state[0], 0, sizeof(GC.tmu_state[0]));       
-          GC.tmu_state[0].total_mem    = (curTmuMemSize << 20);              
+          GC.tmu_state[0].total_mem = (curTmuMemSize << 20);
+              
           GC.tmu_state[0].ncc_mmids[0] = 
-          GC.tmu_state[0].ncc_mmids[1] = GR_NULL_MIPMAP_HANDLE;
+            GC.tmu_state[0].ncc_mmids[1] = GR_NULL_MIPMAP_HANDLE;
         }
           
         rv = FXTRUE;
         ctx++;
       }
 
-  __errRegFailure:
+      __errRegFailure:
       /* Either this is not the hw we're expecting, or we could not
        * init/map the board for some reason. Either way try to cleanup.  
        */
@@ -666,26 +804,56 @@ _grSstDetectResources(void)
       *bInfo;
     hwcInfo
       *hInfo;                   /* Info about all the relavent boards */
+    int tmu;
+    char* envChipNum;
+    FxU32 chipCount = 1;
 
-    if ((hInfo = hwcInit(0x121a, 0x5)) == NULL) {    /* Voodoo3 */
-      if ((hInfo = hwcInit(0x121a, 0x3)) == NULL) {  /* Banshee */
-         goto __errExit; 
-      }
+#if defined(__DOS__)
+    /* DOS: there is no registry/monitor enumeration, so probe all known
+     * 3dfx device IDs (3=Banshee/Voodoo3 ... 6..15=Napalm, e.g. 9=Voodoo5) */
+    {
+      FxU32 dosDevID;
+
+      hInfo = NULL;
+      for (dosDevID = 3; dosDevID <= 15 && hInfo == NULL; dosDevID++)
+        hInfo = hwcInit(0x121a, dosDevID);
+      if (hInfo == NULL)
+        goto __errExit;
     }
+#elif !defined(DRI_BUILD)
+    if ((hInfo = hwcInit(0x121a, 0x3)) == NULL)
+      goto __errExit; 
+#else	/* defined(DRI_BUILD) */
+    if ((hInfo = hwcInit(0x121a, 0x9)) == NULL)
+      goto __errExit; 
+#endif	/* defined(DRI_BUILD) */
 
-
-    if (_GlideRoot.environment.emulRush){
-      GDBG_INFO(80,"Emulating rush\n");
-    }
-    
     /* Iterate through boards found */
     for (ctx = 0; ctx < hInfo->nBoards; ctx++) {
+      
       bInfo = &hInfo->boardInfo[ctx];
 
       GC.bInfo = bInfo;
 
+      /*
+      ** hack alert!!
+      ** the chipCount should come from the minivdd
+      ** KoolSmoky - chipCount should be after hwcInit(0x....) because
+      ** it calls GETENV.
+      */
+      envChipNum = GETENV("FX_GLIDE_NUM_CHIPS", GC.bInfo->RegPath);
+      
+      if (envChipNum)
+        chipCount = atoi(envChipNum);
 
-      GDBG_INFO(80, "Board %d, devRev: %d\n", ctx,bInfo->devRev);
+      if (bInfo->pciInfo.deviceID == SST_DEVICE_ID_H3)
+        SST.type = GR_SSTTYPE_Banshee;
+#ifdef FX_GLIDE_NAPALM
+      else if (IS_NAPALM(bInfo->pciInfo.deviceID))
+        SST.type = GR_SSTTYPE_Voodoo4;
+#endif
+      else 
+        SST.type = GR_SSTTYPE_Voodoo3;
 
       if (!hwcMapBoard(bInfo, HWC_BASE_ADDR_MASK)) {
         GrErrorCallback(hwcGetErrorString(), FXTRUE);
@@ -694,29 +862,53 @@ _grSstDetectResources(void)
       if (!hwcInitRegisters(bInfo)) {
         GrErrorCallback(hwcGetErrorString(), FXTRUE);
       }
-      
-      /* NB: We cannot fail to map this board after this point */
-      GC.hwInitP = FXTRUE;
 
+      /* NB: We cannot fail to map this board after this point */
+      //GC.hwInitP = FXTRUE;
+
+      _GlideRoot.hwConfig.num_sst++;
+
+      GC.base_ptr = (FxU32 *) bInfo->regInfo.sstBase;
       GC.sstRegs = (SstRegs *) bInfo->regInfo.sstBase;
       GC.ioRegs = (SstIORegs *) bInfo->regInfo.ioMemBase;
       GC.cRegs = (SstCRegs *) bInfo->regInfo.cmdAGPBase;
       GC.lfb_ptr = (FxU32 *) bInfo->regInfo.lfbBase;
       GC.rawLfb = (FxU32 *) bInfo->regInfo.rawLfbBase;
-      GC.tex_ptr = (FxU32*)SST_TEX_ADDRESS(bInfo->regInfo.sstBase);
+
+      GC.chipCount  = bInfo->pciInfo.numChips;
+      /* KCD: This can't be done here, since the environment variables
+              may not have been set up yet! */
+      /* GC.sliBandHeight = _GlideRoot.environment.sliBandHeight; */
+
+#ifdef FX_GLIDE_NAPALM
+      /* AJB- Point at slave chip regs
+      */ 
+      {
+        FxU32 chip ;
+
+        if (GC.chipCount)
+          for (chip = 0 ;
+               chip < GC.chipCount - 1 ;
+               chip++)
+          {
+            GC.slaveSstRegs[chip] = (SstRegs  *)bInfo->regInfo.slaveSstBase[chip] ;
+            GC.slaveCRegs[chip] =   (SstCRegs *)bInfo->regInfo.slaveCmdBase[chip] ;
+          }
+      }
+#endif
 
       /* Video Parameters */
       GC.grSstRez = GR_RESOLUTION_NONE;
       GC.grSstRefresh = 0L;
 
-      GC.scanline_interleaved = FXFALSE;
-
+      /* This is a uma device */
       switch (hInfo->boardInfo[ctx].pciInfo.deviceID) {
-      case 3: /* Banshee */
+      case SST_DEVICE_ID_H3: /* Banshee */
         GC.num_tmu = 1;
         GC.fbuf_size = (bInfo->h3Mem - 2);
         break;
-      case 4: /* Avenger low speed */
+      case SST_DEVICE_ID_H4: /* Avenger low speed */
+      case SST_DEVICE_ID_H4_OEM: /* Avenger high speed */
         /*
         ** For 8M board, we may only use one tmu for higher resolution.
         ** Need to re-visit the issue. 11/5/98
@@ -724,21 +916,27 @@ _grSstDetectResources(void)
         GC.num_tmu = 2;
         GC.fbuf_size = (bInfo->h3Mem - 4);
         break;
-      case 5: /* Avenger high speed */
-        GC.num_tmu = 2;
-        GC.fbuf_size = (bInfo->h3Mem - 4);
-        break;
       default:
-        GC.num_tmu = 1;
-        GC.fbuf_size = (bInfo->h3Mem - 2);
+        /* KoolSmoky - This is NAPALM.
+        */
+        if ((hInfo->boardInfo[ctx].pciInfo.deviceID >= SST_DEVICE_ID_L_AP) &&
+            (hInfo->boardInfo[ctx].pciInfo.deviceID <= SST_DEVICE_ID_H_AP)) {
+          GC.num_tmu = 2;
+          GC.fbuf_size = (bInfo->h3Mem - 4);
+        } else {
+          GC.num_tmu = 1;
+          GC.fbuf_size = (bInfo->h3Mem - 2);
+        }
         break;
       }
+      
       if (bInfo->h3Mem == 4) {
         GC.num_tmu = 1;
         GC.fbuf_size = (bInfo->h3Mem - 2);
       }
-      if (GETENV("FX_GLIDE_NUM_TMU")) {
-        int num_tmu = atoi(GETENV("FX_GLIDE_NUM_TMU"));
+      
+      if (GETENV("FX_GLIDE_NUM_TMU", GC.bInfo->RegPath)) {
+        int num_tmu = atoi(GETENV("FX_GLIDE_NUM_TMU", GC.bInfo->RegPath));
         switch (num_tmu) {
         case 1:
           GC.num_tmu = 1;
@@ -750,23 +948,32 @@ _grSstDetectResources(void)
           break;
         }         
       }
+      
+      //GC.state.grEnableArgs.combine_ext_mode = GR_MODE_DISABLE;
 
-      _GlideRoot.hwConfig.num_sst++;
+      /* KoolSmoky - UMA for the TMUs */
+      _GlideRoot.environment.enUma = FXFALSE;
+      if( GETENV("FX_GLIDE_TEXTURE_UMA", GC.bInfo->RegPath) ) {
+        if( atoi(GETENV("FX_GLIDE_TEXTURE_UMA", GC.bInfo->RegPath)) == 1 ) {
+          _GlideRoot.environment.enUma = FXTRUE;
+        } else {
+          _GlideRoot.environment.enUma = FXFALSE;
+        }
+      }
 
       {
-        /* Default to the minimum texture memory taht we will
+        int tmu;
+        
+        /* Default to the minimum texture memory that we will
          * advertise for any screen resolution.  
          */
-        const FxU32 curTmuMemSize = 0x2;
-        int tmu;
-
         if (_GlideRoot.environment.emulRush) {
           SST.type = GR_SSTTYPE_SST96;
           SST.sstBoard.SST96Config.fbRam =  GC.fbuf_size;
-
+          
           SST.sstBoard.SST96Config.nTexelfx = GC.num_tmu;
           SST.sstBoard.SST96Config.tmuConfig.tmuRev = (2 + kRevisionOffset);
-          SST.sstBoard.SST96Config.tmuConfig.tmuRam = curTmuMemSize;
+          SST.sstBoard.SST96Config.tmuConfig.tmuRam = 0x2;
         } else {
           /* Banshee's ID is 0x1000. Always check that it's at least
            * 0x1000 for Banshee card.  
@@ -774,46 +981,44 @@ _grSstDetectResources(void)
           SST.type = GR_SSTTYPE_VOODOO;
           SST.sstBoard.VoodooConfig.fbRam = GC.fbuf_size;
           SST.sstBoard.VoodooConfig.fbiRev = 2 + 0x1000;
-          SST.sstBoard.VoodooConfig.sliDetect = FXFALSE;
-
+          SST.sstBoard.VoodooConfig.sliDetect = GC.sliCount;//FXFALSE;
+          
           SST.sstBoard.VoodooConfig.nTexelfx = GC.num_tmu;
           for (tmu = 0; tmu < GC.num_tmu; tmu++) {
             SST.sstBoard.VoodooConfig.tmuConfig[tmu].tmuRev = (2 + kRevisionOffset);
-            SST.sstBoard.VoodooConfig.tmuConfig[tmu].tmuRam = curTmuMemSize;
+            SST.sstBoard.VoodooConfig.tmuConfig[tmu].tmuRam = 0x2;
           }
         }
 
-        /* Clear the tmu state */
-        for (tmu = 0; tmu < GC.num_tmu; tmu++) {
-          memset(&GC.tmu_state[tmu], 0, sizeof(GC.tmu_state[tmu]));       
-          GC.tmu_state[tmu].total_mem    = (curTmuMemSize << 20);              
-          GC.tmu_state[tmu].ncc_mmids[0] =
-            GC.tmu_state[tmu].ncc_mmids[1] = GR_NULL_MIPMAP_HANDLE;
+        if (hInfo->boardInfo[ctx].pciInfo.deviceID > SST_DEVICE_ID_H3) {
+          if (_GlideRoot.environment.emulRush) {
+            SST.sstBoard.SST96Config.tmuConfig.tmuRev |= 0x10000;
+          } else {
+            SST.sstBoard.VoodooConfig.fbiRev |= 0x10000;
+            SST.sstBoard.VoodooConfig.tmuConfig[0].tmuRev |= 0x10000;
+            SST.sstBoard.VoodooConfig.tmuConfig[1].tmuRev |= 0x10000;
+          }
         }
+        
       }
-      if (hInfo->boardInfo[ctx].pciInfo.deviceID > 3) {
-	if (_GlideRoot.environment.emulRush) {
-	  SST.sstBoard.SST96Config.tmuConfig.tmuRev |= 0x10000;
-	}
-	else {
-	  SST.sstBoard.VoodooConfig.fbiRev |= 0x10000;
-	  SST.sstBoard.VoodooConfig.tmuConfig[0].tmuRev |= 0x10000;
-	  SST.sstBoard.VoodooConfig.tmuConfig[1].tmuRev |= 0x10000;
-	}
+      
+      /* Clear the tmu state */
+      for (tmu = 0; tmu < GC.num_tmu; tmu++) {
+        memset(&GC.tmu_state[0], 0, sizeof(GC.tmu_state[0]));       
+        GC.tmu_state[0].total_mem = (0x2 << 20);
+        GC.tmu_state[0].ncc_mmids[0] = GC.tmu_state[0].ncc_mmids[1] = GR_NULL_MIPMAP_HANDLE;
       }
 
     } /* iterate through boards found */
 #endif
-  }
+  } 
 
   /* Did we previously find boards? */
   rv = (_GlideRoot.hwConfig.num_sst != 0);
-
   calledP = FXTRUE;
 
   goto __errExit; /* Keep warnings happy */
-__errExit:
-  ;
+ __errExit:
   return rv;
 } /* _grSstDetectResources */
 
@@ -859,177 +1064,669 @@ FxU32 p6FenceVar;
 #endif
 
 void
-_GlideInitEnvironment(void)
+_GlideInitEnvironment(int which)
 {
 #define FN_NAME "_GlideInitEnvironment"
-  int i;
-    const char* envStr;
-#if GLIDE_PLATFORM & GLIDE_OS_WIN32
+  /* int i; */
+  FxU32 ditherMode;
+  const char* envStr;
+  FxU32 ctx = which;
+  double pi = 3.1415926535;
+  const char* envStr2;
+
+#if (GLIDE_PLATFORM & GLIDE_OS_WIN32)
   OSVERSIONINFO ovi;
 #endif
-  
 
-  if (_GlideRoot.initialized)          /* only execute once */
+  if (_GlideRoot.initialized) /* only execute once */
     return;
+  
   GDBG_INIT();                          /* init the GDEBUG libraray */
   GDBG_INFO(80,"%s()\n", FN_NAME);
   GDBG_INFO(0,"GLIDE DEBUG LIBRARY\n"); /* unconditional display */
 
-  if (_GlideRoot.initialized)           /* only execute once */
-    return;
   
-#if GLIDE_PLATFORM & GLIDE_OS_WIN32
+#if (GLIDE_PLATFORM & GLIDE_OS_WIN32)
+
   ovi.dwOSVersionInfoSize = sizeof ( ovi );
   GetVersionEx ( &ovi );
   if (ovi.dwPlatformId == VER_PLATFORM_WIN32_NT)
     _GlideRoot.OSWin95 = 0;
   else
     _GlideRoot.OSWin95 = 1;
-#endif
-
   GDBG_INFO(80, "%s:  OS = %s\n", FN_NAME, _GlideRoot.OSWin95 ? "W9X" : "WNT");
 
 #if defined(FX_DLL_ENABLE) && (GLIDE_PLATFORM & GLIDE_OS_WIN32)
-    { /* GMT: display the DLL pathname for sanity checking */
-        char buf[132] = "failed";
-        GetModuleFileName(GetModuleHandle("glide3x.dll"), buf, sizeof(buf));
-        GDBG_INFO(0,"DLL path: %s\n",buf);
-    }
+  { /* GMT: display the DLL pathname for sanity checking */
+    char buf[132] = "failed";
+    GetModuleFileName(GetModuleHandle("glide2x.dll"), buf, sizeof(buf));
+    GDBG_INFO(0,"DLL path: %s\n",buf);
+  }
 #endif
-
-    /* Check for user environment tweaks */
-#define GLIDE_GETENV(__envVar, __defVal) \
-    (((envStr = GETENV(__envVar)) == NULL) ? (__defVal) : atol(envStr));
-#define GLIDE_FGETENV(__envVar, __defVal) \
-    (((envStr = GETENV(__envVar)) == NULL) ? (__defVal) : (float) atof(envStr));
-
-    _GlideRoot.environment.triBoundsCheck =
-      (GETENV("FX_GLIDE_BOUNDS_CHECK") != NULL);
-  GDBG_INFO(80,"\ttriBoundsCheck: %d\n",
-            _GlideRoot.environment.triBoundsCheck); 
+#endif
   
+  /* Check for user environment tweaks */
+#define GLIDE_GETENV(__envVar, __regPath, __defVal) \
+  (((envStr = GETENV(__envVar, __regPath)) == NULL) ? (__defVal) : atol(envStr))
+#define GLIDE_FGETENV(__envVar, __regPath, __defVal) \
+  (((envStr = GETENV(__envVar, __regPath)) == NULL) ? (__defVal) : (float) atof(envStr))
+#define GLIDE_34GETENV(__envVar, __regPath, __defVal) \
+  (((signed char)(atof(((envStr = GETENV(__envVar, __regPath)) == NULL) ? (__defVal) : (envStr))*16.0f)+8)&0x7f)
+#define GLIDE_34GETENV_X(__envVar_x, __envVar_y, __regPath, __defVal_x, __defVal_y) \
+  (signed char)((((atof(((envStr = GETENV(__envVar_x, __regPath)) == NULL) ? __defVal_x : envStr) * cos(_GlideRoot.environment.aaGridRotation*pi/180)) \
+  - (atof(((envStr2 = GETENV(__envVar_y, __regPath)) == NULL) ? __defVal_y : envStr2) * sin(_GlideRoot.environment.aaGridRotation*pi/180)) \
+  ) * _GlideRoot.environment.aaJitterDisp + _GlideRoot.environment.aaPixelOffset)*16.0f)&0x7f
+#define GLIDE_34GETENV_Y(__envVar_x, __envVar_y, __regPath, __defVal_x, __defVal_y) \
+  (signed char)((((atof(((envStr = GETENV(__envVar_x, __regPath)) == NULL) ? __defVal_x : envStr) * sin(_GlideRoot.environment.aaGridRotation*pi/180)) \
+  + (atof(((envStr2 = GETENV(__envVar_y, __regPath)) == NULL) ? __defVal_y : envStr2) * cos(_GlideRoot.environment.aaGridRotation*pi/180)) \
+  ) * _GlideRoot.environment.aaJitterDisp + _GlideRoot.environment.aaPixelOffset)*16.0f)&0x7f
+  
+  
+//#ifdef GLIDE_TEST_TEXTURE_ALIGNMENT
+//  SST_TEXTURE_ALIGN = GLIDE_GETENV("FX_GLIDE_TEX_ALIGN", GC.bInfo->RegPath, 0x10UL);
+//#endif
+  _GlideRoot.environment.triBoundsCheck    = GETENV("FX_GLIDE_BOUNDS_CHECK", GC.bInfo->RegPath) != NULL;
+  GDBG_INFO(80,"    triBoundsCheck: %d\n",_GlideRoot.environment.triBoundsCheck);
 #ifdef GLIDE_SPLASH
-  _GlideRoot.environment.noSplash =
-    (GETENV("FX_GLIDE_NO_SPLASH") != NULL);
+  _GlideRoot.environment.noSplash          = GETENV("FX_GLIDE_NO_SPLASH", GC.bInfo->RegPath) != NULL;
 #else
-  _GlideRoot.environment.noSplash = 1;
+  _GlideRoot.environment.noSplash          = 1;
 #endif
-  GDBG_INFO(80,"\tnoSplash: %d\n",_GlideRoot.environment.noSplash);
-  
-#ifdef GLIDE_PLUG
-  _GlideRoot.environment.shamelessPlug =
-    (GETENV("FX_GLIDE_SHAMELESS_PLUG") != NULL);
-#else
-  _GlideRoot.environment.shamelessPlug = 0;
-#endif
-  GDBG_INFO(80,"\tshamelessPlug: %d\n",
-            _GlideRoot.environment.shamelessPlug); 
-  
-  _GlideRoot.environment.ignoreReopen = 
-    (GETENV("FX_GLIDE_IGNORE_REOPEN") != NULL);
-  GDBG_INFO(80,"\tignoreReopen: %d\n", _GlideRoot.environment.ignoreReopen);
-  
-  _GlideRoot.environment.disableDitherSub =
-    (GETENV("FX_GLIDE_NO_DITHER_SUB") != NULL);
-  GDBG_INFO(80,"\tdisableDitherSub: %d\n",
-            _GlideRoot.environment.disableDitherSub); 
-  
-  _GlideRoot.environment.texLodDither =
-    ((GETENV("FX_GLIDE_LOD_DITHER") == NULL) ? 0x00UL : SST_TLODDITHER);
-  GDBG_INFO(80,"\ttexLodDither: %d\n",_GlideRoot.environment.texLodDither);
-  
-  _GlideRoot.environment.nColorBuffer =
-    GLIDE_GETENV("FX_GLIDE_ALLOC_COLOR", -1L);
-  GDBG_INFO(80,"\tnColorBuffer: %d\n",_GlideRoot.environment.nColorBuffer);
-  
-  _GlideRoot.environment.tmuMemory =
-    GLIDE_GETENV("FX_GLIDE_TMU_MEMSIZE", -1L);
-  GDBG_INFO(80,"\ttmuMemory: %d\n",_GlideRoot.environment.tmuMemory);
-  
-  _GlideRoot.environment.nAuxBuffer =
-    GLIDE_GETENV("FX_GLIDE_ALLOC_AUX", -1L);    
-  GDBG_INFO(80,"\tnAuxBuffer: %d\n",_GlideRoot.environment.nAuxBuffer);
-  
-  _GlideRoot.environment.swFifoLWM =
-    GLIDE_GETENV("FX_GLIDE_LWM", -1L);
-  GDBG_INFO(80,"\tswFifoLWM: %d\n",_GlideRoot.environment.swFifoLWM);
-  
-  _GlideRoot.environment.swapInterval =
-    GLIDE_GETENV("FX_GLIDE_SWAPINTERVAL", -1L);
-  GDBG_INFO(80,"\tswapInterval: %d\n",_GlideRoot.environment.swapInterval);
-  
-  _GlideRoot.environment.snapshot = GLIDE_GETENV("FX_SNAPSHOT", -1L);
-  GDBG_INFO(80,"\tsnapshot: %d\n",_GlideRoot.environment.snapshot);
-  
-  _GlideRoot.environment.gammaR = GLIDE_FGETENV("SSTH3_RGAMMA", -1.f);
-  _GlideRoot.environment.gammaG = GLIDE_FGETENV("SSTH3_GGAMMA", -1.f);
-  _GlideRoot.environment.gammaB = GLIDE_FGETENV("SSTH3_BGAMMA", -1.f);
 
-  _GlideRoot.environment.enUma = 0;
+  GDBG_INFO(80,"          noSplash: %d\n",_GlideRoot.environment.noSplash);
+  _GlideRoot.environment.shamelessPlug     = GETENV("FX_GLIDE_SHAMELESS_PLUG", GC.bInfo->RegPath) != NULL;
+  GDBG_INFO(80,"     shamelessPlug: %d\n",_GlideRoot.environment.shamelessPlug);
+  _GlideRoot.environment.ignoreReopen      = GETENV("FX_GLIDE_IGNORE_REOPEN", GC.bInfo->RegPath) != NULL;
+  GDBG_INFO(80,"      ignoreReopen: %d\n",_GlideRoot.environment.ignoreReopen);
+  _GlideRoot.environment.disableDitherSub  = GETENV("FX_GLIDE_NO_DITHER_SUB", GC.bInfo->RegPath) != NULL; 
+  GDBG_INFO(80,"  disableDitherSub: %d\n",_GlideRoot.environment.disableDitherSub);
+  //_GlideRoot.environment.fifoSize          = GETENV("FX_GLIDE_FIFO_SIZE", GC.bInfo->RegPath) != NULL;
+  //GDBG_INFO(80,"          fifoSize: %d\n",_GlideRoot.environment.fifoSize);
+  //_GlideRoot.environment.noHW              = GETENV("FX_GLIDE_NO_HW", GC.bInfo->RegPath) != NULL;
+  //GDBG_INFO(80,"              noHW: %d\n",_GlideRoot.environment.noHW);
+  _GlideRoot.environment.aaPixelOffset     = GLIDE_FGETENV("FX_GLIDE_AA_PIXELCENTER", GC.bInfo->RegPath, 0.0f); /* default 0.0 for glide2x */
+  GDBG_INFO(80,"     aaPixelOffset: %f\n",_GlideRoot.environment.aaPixelOffset);
+  //_GlideRoot.environment.aaJitterDisp      = GLIDE_FGETENV("FX_GLIDE_AA_JITTERDISP", GC.bInfo->RegPath, 18.0f); /* original value 16.0f */
+  //GDBG_INFO(80,"      aaJitterDisp: %f\n",_GlideRoot.environment.aaJitterDisp);
+  //_GlideRoot.environment.aaGridRotation    = GLIDE_FGETENV("FX_GLIDE_AA_GRIDROTATION", GC.bInfo->RegPath, 27.0f); /* original values 2xaa=45deg 4xaa,8xaa=27deg */
+  //GDBG_INFO(80,"    aaGridRotation: %f\n",_GlideRoot.environment.aaGridRotation);
+
+  /* set default glide state to not openGL app */
+  /* only if it's not already set to openGL app */
+  /*if(_GlideRoot.environment.is_opengl != FXTRUE)
+    _GlideRoot.environment.is_opengl = FXFALSE;*/
+
+  /* note - glide now uses a string representation for the AA jitter values */
+  /* This is the "old" way of doing two-sample AA, where each chip does two samples. */  
+  _GlideRoot.environment.aaXOffset[1][0]   = GLIDE_34GETENV("FX_GLIDE_AA2_OFFSET_X0", GC.bInfo->RegPath, PRIBUFVTXOFFX_2SMPL_DEF);
+  _GlideRoot.environment.aaXOffset[1][1]   = GLIDE_34GETENV("FX_GLIDE_AA2_OFFSET_X1", GC.bInfo->RegPath, SECBUFVTXOFFX_2SMPL_DEF);
+  _GlideRoot.environment.aaXOffset[1][2]   = GLIDE_34GETENV("FX_GLIDE_AA2_OFFSET_X0", GC.bInfo->RegPath, PRIBUFVTXOFFX_2SMPL_DEF);
+  _GlideRoot.environment.aaXOffset[1][3]   = GLIDE_34GETENV("FX_GLIDE_AA2_OFFSET_X1", GC.bInfo->RegPath, SECBUFVTXOFFX_2SMPL_DEF);
+
+  _GlideRoot.environment.aaYOffset[1][0]   = GLIDE_34GETENV("FX_GLIDE_AA2_OFFSET_Y0", GC.bInfo->RegPath, PRIBUFVTXOFFY_2SMPL_DEF);
+  _GlideRoot.environment.aaYOffset[1][1]   = GLIDE_34GETENV("FX_GLIDE_AA2_OFFSET_Y1", GC.bInfo->RegPath, SECBUFVTXOFFY_2SMPL_DEF);
+  _GlideRoot.environment.aaYOffset[1][2]   = GLIDE_34GETENV("FX_GLIDE_AA2_OFFSET_Y0", GC.bInfo->RegPath, PRIBUFVTXOFFY_2SMPL_DEF);
+  _GlideRoot.environment.aaYOffset[1][3]   = GLIDE_34GETENV("FX_GLIDE_AA2_OFFSET_Y1", GC.bInfo->RegPath, SECBUFVTXOFFY_2SMPL_DEF);
+
+  /* This is a nasty evil hack!  This rearranges the sample offsets to deal with the new way of doing two sample AA */
+  _GlideRoot.environment.aaXOffset[2][0]   = GLIDE_34GETENV("FX_GLIDE_AA2_OFFSET_X0", GC.bInfo->RegPath, PRIBUFVTXOFFX_2SMPL_DEF);
+  _GlideRoot.environment.aaXOffset[2][1]   = GLIDE_34GETENV("FX_GLIDE_AA2_OFFSET_X0", GC.bInfo->RegPath, PRIBUFVTXOFFX_2SMPL_DEF);
+  _GlideRoot.environment.aaXOffset[2][2]   = GLIDE_34GETENV("FX_GLIDE_AA2_OFFSET_X1", GC.bInfo->RegPath, SECBUFVTXOFFX_2SMPL_DEF);
+  _GlideRoot.environment.aaXOffset[2][3]   = GLIDE_34GETENV("FX_GLIDE_AA2_OFFSET_X1", GC.bInfo->RegPath, SECBUFVTXOFFX_2SMPL_DEF);
+
+  _GlideRoot.environment.aaYOffset[2][0]   = GLIDE_34GETENV("FX_GLIDE_AA2_OFFSET_Y0", GC.bInfo->RegPath, PRIBUFVTXOFFY_2SMPL_DEF);
+  _GlideRoot.environment.aaYOffset[2][1]   = GLIDE_34GETENV("FX_GLIDE_AA2_OFFSET_Y0", GC.bInfo->RegPath, PRIBUFVTXOFFY_2SMPL_DEF);
+  _GlideRoot.environment.aaYOffset[2][2]   = GLIDE_34GETENV("FX_GLIDE_AA2_OFFSET_Y1", GC.bInfo->RegPath, SECBUFVTXOFFY_2SMPL_DEF);
+  _GlideRoot.environment.aaYOffset[2][3]   = GLIDE_34GETENV("FX_GLIDE_AA2_OFFSET_Y1", GC.bInfo->RegPath, SECBUFVTXOFFY_2SMPL_DEF);
+
+  /* This is the "normal" layout for 4-sample AA */
+
+  _GlideRoot.environment.aaXOffset[3][0]   = GLIDE_34GETENV("FX_GLIDE_AA4_OFFSET_X0", GC.bInfo->RegPath, PRIBUFVTXOFFX_4SMPL_CHP0_DEF);
+  _GlideRoot.environment.aaXOffset[3][1]   = GLIDE_34GETENV("FX_GLIDE_AA4_OFFSET_X1", GC.bInfo->RegPath, SECBUFVTXOFFX_4SMPL_CHP0_DEF);
+  _GlideRoot.environment.aaXOffset[3][2]   = GLIDE_34GETENV("FX_GLIDE_AA4_OFFSET_X2", GC.bInfo->RegPath, PRIBUFVTXOFFX_4SMPL_CHP1_DEF);
+  _GlideRoot.environment.aaXOffset[3][3]   = GLIDE_34GETENV("FX_GLIDE_AA4_OFFSET_X3", GC.bInfo->RegPath, SECBUFVTXOFFX_4SMPL_CHP1_DEF);
+  
+  _GlideRoot.environment.aaYOffset[3][0]   = GLIDE_34GETENV("FX_GLIDE_AA4_OFFSET_Y0", GC.bInfo->RegPath, PRIBUFVTXOFFY_4SMPL_CHP0_DEF);
+  _GlideRoot.environment.aaYOffset[3][1]   = GLIDE_34GETENV("FX_GLIDE_AA4_OFFSET_Y1", GC.bInfo->RegPath, SECBUFVTXOFFY_4SMPL_CHP0_DEF);
+  _GlideRoot.environment.aaYOffset[3][2]   = GLIDE_34GETENV("FX_GLIDE_AA4_OFFSET_Y2", GC.bInfo->RegPath, PRIBUFVTXOFFY_4SMPL_CHP1_DEF);
+  _GlideRoot.environment.aaYOffset[3][3]   = GLIDE_34GETENV("FX_GLIDE_AA4_OFFSET_Y3", GC.bInfo->RegPath, SECBUFVTXOFFY_4SMPL_CHP1_DEF);  
+
+  /* these are the correct jitter vaules */
+  /* set jitter dispersity for 2xaa */
+  _GlideRoot.environment.aaJitterDisp      = GLIDE_FGETENV("FX_GLIDE_AA_JITTERDISP", GC.bInfo->RegPath, 1.0625f);
+  GDBG_INFO(80,"      aaJitterDisp: %f\n",_GlideRoot.environment.aaJitterDisp);
+  /* set rotation for 2xaa */
+  _GlideRoot.environment.aaGridRotation    = GLIDE_FGETENV("FX_GLIDE_AA_GRIDROTATION", GC.bInfo->RegPath, 45.0f) - 45.0f;
+  GDBG_INFO(80,"    aaGridRotation: %f\n",_GlideRoot.environment.aaGridRotation);
+  _GlideRoot.environment.aaXOffset[4][0]   = GLIDE_34GETENV_X("FX_GLIDE_AA2_OFFSET_X0", "FX_GLIDE_AA2_OFFSET_Y0", GC.bInfo->RegPath, PRIBUFVTXOFFX_2SMPL_CORRECT_DEF, PRIBUFVTXOFFY_2SMPL_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA2_OFFSET_X0", GC.bInfo->RegPath, PRIBUFVTXOFFX_2SMPL_CORRECT_DEF);
+  _GlideRoot.environment.aaXOffset[4][1]   = GLIDE_34GETENV_X("FX_GLIDE_AA2_OFFSET_X1", "FX_GLIDE_AA2_OFFSET_Y1", GC.bInfo->RegPath, SECBUFVTXOFFX_2SMPL_CORRECT_DEF, SECBUFVTXOFFY_2SMPL_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA2_OFFSET_X1", GC.bInfo->RegPath, SECBUFVTXOFFX_2SMPL_CORRECT_DEF);
+  _GlideRoot.environment.aaXOffset[4][2]   = GLIDE_34GETENV_X("FX_GLIDE_AA2_OFFSET_X0", "FX_GLIDE_AA2_OFFSET_Y0", GC.bInfo->RegPath, PRIBUFVTXOFFX_2SMPL_CORRECT_DEF, PRIBUFVTXOFFY_2SMPL_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA2_OFFSET_X0", GC.bInfo->RegPath, PRIBUFVTXOFFX_2SMPL_CORRECT_DEF);
+  _GlideRoot.environment.aaXOffset[4][3]   = GLIDE_34GETENV_X("FX_GLIDE_AA2_OFFSET_X1", "FX_GLIDE_AA2_OFFSET_Y1", GC.bInfo->RegPath, SECBUFVTXOFFX_2SMPL_CORRECT_DEF, SECBUFVTXOFFY_2SMPL_CORRECT_DEF);//LIDE_34GETENV("FX_GLIDE_AA2_OFFSET_X1", GC.bInfo->RegPath, SECBUFVTXOFFX_2SMPL_CORRECT_DEF);
+  _GlideRoot.environment.aaXOffset[4][4]   = GLIDE_34GETENV_X("FX_GLIDE_AA2_OFFSET_X0", "FX_GLIDE_AA2_OFFSET_Y0", GC.bInfo->RegPath, PRIBUFVTXOFFX_2SMPL_CORRECT_DEF, PRIBUFVTXOFFY_2SMPL_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA2_OFFSET_X0", GC.bInfo->RegPath, PRIBUFVTXOFFX_2SMPL_CORRECT_DEF);
+  _GlideRoot.environment.aaXOffset[4][5]   = GLIDE_34GETENV_X("FX_GLIDE_AA2_OFFSET_X1", "FX_GLIDE_AA2_OFFSET_Y1", GC.bInfo->RegPath, SECBUFVTXOFFX_2SMPL_CORRECT_DEF, SECBUFVTXOFFY_2SMPL_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA2_OFFSET_X1", GC.bInfo->RegPath, SECBUFVTXOFFX_2SMPL_CORRECT_DEF);
+  _GlideRoot.environment.aaXOffset[4][6]   = GLIDE_34GETENV_X("FX_GLIDE_AA2_OFFSET_X0", "FX_GLIDE_AA2_OFFSET_Y0", GC.bInfo->RegPath, PRIBUFVTXOFFX_2SMPL_CORRECT_DEF, PRIBUFVTXOFFY_2SMPL_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA2_OFFSET_X0", GC.bInfo->RegPath, PRIBUFVTXOFFX_2SMPL_CORRECT_DEF);
+  _GlideRoot.environment.aaXOffset[4][7]   = GLIDE_34GETENV_X("FX_GLIDE_AA2_OFFSET_X1", "FX_GLIDE_AA2_OFFSET_Y1", GC.bInfo->RegPath, SECBUFVTXOFFX_2SMPL_CORRECT_DEF, SECBUFVTXOFFY_2SMPL_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA2_OFFSET_X1", GC.bInfo->RegPath, SECBUFVTXOFFX_2SMPL_CORRECT_DEF);
+
+  _GlideRoot.environment.aaYOffset[4][0]   = GLIDE_34GETENV_Y("FX_GLIDE_AA2_OFFSET_X0", "FX_GLIDE_AA2_OFFSET_Y0", GC.bInfo->RegPath, PRIBUFVTXOFFX_2SMPL_CORRECT_DEF, PRIBUFVTXOFFY_2SMPL_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA2_OFFSET_Y0", GC.bInfo->RegPath, PRIBUFVTXOFFY_2SMPL_CORRECT_DEF);
+  _GlideRoot.environment.aaYOffset[4][1]   = GLIDE_34GETENV_Y("FX_GLIDE_AA2_OFFSET_X1", "FX_GLIDE_AA2_OFFSET_Y1", GC.bInfo->RegPath, SECBUFVTXOFFX_2SMPL_CORRECT_DEF, SECBUFVTXOFFY_2SMPL_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA2_OFFSET_Y1", GC.bInfo->RegPath, SECBUFVTXOFFY_2SMPL_CORRECT_DEF);
+  _GlideRoot.environment.aaYOffset[4][2]   = GLIDE_34GETENV_Y("FX_GLIDE_AA2_OFFSET_X0", "FX_GLIDE_AA2_OFFSET_Y0", GC.bInfo->RegPath, PRIBUFVTXOFFX_2SMPL_CORRECT_DEF, PRIBUFVTXOFFY_2SMPL_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA2_OFFSET_Y0", GC.bInfo->RegPath, PRIBUFVTXOFFY_2SMPL_CORRECT_DEF);
+  _GlideRoot.environment.aaYOffset[4][3]   = GLIDE_34GETENV_Y("FX_GLIDE_AA2_OFFSET_X1", "FX_GLIDE_AA2_OFFSET_Y1", GC.bInfo->RegPath, SECBUFVTXOFFX_2SMPL_CORRECT_DEF, SECBUFVTXOFFY_2SMPL_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA2_OFFSET_Y1", GC.bInfo->RegPath, SECBUFVTXOFFY_2SMPL_CORRECT_DEF);
+  _GlideRoot.environment.aaYOffset[4][4]   = GLIDE_34GETENV_Y("FX_GLIDE_AA2_OFFSET_X0", "FX_GLIDE_AA2_OFFSET_Y0", GC.bInfo->RegPath, PRIBUFVTXOFFX_2SMPL_CORRECT_DEF, PRIBUFVTXOFFY_2SMPL_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA2_OFFSET_Y0", GC.bInfo->RegPath, PRIBUFVTXOFFY_2SMPL_CORRECT_DEF);
+  _GlideRoot.environment.aaYOffset[4][5]   = GLIDE_34GETENV_Y("FX_GLIDE_AA2_OFFSET_X1", "FX_GLIDE_AA2_OFFSET_Y1", GC.bInfo->RegPath, SECBUFVTXOFFX_2SMPL_CORRECT_DEF, SECBUFVTXOFFY_2SMPL_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA2_OFFSET_Y1", GC.bInfo->RegPath, SECBUFVTXOFFY_2SMPL_CORRECT_DEF);
+  _GlideRoot.environment.aaYOffset[4][6]   = GLIDE_34GETENV_Y("FX_GLIDE_AA2_OFFSET_X0", "FX_GLIDE_AA2_OFFSET_Y0", GC.bInfo->RegPath, PRIBUFVTXOFFX_2SMPL_CORRECT_DEF, PRIBUFVTXOFFY_2SMPL_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA2_OFFSET_Y0", GC.bInfo->RegPath, PRIBUFVTXOFFY_2SMPL_CORRECT_DEF);
+  _GlideRoot.environment.aaYOffset[4][7]   = GLIDE_34GETENV_Y("FX_GLIDE_AA2_OFFSET_X1", "FX_GLIDE_AA2_OFFSET_Y1", GC.bInfo->RegPath, SECBUFVTXOFFX_2SMPL_CORRECT_DEF, SECBUFVTXOFFY_2SMPL_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA2_OFFSET_Y1", GC.bInfo->RegPath, SECBUFVTXOFFY_2SMPL_CORRECT_DEF);
+
+  _GlideRoot.environment.aaXOffset[5][0]   = GLIDE_34GETENV_X("FX_GLIDE_AA2_OFFSET_X0", "FX_GLIDE_AA2_OFFSET_Y0", GC.bInfo->RegPath, PRIBUFVTXOFFX_2SMPL_CORRECT_DEF, PRIBUFVTXOFFY_2SMPL_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA2_OFFSET_X0", GC.bInfo->RegPath, PRIBUFVTXOFFX_2SMPL_CORRECT_DEF);
+  _GlideRoot.environment.aaXOffset[5][1]   = GLIDE_34GETENV_X("FX_GLIDE_AA2_OFFSET_X0", "FX_GLIDE_AA2_OFFSET_Y0", GC.bInfo->RegPath, PRIBUFVTXOFFX_2SMPL_CORRECT_DEF, PRIBUFVTXOFFY_2SMPL_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA2_OFFSET_X0", GC.bInfo->RegPath, PRIBUFVTXOFFX_2SMPL_CORRECT_DEF);
+  _GlideRoot.environment.aaXOffset[5][2]   = GLIDE_34GETENV_X("FX_GLIDE_AA2_OFFSET_X1", "FX_GLIDE_AA2_OFFSET_Y1", GC.bInfo->RegPath, SECBUFVTXOFFX_2SMPL_CORRECT_DEF, SECBUFVTXOFFY_2SMPL_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA2_OFFSET_X1", GC.bInfo->RegPath, SECBUFVTXOFFX_2SMPL_CORRECT_DEF);
+  _GlideRoot.environment.aaXOffset[5][3]   = GLIDE_34GETENV_X("FX_GLIDE_AA2_OFFSET_X1", "FX_GLIDE_AA2_OFFSET_Y1", GC.bInfo->RegPath, SECBUFVTXOFFX_2SMPL_CORRECT_DEF, SECBUFVTXOFFY_2SMPL_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA2_OFFSET_X1", GC.bInfo->RegPath, SECBUFVTXOFFX_2SMPL_CORRECT_DEF);
+  _GlideRoot.environment.aaXOffset[5][4]   = GLIDE_34GETENV_X("FX_GLIDE_AA2_OFFSET_X0", "FX_GLIDE_AA2_OFFSET_Y0", GC.bInfo->RegPath, PRIBUFVTXOFFX_2SMPL_CORRECT_DEF, PRIBUFVTXOFFY_2SMPL_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA2_OFFSET_X0", GC.bInfo->RegPath, PRIBUFVTXOFFX_2SMPL_CORRECT_DEF);
+  _GlideRoot.environment.aaXOffset[5][5]   = GLIDE_34GETENV_X("FX_GLIDE_AA2_OFFSET_X0", "FX_GLIDE_AA2_OFFSET_Y0", GC.bInfo->RegPath, PRIBUFVTXOFFX_2SMPL_CORRECT_DEF, PRIBUFVTXOFFY_2SMPL_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA2_OFFSET_X0", GC.bInfo->RegPath, PRIBUFVTXOFFX_2SMPL_CORRECT_DEF);
+  _GlideRoot.environment.aaXOffset[5][6]   = GLIDE_34GETENV_X("FX_GLIDE_AA2_OFFSET_X1", "FX_GLIDE_AA2_OFFSET_Y1", GC.bInfo->RegPath, SECBUFVTXOFFX_2SMPL_CORRECT_DEF, SECBUFVTXOFFY_2SMPL_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA2_OFFSET_X1", GC.bInfo->RegPath, SECBUFVTXOFFX_2SMPL_CORRECT_DEF);
+  _GlideRoot.environment.aaXOffset[5][7]   = GLIDE_34GETENV_X("FX_GLIDE_AA2_OFFSET_X1", "FX_GLIDE_AA2_OFFSET_Y1", GC.bInfo->RegPath, SECBUFVTXOFFX_2SMPL_CORRECT_DEF, SECBUFVTXOFFY_2SMPL_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA2_OFFSET_X1", GC.bInfo->RegPath, SECBUFVTXOFFX_2SMPL_CORRECT_DEF);
+
+  _GlideRoot.environment.aaYOffset[5][0]   = GLIDE_34GETENV_Y("FX_GLIDE_AA2_OFFSET_X0", "FX_GLIDE_AA2_OFFSET_Y0", GC.bInfo->RegPath, PRIBUFVTXOFFX_2SMPL_CORRECT_DEF, PRIBUFVTXOFFY_2SMPL_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA2_OFFSET_Y0", GC.bInfo->RegPath, PRIBUFVTXOFFY_2SMPL_CORRECT_DEF);
+  _GlideRoot.environment.aaYOffset[5][1]   = GLIDE_34GETENV_Y("FX_GLIDE_AA2_OFFSET_X0", "FX_GLIDE_AA2_OFFSET_Y0", GC.bInfo->RegPath, PRIBUFVTXOFFX_2SMPL_CORRECT_DEF, PRIBUFVTXOFFY_2SMPL_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA2_OFFSET_Y0", GC.bInfo->RegPath, PRIBUFVTXOFFY_2SMPL_CORRECT_DEF);
+  _GlideRoot.environment.aaYOffset[5][2]   = GLIDE_34GETENV_Y("FX_GLIDE_AA2_OFFSET_X1", "FX_GLIDE_AA2_OFFSET_Y1", GC.bInfo->RegPath, SECBUFVTXOFFX_2SMPL_CORRECT_DEF, SECBUFVTXOFFY_2SMPL_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA2_OFFSET_Y1", GC.bInfo->RegPath, SECBUFVTXOFFY_2SMPL_CORRECT_DEF);
+  _GlideRoot.environment.aaYOffset[5][3]   = GLIDE_34GETENV_Y("FX_GLIDE_AA2_OFFSET_X1", "FX_GLIDE_AA2_OFFSET_Y1", GC.bInfo->RegPath, SECBUFVTXOFFX_2SMPL_CORRECT_DEF, SECBUFVTXOFFY_2SMPL_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA2_OFFSET_Y1", GC.bInfo->RegPath, SECBUFVTXOFFY_2SMPL_CORRECT_DEF);  
+  _GlideRoot.environment.aaYOffset[5][4]   = GLIDE_34GETENV_Y("FX_GLIDE_AA2_OFFSET_X0", "FX_GLIDE_AA2_OFFSET_Y0", GC.bInfo->RegPath, PRIBUFVTXOFFX_2SMPL_CORRECT_DEF, PRIBUFVTXOFFY_2SMPL_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA2_OFFSET_Y0", GC.bInfo->RegPath, PRIBUFVTXOFFY_2SMPL_CORRECT_DEF);
+  _GlideRoot.environment.aaYOffset[5][5]   = GLIDE_34GETENV_Y("FX_GLIDE_AA2_OFFSET_X0", "FX_GLIDE_AA2_OFFSET_Y0", GC.bInfo->RegPath, PRIBUFVTXOFFX_2SMPL_CORRECT_DEF, PRIBUFVTXOFFY_2SMPL_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA2_OFFSET_Y0", GC.bInfo->RegPath, PRIBUFVTXOFFY_2SMPL_CORRECT_DEF);
+  _GlideRoot.environment.aaYOffset[5][6]   = GLIDE_34GETENV_Y("FX_GLIDE_AA2_OFFSET_X1", "FX_GLIDE_AA2_OFFSET_Y1", GC.bInfo->RegPath, SECBUFVTXOFFX_2SMPL_CORRECT_DEF, SECBUFVTXOFFY_2SMPL_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA2_OFFSET_Y1", GC.bInfo->RegPath, SECBUFVTXOFFY_2SMPL_CORRECT_DEF);
+  _GlideRoot.environment.aaYOffset[5][7]   = GLIDE_34GETENV_Y("FX_GLIDE_AA2_OFFSET_X1", "FX_GLIDE_AA2_OFFSET_Y1", GC.bInfo->RegPath, SECBUFVTXOFFX_2SMPL_CORRECT_DEF, SECBUFVTXOFFY_2SMPL_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA2_OFFSET_Y1", GC.bInfo->RegPath, SECBUFVTXOFFY_2SMPL_CORRECT_DEF);  
+
+  /* set jitter dispersity for 4xaa */
+  _GlideRoot.environment.aaJitterDisp      = GLIDE_FGETENV("FX_GLIDE_AA_JITTERDISP", GC.bInfo->RegPath, 1.0f);
+  GDBG_INFO(80,"      aaJitterDisp: %f\n",_GlideRoot.environment.aaJitterDisp);
+  /* set rotation for 4xaa */
+  _GlideRoot.environment.aaGridRotation    = GLIDE_FGETENV("FX_GLIDE_AA_GRIDROTATION", GC.bInfo->RegPath, 27.5f) - 27.5f;
+  GDBG_INFO(80,"    aaGridRotation: %f\n",_GlideRoot.environment.aaGridRotation);
+  _GlideRoot.environment.aaXOffset[6][0]   = GLIDE_34GETENV_X("FX_GLIDE_AA4_OFFSET_X0", "FX_GLIDE_AA4_OFFSET_Y0", GC.bInfo->RegPath, PRIBUFVTXOFFX_4SMPL_CHP0_CORRECT_DEF, PRIBUFVTXOFFY_4SMPL_CHP0_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA4_OFFSET_X0", GC.bInfo->RegPath, PRIBUFVTXOFFX_4SMPL_CHP0_CORRECT_DEF);
+  _GlideRoot.environment.aaXOffset[6][1]   = GLIDE_34GETENV_X("FX_GLIDE_AA4_OFFSET_X1", "FX_GLIDE_AA4_OFFSET_Y1", GC.bInfo->RegPath, SECBUFVTXOFFX_4SMPL_CHP0_CORRECT_DEF, SECBUFVTXOFFY_4SMPL_CHP0_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA4_OFFSET_X1", GC.bInfo->RegPath, SECBUFVTXOFFX_4SMPL_CHP0_CORRECT_DEF);
+  _GlideRoot.environment.aaXOffset[6][2]   = GLIDE_34GETENV_X("FX_GLIDE_AA4_OFFSET_X2", "FX_GLIDE_AA4_OFFSET_Y2", GC.bInfo->RegPath, PRIBUFVTXOFFX_4SMPL_CHP1_CORRECT_DEF, PRIBUFVTXOFFY_4SMPL_CHP1_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA4_OFFSET_X2", GC.bInfo->RegPath, PRIBUFVTXOFFX_4SMPL_CHP1_CORRECT_DEF);
+  _GlideRoot.environment.aaXOffset[6][3]   = GLIDE_34GETENV_X("FX_GLIDE_AA4_OFFSET_X3", "FX_GLIDE_AA4_OFFSET_Y3", GC.bInfo->RegPath, SECBUFVTXOFFX_4SMPL_CHP1_CORRECT_DEF, SECBUFVTXOFFY_4SMPL_CHP1_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA4_OFFSET_X3", GC.bInfo->RegPath, SECBUFVTXOFFX_4SMPL_CHP1_CORRECT_DEF);
+  _GlideRoot.environment.aaXOffset[6][4]   = GLIDE_34GETENV_X("FX_GLIDE_AA4_OFFSET_X0", "FX_GLIDE_AA4_OFFSET_Y0", GC.bInfo->RegPath, PRIBUFVTXOFFX_4SMPL_CHP0_CORRECT_DEF, PRIBUFVTXOFFY_4SMPL_CHP0_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA4_OFFSET_X0", GC.bInfo->RegPath, PRIBUFVTXOFFX_4SMPL_CHP0_CORRECT_DEF);
+  _GlideRoot.environment.aaXOffset[6][5]   = GLIDE_34GETENV_X("FX_GLIDE_AA4_OFFSET_X1", "FX_GLIDE_AA4_OFFSET_Y1", GC.bInfo->RegPath, SECBUFVTXOFFX_4SMPL_CHP0_CORRECT_DEF, SECBUFVTXOFFY_4SMPL_CHP0_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA4_OFFSET_X1", GC.bInfo->RegPath, SECBUFVTXOFFX_4SMPL_CHP0_CORRECT_DEF);
+  _GlideRoot.environment.aaXOffset[6][6]   = GLIDE_34GETENV_X("FX_GLIDE_AA4_OFFSET_X2", "FX_GLIDE_AA4_OFFSET_Y2", GC.bInfo->RegPath, PRIBUFVTXOFFX_4SMPL_CHP1_CORRECT_DEF, PRIBUFVTXOFFY_4SMPL_CHP1_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA4_OFFSET_X2", GC.bInfo->RegPath, PRIBUFVTXOFFX_4SMPL_CHP1_CORRECT_DEF);
+  _GlideRoot.environment.aaXOffset[6][7]   = GLIDE_34GETENV_X("FX_GLIDE_AA4_OFFSET_X3", "FX_GLIDE_AA4_OFFSET_Y3", GC.bInfo->RegPath, SECBUFVTXOFFX_4SMPL_CHP1_CORRECT_DEF, SECBUFVTXOFFY_4SMPL_CHP1_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA4_OFFSET_X3", GC.bInfo->RegPath, SECBUFVTXOFFX_4SMPL_CHP1_CORRECT_DEF);
+
+  _GlideRoot.environment.aaYOffset[6][0]   = GLIDE_34GETENV_Y("FX_GLIDE_AA4_OFFSET_X0", "FX_GLIDE_AA4_OFFSET_Y0", GC.bInfo->RegPath, PRIBUFVTXOFFX_4SMPL_CHP0_CORRECT_DEF, PRIBUFVTXOFFY_4SMPL_CHP0_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA4_OFFSET_Y0", GC.bInfo->RegPath, PRIBUFVTXOFFY_4SMPL_CHP0_CORRECT_DEF);
+  _GlideRoot.environment.aaYOffset[6][1]   = GLIDE_34GETENV_Y("FX_GLIDE_AA4_OFFSET_X1", "FX_GLIDE_AA4_OFFSET_Y1", GC.bInfo->RegPath, SECBUFVTXOFFX_4SMPL_CHP0_CORRECT_DEF, SECBUFVTXOFFY_4SMPL_CHP0_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA4_OFFSET_Y1", GC.bInfo->RegPath, SECBUFVTXOFFY_4SMPL_CHP0_CORRECT_DEF);
+  _GlideRoot.environment.aaYOffset[6][2]   = GLIDE_34GETENV_Y("FX_GLIDE_AA4_OFFSET_X2", "FX_GLIDE_AA4_OFFSET_Y2", GC.bInfo->RegPath, PRIBUFVTXOFFX_4SMPL_CHP1_CORRECT_DEF, PRIBUFVTXOFFY_4SMPL_CHP1_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA4_OFFSET_Y2", GC.bInfo->RegPath, PRIBUFVTXOFFY_4SMPL_CHP1_CORRECT_DEF);
+  _GlideRoot.environment.aaYOffset[6][3]   = GLIDE_34GETENV_Y("FX_GLIDE_AA4_OFFSET_X3", "FX_GLIDE_AA4_OFFSET_Y3", GC.bInfo->RegPath, SECBUFVTXOFFX_4SMPL_CHP1_CORRECT_DEF, SECBUFVTXOFFY_4SMPL_CHP1_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA4_OFFSET_Y3", GC.bInfo->RegPath, SECBUFVTXOFFY_4SMPL_CHP1_CORRECT_DEF);
+  _GlideRoot.environment.aaYOffset[6][4]   = GLIDE_34GETENV_Y("FX_GLIDE_AA4_OFFSET_X0", "FX_GLIDE_AA4_OFFSET_Y0", GC.bInfo->RegPath, PRIBUFVTXOFFX_4SMPL_CHP0_CORRECT_DEF, PRIBUFVTXOFFY_4SMPL_CHP0_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA4_OFFSET_Y0", GC.bInfo->RegPath, PRIBUFVTXOFFY_4SMPL_CHP0_CORRECT_DEF);
+  _GlideRoot.environment.aaYOffset[6][5]   = GLIDE_34GETENV_Y("FX_GLIDE_AA4_OFFSET_X1", "FX_GLIDE_AA4_OFFSET_Y1", GC.bInfo->RegPath, SECBUFVTXOFFX_4SMPL_CHP0_CORRECT_DEF, SECBUFVTXOFFY_4SMPL_CHP0_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA4_OFFSET_Y1", GC.bInfo->RegPath, SECBUFVTXOFFY_4SMPL_CHP0_CORRECT_DEF);
+  _GlideRoot.environment.aaYOffset[6][6]   = GLIDE_34GETENV_Y("FX_GLIDE_AA4_OFFSET_X2", "FX_GLIDE_AA4_OFFSET_Y2", GC.bInfo->RegPath, PRIBUFVTXOFFX_4SMPL_CHP1_CORRECT_DEF, PRIBUFVTXOFFY_4SMPL_CHP1_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA4_OFFSET_Y2", GC.bInfo->RegPath, PRIBUFVTXOFFY_4SMPL_CHP1_CORRECT_DEF);
+  _GlideRoot.environment.aaYOffset[6][7]   = GLIDE_34GETENV_Y("FX_GLIDE_AA4_OFFSET_X3", "FX_GLIDE_AA4_OFFSET_Y3", GC.bInfo->RegPath, SECBUFVTXOFFX_4SMPL_CHP1_CORRECT_DEF, SECBUFVTXOFFY_4SMPL_CHP1_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA4_OFFSET_Y3", GC.bInfo->RegPath, SECBUFVTXOFFY_4SMPL_CHP1_CORRECT_DEF);
+
+/* jcochrane 4 chip offsets
+ *
+ * About: The strange ordering would allow FSAA to still
+ * work regardless of the SLI/Samples per chip configuration */
+
+  /* 4chip 2xaa */
+  _GlideRoot.environment.aaXOffset[7][0]   = GLIDE_34GETENV("FX_GLIDE_AA2_OFFSET_X0", GC.bInfo->RegPath, PRIBUFVTXOFFX_2SMPL_CORRECT_DEF);	// 25
+  _GlideRoot.environment.aaXOffset[7][1]   = GLIDE_34GETENV("FX_GLIDE_AA2_OFFSET_X1", GC.bInfo->RegPath, SECBUFVTXOFFX_2SMPL_CORRECT_DEF);	// 75
+  _GlideRoot.environment.aaXOffset[7][2]   = GLIDE_34GETENV("FX_GLIDE_AA2_OFFSET_X1", GC.bInfo->RegPath, SECBUFVTXOFFX_2SMPL_CORRECT_DEF);	// 75
+  _GlideRoot.environment.aaXOffset[7][3]   = GLIDE_34GETENV("FX_GLIDE_AA2_OFFSET_X0", GC.bInfo->RegPath, PRIBUFVTXOFFX_2SMPL_CORRECT_DEF);	// 25
+  _GlideRoot.environment.aaXOffset[7][4]   = GLIDE_34GETENV("FX_GLIDE_AA2_OFFSET_X0", GC.bInfo->RegPath, PRIBUFVTXOFFX_2SMPL_CORRECT_DEF);	// 25
+  _GlideRoot.environment.aaXOffset[7][5]   = GLIDE_34GETENV("FX_GLIDE_AA2_OFFSET_X1", GC.bInfo->RegPath, SECBUFVTXOFFX_2SMPL_CORRECT_DEF);	// 75
+  _GlideRoot.environment.aaXOffset[7][6]   = GLIDE_34GETENV("FX_GLIDE_AA2_OFFSET_X1", GC.bInfo->RegPath, SECBUFVTXOFFX_2SMPL_CORRECT_DEF);	// 75
+  _GlideRoot.environment.aaXOffset[7][7]   = GLIDE_34GETENV("FX_GLIDE_AA2_OFFSET_X0", GC.bInfo->RegPath, PRIBUFVTXOFFX_2SMPL_CORRECT_DEF);	// 25
+
+  _GlideRoot.environment.aaYOffset[7][0]   = GLIDE_34GETENV("FX_GLIDE_AA2_OFFSET_Y0", GC.bInfo->RegPath, PRIBUFVTXOFFY_2SMPL_CORRECT_DEF);	// 25
+  _GlideRoot.environment.aaYOffset[7][1]   = GLIDE_34GETENV("FX_GLIDE_AA2_OFFSET_Y1", GC.bInfo->RegPath, SECBUFVTXOFFY_2SMPL_CORRECT_DEF);	// 75
+  _GlideRoot.environment.aaYOffset[7][2]   = GLIDE_34GETENV("FX_GLIDE_AA2_OFFSET_Y1", GC.bInfo->RegPath, SECBUFVTXOFFY_2SMPL_CORRECT_DEF);	// 75
+  _GlideRoot.environment.aaYOffset[7][3]   = GLIDE_34GETENV("FX_GLIDE_AA2_OFFSET_Y0", GC.bInfo->RegPath, PRIBUFVTXOFFY_2SMPL_CORRECT_DEF);	// 25
+  _GlideRoot.environment.aaYOffset[7][4]   = GLIDE_34GETENV("FX_GLIDE_AA2_OFFSET_Y0", GC.bInfo->RegPath, PRIBUFVTXOFFY_2SMPL_CORRECT_DEF);	// 25
+  _GlideRoot.environment.aaYOffset[7][5]   = GLIDE_34GETENV("FX_GLIDE_AA2_OFFSET_Y1", GC.bInfo->RegPath, SECBUFVTXOFFY_2SMPL_CORRECT_DEF);	// 75
+  _GlideRoot.environment.aaYOffset[7][6]   = GLIDE_34GETENV("FX_GLIDE_AA2_OFFSET_Y1", GC.bInfo->RegPath, SECBUFVTXOFFY_2SMPL_CORRECT_DEF);	// 75
+  _GlideRoot.environment.aaYOffset[7][7]   = GLIDE_34GETENV("FX_GLIDE_AA2_OFFSET_Y0", GC.bInfo->RegPath, PRIBUFVTXOFFY_2SMPL_CORRECT_DEF);	// 25
+
+/* 4chip 4xaa */
+  _GlideRoot.environment.aaXOffset[8][0]   = GLIDE_34GETENV("FX_GLIDE_AA4_OFFSET_X0", GC.bInfo->RegPath, PRIBUFVTXOFFX_4SMPL_CHP0_CORRECT_DEF);	// 375
+  _GlideRoot.environment.aaXOffset[8][1]   = GLIDE_34GETENV("FX_GLIDE_AA4_OFFSET_X2", GC.bInfo->RegPath, PRIBUFVTXOFFX_4SMPL_CHP1_CORRECT_DEF); 
+  _GlideRoot.environment.aaXOffset[8][2]   = GLIDE_34GETENV("FX_GLIDE_AA4_OFFSET_X1", GC.bInfo->RegPath, SECBUFVTXOFFX_4SMPL_CHP0_CORRECT_DEF);	// 875
+  _GlideRoot.environment.aaXOffset[8][3]   = GLIDE_34GETENV("FX_GLIDE_AA4_OFFSET_X3", GC.bInfo->RegPath, SECBUFVTXOFFX_4SMPL_CHP1_CORRECT_DEF); 
+  _GlideRoot.environment.aaXOffset[8][4]   = GLIDE_34GETENV("FX_GLIDE_AA4_OFFSET_X2", GC.bInfo->RegPath, PRIBUFVTXOFFX_4SMPL_CHP1_CORRECT_DEF);	// 125 
+  _GlideRoot.environment.aaXOffset[8][5]   = GLIDE_34GETENV("FX_GLIDE_AA4_OFFSET_X0", GC.bInfo->RegPath, PRIBUFVTXOFFX_4SMPL_CHP0_CORRECT_DEF);
+  _GlideRoot.environment.aaXOffset[8][6]   = GLIDE_34GETENV("FX_GLIDE_AA4_OFFSET_X3", GC.bInfo->RegPath, SECBUFVTXOFFX_4SMPL_CHP1_CORRECT_DEF);	// 625
+  _GlideRoot.environment.aaXOffset[8][7]   = GLIDE_34GETENV("FX_GLIDE_AA4_OFFSET_X1", GC.bInfo->RegPath, SECBUFVTXOFFX_4SMPL_CHP0_CORRECT_DEF);	
+
+  _GlideRoot.environment.aaYOffset[8][0]   = GLIDE_34GETENV("FX_GLIDE_AA4_OFFSET_Y0", GC.bInfo->RegPath, PRIBUFVTXOFFY_4SMPL_CHP0_CORRECT_DEF);	// 125
+  _GlideRoot.environment.aaYOffset[8][1]   = GLIDE_34GETENV("FX_GLIDE_AA4_OFFSET_Y2", GC.bInfo->RegPath, PRIBUFVTXOFFY_4SMPL_CHP1_CORRECT_DEF);    
+  _GlideRoot.environment.aaYOffset[8][2]   = GLIDE_34GETENV("FX_GLIDE_AA4_OFFSET_Y1", GC.bInfo->RegPath, SECBUFVTXOFFY_4SMPL_CHP0_CORRECT_DEF);	// 
+  _GlideRoot.environment.aaYOffset[8][3]   = GLIDE_34GETENV("FX_GLIDE_AA4_OFFSET_Y3", GC.bInfo->RegPath, SECBUFVTXOFFY_4SMPL_CHP1_CORRECT_DEF);    
+  _GlideRoot.environment.aaYOffset[8][4]   = GLIDE_34GETENV("FX_GLIDE_AA4_OFFSET_Y2", GC.bInfo->RegPath, PRIBUFVTXOFFY_4SMPL_CHP1_CORRECT_DEF); 
+  _GlideRoot.environment.aaYOffset[8][5]   = GLIDE_34GETENV("FX_GLIDE_AA4_OFFSET_Y0", GC.bInfo->RegPath, PRIBUFVTXOFFY_4SMPL_CHP0_CORRECT_DEF);
+  _GlideRoot.environment.aaYOffset[8][6]   = GLIDE_34GETENV("FX_GLIDE_AA4_OFFSET_Y3", GC.bInfo->RegPath, SECBUFVTXOFFY_4SMPL_CHP1_CORRECT_DEF); 
+  _GlideRoot.environment.aaYOffset[8][7]   = GLIDE_34GETENV("FX_GLIDE_AA4_OFFSET_Y1", GC.bInfo->RegPath, SECBUFVTXOFFY_4SMPL_CHP0_CORRECT_DEF);    
+  
+/* these are the old offsets */
+/* 4chip 2xaa
+  _GlideRoot.environment.aaXOffset[7][0]   = 0x04;
+  _GlideRoot.environment.aaXOffset[7][1]   = 0x00;
+  _GlideRoot.environment.aaXOffset[7][2]   = 0x0c;  
+  _GlideRoot.environment.aaXOffset[7][3]   = 0x00;
+  _GlideRoot.environment.aaXOffset[7][4]   = 0x04;
+  _GlideRoot.environment.aaXOffset[7][5]   = 0x00;
+  _GlideRoot.environment.aaXOffset[7][6]   = 0x0c;
+  _GlideRoot.environment.aaXOffset[7][7]   = 0x00;
+
+  _GlideRoot.environment.aaYOffset[7][0]   = 0x04;
+  _GlideRoot.environment.aaYOffset[7][1]   = 0x00;
+  _GlideRoot.environment.aaYOffset[7][2]   = 0x0c;  
+  _GlideRoot.environment.aaYOffset[7][3]   = 0x00;
+  _GlideRoot.environment.aaYOffset[7][4]   = 0x04;
+  _GlideRoot.environment.aaYOffset[7][5]   = 0x00;
+  _GlideRoot.environment.aaYOffset[7][6]   = 0x0c;  
+  _GlideRoot.environment.aaYOffset[7][7]   = 0x00;
+*/
+/* 4chip 4xaa 
+  _GlideRoot.environment.aaXOffset[8][0]   = 0x06; 
+  _GlideRoot.environment.aaXOffset[8][1]   = 0x00; 
+  _GlideRoot.environment.aaXOffset[8][2]   = 0x0e; 
+  _GlideRoot.environment.aaXOffset[8][3]   = 0x00; 
+  _GlideRoot.environment.aaXOffset[8][4]   = 0x02; 
+  _GlideRoot.environment.aaXOffset[8][5]   = 0x00; 
+  _GlideRoot.environment.aaXOffset[8][6]   = 0x0a; 
+  _GlideRoot.environment.aaXOffset[8][7]   = 0x00; 
+
+  _GlideRoot.environment.aaYOffset[8][0]   = 0x02; 
+  _GlideRoot.environment.aaYOffset[8][1]   = 0x00;    
+  _GlideRoot.environment.aaYOffset[8][2]   = 0x06; 
+  _GlideRoot.environment.aaYOffset[8][3]   = 0x00;    
+  _GlideRoot.environment.aaYOffset[8][4]   = 0x0a; 
+  _GlideRoot.environment.aaYOffset[8][5]   = 0x00;    
+  _GlideRoot.environment.aaYOffset[8][6]   = 0x0e; 
+  _GlideRoot.environment.aaYOffset[8][7]   = 0x00;    
+*/
+/* 4chip 8xaa */
+#if 0
+  _GlideRoot.environment.aaXOffset[9][0]   = 0x06; 
+  _GlideRoot.environment.aaXOffset[9][1]   = 0x04; 
+  _GlideRoot.environment.aaXOffset[9][2]   = 0x0e; 
+  _GlideRoot.environment.aaXOffset[9][3]   = 0x0a; 
+  _GlideRoot.environment.aaXOffset[9][4]   = 0x02; 
+  _GlideRoot.environment.aaXOffset[9][5]   = 0x0c; 
+  _GlideRoot.environment.aaXOffset[9][6]   = 0x0a; 
+  _GlideRoot.environment.aaXOffset[9][7]   = 0x06; 
+
+  _GlideRoot.environment.aaYOffset[9][0]   = 0x02; 
+  _GlideRoot.environment.aaYOffset[9][1]   = 0x06; 
+  _GlideRoot.environment.aaYOffset[9][2]   = 0x06; 
+  _GlideRoot.environment.aaYOffset[9][3]   = 0x04; 
+  _GlideRoot.environment.aaYOffset[9][4]   = 0x0a; 
+  _GlideRoot.environment.aaYOffset[9][5]   = 0x0a; 
+  _GlideRoot.environment.aaYOffset[9][6]   = 0x0e; 
+  _GlideRoot.environment.aaYOffset[9][7]   = 0x0c;
+#else
+  _GlideRoot.environment.aaXOffset[9][0]   = GLIDE_34GETENV("FX_GLIDE_AA8_OFFSET_X0", GC.bInfo->RegPath, PRIBUFVTXOFFX_8SMPL_CHP0_DEF);
+  _GlideRoot.environment.aaXOffset[9][1]   = GLIDE_34GETENV("FX_GLIDE_AA8_OFFSET_X1", GC.bInfo->RegPath, SECBUFVTXOFFX_8SMPL_CHP0_DEF);
+  _GlideRoot.environment.aaXOffset[9][2]   = GLIDE_34GETENV("FX_GLIDE_AA8_OFFSET_X2", GC.bInfo->RegPath, PRIBUFVTXOFFX_8SMPL_CHP1_DEF);
+  _GlideRoot.environment.aaXOffset[9][3]   = GLIDE_34GETENV("FX_GLIDE_AA8_OFFSET_X3", GC.bInfo->RegPath, SECBUFVTXOFFX_8SMPL_CHP1_DEF);
+  _GlideRoot.environment.aaXOffset[9][4]   = GLIDE_34GETENV("FX_GLIDE_AA8_OFFSET_X4", GC.bInfo->RegPath, PRIBUFVTXOFFX_8SMPL_CHP2_DEF);
+  _GlideRoot.environment.aaXOffset[9][5]   = GLIDE_34GETENV("FX_GLIDE_AA8_OFFSET_X5", GC.bInfo->RegPath, SECBUFVTXOFFX_8SMPL_CHP2_DEF);
+  _GlideRoot.environment.aaXOffset[9][6]   = GLIDE_34GETENV("FX_GLIDE_AA8_OFFSET_X6", GC.bInfo->RegPath, PRIBUFVTXOFFX_8SMPL_CHP3_DEF);
+  _GlideRoot.environment.aaXOffset[9][7]   = GLIDE_34GETENV("FX_GLIDE_AA8_OFFSET_X7", GC.bInfo->RegPath, SECBUFVTXOFFX_8SMPL_CHP3_DEF);
+
+  _GlideRoot.environment.aaYOffset[9][0]   = GLIDE_34GETENV("FX_GLIDE_AA8_OFFSET_Y0", GC.bInfo->RegPath, PRIBUFVTXOFFY_8SMPL_CHP0_DEF);
+  _GlideRoot.environment.aaYOffset[9][1]   = GLIDE_34GETENV("FX_GLIDE_AA8_OFFSET_Y1", GC.bInfo->RegPath, SECBUFVTXOFFY_8SMPL_CHP0_DEF);
+  _GlideRoot.environment.aaYOffset[9][2]   = GLIDE_34GETENV("FX_GLIDE_AA8_OFFSET_Y2", GC.bInfo->RegPath, PRIBUFVTXOFFY_8SMPL_CHP1_DEF);
+  _GlideRoot.environment.aaYOffset[9][3]   = GLIDE_34GETENV("FX_GLIDE_AA8_OFFSET_Y3", GC.bInfo->RegPath, SECBUFVTXOFFY_8SMPL_CHP1_DEF);
+  _GlideRoot.environment.aaYOffset[9][4]   = GLIDE_34GETENV("FX_GLIDE_AA8_OFFSET_Y4", GC.bInfo->RegPath, PRIBUFVTXOFFY_8SMPL_CHP2_DEF);
+  _GlideRoot.environment.aaYOffset[9][5]   = GLIDE_34GETENV("FX_GLIDE_AA8_OFFSET_Y5", GC.bInfo->RegPath, SECBUFVTXOFFY_8SMPL_CHP2_DEF);
+  _GlideRoot.environment.aaYOffset[9][6]   = GLIDE_34GETENV("FX_GLIDE_AA8_OFFSET_Y6", GC.bInfo->RegPath, PRIBUFVTXOFFY_8SMPL_CHP3_DEF);
+  _GlideRoot.environment.aaYOffset[9][7]   = GLIDE_34GETENV("FX_GLIDE_AA8_OFFSET_Y7", GC.bInfo->RegPath, SECBUFVTXOFFY_8SMPL_CHP3_DEF);
+#endif
+
+/* jcochrane 4 chip offsets
+ * Not any more, now they are Colourless offsets 
+ *
+ * About: The strange ordering would allow FSAA to still
+ * work regardless of the SLI/Samples per chip configuration */
+
+  /* these are the correct jitter vaules */
+  /* 4chip 2xaa */
+  /* set jitter dispersity for 2xaa */
+  _GlideRoot.environment.aaJitterDisp      = GLIDE_FGETENV("FX_GLIDE_AA_JITTERDISP", GC.bInfo->RegPath, 1.0625f);
+  GDBG_INFO(80,"      aaJitterDisp: %f\n",_GlideRoot.environment.aaJitterDisp);
+  /* set rotation for 2xaa */
+  _GlideRoot.environment.aaGridRotation    = GLIDE_FGETENV("FX_GLIDE_AA_GRIDROTATION", GC.bInfo->RegPath, 45.0f) - 45.0f;
+  GDBG_INFO(80,"    aaGridRotation: %f\n",_GlideRoot.environment.aaGridRotation);
+  _GlideRoot.environment.aaXOffset[10][0]   = GLIDE_34GETENV_X("FX_GLIDE_AA2_OFFSET_X0", "FX_GLIDE_AA2_OFFSET_Y0", GC.bInfo->RegPath, PRIBUFVTXOFFX_2SMPL_CORRECT_DEF, PRIBUFVTXOFFY_2SMPL_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA2_OFFSET_X0", GC.bInfo->RegPath, PRIBUFVTXOFFX_2SMPL_CORRECT_DEF);	// 25
+  _GlideRoot.environment.aaXOffset[10][1]   = GLIDE_34GETENV_X("FX_GLIDE_AA2_OFFSET_X1", "FX_GLIDE_AA2_OFFSET_Y1", GC.bInfo->RegPath, SECBUFVTXOFFX_2SMPL_CORRECT_DEF, SECBUFVTXOFFY_2SMPL_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA2_OFFSET_X1", GC.bInfo->RegPath, SECBUFVTXOFFX_2SMPL_CORRECT_DEF);	// 75
+  _GlideRoot.environment.aaXOffset[10][2]   = GLIDE_34GETENV_X("FX_GLIDE_AA2_OFFSET_X1", "FX_GLIDE_AA2_OFFSET_Y1", GC.bInfo->RegPath, SECBUFVTXOFFX_2SMPL_CORRECT_DEF, SECBUFVTXOFFY_2SMPL_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA2_OFFSET_X1", GC.bInfo->RegPath, SECBUFVTXOFFX_2SMPL_CORRECT_DEF);	// 75
+  _GlideRoot.environment.aaXOffset[10][3]   = GLIDE_34GETENV_X("FX_GLIDE_AA2_OFFSET_X0", "FX_GLIDE_AA2_OFFSET_Y0", GC.bInfo->RegPath, PRIBUFVTXOFFX_2SMPL_CORRECT_DEF, PRIBUFVTXOFFY_2SMPL_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA2_OFFSET_X0", GC.bInfo->RegPath, PRIBUFVTXOFFX_2SMPL_CORRECT_DEF);	// 25
+  _GlideRoot.environment.aaXOffset[10][4]   = GLIDE_34GETENV_X("FX_GLIDE_AA2_OFFSET_X0", "FX_GLIDE_AA2_OFFSET_Y0", GC.bInfo->RegPath, PRIBUFVTXOFFX_2SMPL_CORRECT_DEF, PRIBUFVTXOFFY_2SMPL_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA2_OFFSET_X0", GC.bInfo->RegPath, PRIBUFVTXOFFX_2SMPL_CORRECT_DEF);	// 25
+  _GlideRoot.environment.aaXOffset[10][5]   = GLIDE_34GETENV_X("FX_GLIDE_AA2_OFFSET_X1", "FX_GLIDE_AA2_OFFSET_Y1", GC.bInfo->RegPath, SECBUFVTXOFFX_2SMPL_CORRECT_DEF, SECBUFVTXOFFY_2SMPL_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA2_OFFSET_X1", GC.bInfo->RegPath, SECBUFVTXOFFX_2SMPL_CORRECT_DEF);	// 75
+  _GlideRoot.environment.aaXOffset[10][6]   = GLIDE_34GETENV_X("FX_GLIDE_AA2_OFFSET_X1", "FX_GLIDE_AA2_OFFSET_Y1", GC.bInfo->RegPath, SECBUFVTXOFFX_2SMPL_CORRECT_DEF, SECBUFVTXOFFY_2SMPL_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA2_OFFSET_X1", GC.bInfo->RegPath, SECBUFVTXOFFX_2SMPL_CORRECT_DEF);	// 75
+  _GlideRoot.environment.aaXOffset[10][7]   = GLIDE_34GETENV_X("FX_GLIDE_AA2_OFFSET_X0", "FX_GLIDE_AA2_OFFSET_Y0", GC.bInfo->RegPath, PRIBUFVTXOFFX_2SMPL_CORRECT_DEF, PRIBUFVTXOFFY_2SMPL_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA2_OFFSET_X0", GC.bInfo->RegPath, PRIBUFVTXOFFX_2SMPL_CORRECT_DEF);	// 25
+
+  _GlideRoot.environment.aaYOffset[10][0]   = GLIDE_34GETENV_Y("FX_GLIDE_AA2_OFFSET_X0", "FX_GLIDE_AA2_OFFSET_Y0", GC.bInfo->RegPath, PRIBUFVTXOFFX_2SMPL_CORRECT_DEF, PRIBUFVTXOFFY_2SMPL_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA2_OFFSET_Y0", GC.bInfo->RegPath, PRIBUFVTXOFFY_2SMPL_CORRECT_DEF);	// 25
+  _GlideRoot.environment.aaYOffset[10][1]   = GLIDE_34GETENV_Y("FX_GLIDE_AA2_OFFSET_X1", "FX_GLIDE_AA2_OFFSET_Y1", GC.bInfo->RegPath, SECBUFVTXOFFX_2SMPL_CORRECT_DEF, SECBUFVTXOFFY_2SMPL_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA2_OFFSET_Y1", GC.bInfo->RegPath, SECBUFVTXOFFY_2SMPL_CORRECT_DEF);	// 75
+  _GlideRoot.environment.aaYOffset[10][2]   = GLIDE_34GETENV_Y("FX_GLIDE_AA2_OFFSET_X1", "FX_GLIDE_AA2_OFFSET_Y1", GC.bInfo->RegPath, SECBUFVTXOFFX_2SMPL_CORRECT_DEF, SECBUFVTXOFFY_2SMPL_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA2_OFFSET_Y1", GC.bInfo->RegPath, SECBUFVTXOFFY_2SMPL_CORRECT_DEF);	// 75
+  _GlideRoot.environment.aaYOffset[10][3]   = GLIDE_34GETENV_Y("FX_GLIDE_AA2_OFFSET_X0", "FX_GLIDE_AA2_OFFSET_Y0", GC.bInfo->RegPath, PRIBUFVTXOFFX_2SMPL_CORRECT_DEF, PRIBUFVTXOFFY_2SMPL_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA2_OFFSET_Y0", GC.bInfo->RegPath, PRIBUFVTXOFFY_2SMPL_CORRECT_DEF);	// 25
+  _GlideRoot.environment.aaYOffset[10][4]   = GLIDE_34GETENV_Y("FX_GLIDE_AA2_OFFSET_X0", "FX_GLIDE_AA2_OFFSET_Y0", GC.bInfo->RegPath, PRIBUFVTXOFFX_2SMPL_CORRECT_DEF, PRIBUFVTXOFFY_2SMPL_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA2_OFFSET_Y0", GC.bInfo->RegPath, PRIBUFVTXOFFY_2SMPL_CORRECT_DEF);	// 25
+  _GlideRoot.environment.aaYOffset[10][5]   = GLIDE_34GETENV_Y("FX_GLIDE_AA2_OFFSET_X1", "FX_GLIDE_AA2_OFFSET_Y1", GC.bInfo->RegPath, SECBUFVTXOFFX_2SMPL_CORRECT_DEF, SECBUFVTXOFFY_2SMPL_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA2_OFFSET_Y1", GC.bInfo->RegPath, SECBUFVTXOFFY_2SMPL_CORRECT_DEF);	// 75
+  _GlideRoot.environment.aaYOffset[10][6]   = GLIDE_34GETENV_Y("FX_GLIDE_AA2_OFFSET_X1", "FX_GLIDE_AA2_OFFSET_Y1", GC.bInfo->RegPath, SECBUFVTXOFFX_2SMPL_CORRECT_DEF, SECBUFVTXOFFY_2SMPL_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA2_OFFSET_Y1", GC.bInfo->RegPath, SECBUFVTXOFFY_2SMPL_CORRECT_DEF);	// 75
+  _GlideRoot.environment.aaYOffset[10][7]   = GLIDE_34GETENV_Y("FX_GLIDE_AA2_OFFSET_X0", "FX_GLIDE_AA2_OFFSET_Y0", GC.bInfo->RegPath, PRIBUFVTXOFFX_2SMPL_CORRECT_DEF, PRIBUFVTXOFFY_2SMPL_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA2_OFFSET_Y0", GC.bInfo->RegPath, PRIBUFVTXOFFY_2SMPL_CORRECT_DEF);	// 25
+
+  /* 4chip 4xaa */
+  /* set jitter dispersity for 4xaa */
+  _GlideRoot.environment.aaJitterDisp      = GLIDE_FGETENV("FX_GLIDE_AA_JITTERDISP", GC.bInfo->RegPath, 1.0f);
+  GDBG_INFO(80,"      aaJitterDisp: %f\n",_GlideRoot.environment.aaJitterDisp);
+  /* set rotation for 4xaa */
+  _GlideRoot.environment.aaGridRotation    = GLIDE_FGETENV("FX_GLIDE_AA_GRIDROTATION", GC.bInfo->RegPath, 27.5f) - 27.5f;
+  GDBG_INFO(80,"    aaGridRotation: %f\n",_GlideRoot.environment.aaGridRotation);
+  _GlideRoot.environment.aaXOffset[11][0]   = GLIDE_34GETENV_X("FX_GLIDE_AA4_OFFSET_X0", "FX_GLIDE_AA4_OFFSET_Y0", GC.bInfo->RegPath, PRIBUFVTXOFFX_4SMPL_CHP0_CORRECT_DEF, PRIBUFVTXOFFY_4SMPL_CHP0_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA4_OFFSET_X0", GC.bInfo->RegPath, PRIBUFVTXOFFX_4SMPL_CORRECT_CHP0_DEF);	// 375
+  _GlideRoot.environment.aaXOffset[11][1]   = GLIDE_34GETENV_X("FX_GLIDE_AA4_OFFSET_X2", "FX_GLIDE_AA4_OFFSET_Y2", GC.bInfo->RegPath, PRIBUFVTXOFFX_4SMPL_CHP1_CORRECT_DEF, PRIBUFVTXOFFY_4SMPL_CHP1_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA4_OFFSET_X2", GC.bInfo->RegPath, PRIBUFVTXOFFX_4SMPL_CORRECT_CHP1_DEF); 
+  _GlideRoot.environment.aaXOffset[11][2]   = GLIDE_34GETENV_X("FX_GLIDE_AA4_OFFSET_X1", "FX_GLIDE_AA4_OFFSET_Y1", GC.bInfo->RegPath, SECBUFVTXOFFX_4SMPL_CHP0_CORRECT_DEF, SECBUFVTXOFFY_4SMPL_CHP0_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA4_OFFSET_X1", GC.bInfo->RegPath, SECBUFVTXOFFX_4SMPL_CORRECT_CHP0_DEF);	// 875
+  _GlideRoot.environment.aaXOffset[11][3]   = GLIDE_34GETENV_X("FX_GLIDE_AA4_OFFSET_X3", "FX_GLIDE_AA4_OFFSET_Y3", GC.bInfo->RegPath, SECBUFVTXOFFX_4SMPL_CHP1_CORRECT_DEF, SECBUFVTXOFFY_4SMPL_CHP1_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA4_OFFSET_X3", GC.bInfo->RegPath, SECBUFVTXOFFX_4SMPL_CORRECT_CHP1_DEF); 
+  _GlideRoot.environment.aaXOffset[11][4]   = GLIDE_34GETENV_X("FX_GLIDE_AA4_OFFSET_X2", "FX_GLIDE_AA4_OFFSET_Y2", GC.bInfo->RegPath, PRIBUFVTXOFFX_4SMPL_CHP1_CORRECT_DEF, PRIBUFVTXOFFY_4SMPL_CHP1_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA4_OFFSET_X2", GC.bInfo->RegPath, PRIBUFVTXOFFX_4SMPL_CORRECT_CHP1_DEF);	// 125 
+  _GlideRoot.environment.aaXOffset[11][5]   = GLIDE_34GETENV_X("FX_GLIDE_AA4_OFFSET_X0", "FX_GLIDE_AA4_OFFSET_Y0", GC.bInfo->RegPath, PRIBUFVTXOFFX_4SMPL_CHP0_CORRECT_DEF, PRIBUFVTXOFFY_4SMPL_CHP0_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA4_OFFSET_X0", GC.bInfo->RegPath, PRIBUFVTXOFFX_4SMPL_CORRECT_CHP0_DEF);
+  _GlideRoot.environment.aaXOffset[11][6]   = GLIDE_34GETENV_X("FX_GLIDE_AA4_OFFSET_X3", "FX_GLIDE_AA4_OFFSET_Y3", GC.bInfo->RegPath, SECBUFVTXOFFX_4SMPL_CHP1_CORRECT_DEF, SECBUFVTXOFFY_4SMPL_CHP1_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA4_OFFSET_X3", GC.bInfo->RegPath, SECBUFVTXOFFX_4SMPL_CORRECT_CHP1_DEF);	// 625
+  _GlideRoot.environment.aaXOffset[11][7]   = GLIDE_34GETENV_X("FX_GLIDE_AA4_OFFSET_X1", "FX_GLIDE_AA4_OFFSET_Y1", GC.bInfo->RegPath, SECBUFVTXOFFX_4SMPL_CHP0_CORRECT_DEF, SECBUFVTXOFFY_4SMPL_CHP0_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA4_OFFSET_X1", GC.bInfo->RegPath, SECBUFVTXOFFX_4SMPL_CORRECT_CHP0_DEF);	
+
+  _GlideRoot.environment.aaYOffset[11][0]   = GLIDE_34GETENV_Y("FX_GLIDE_AA4_OFFSET_X0", "FX_GLIDE_AA4_OFFSET_Y0", GC.bInfo->RegPath, PRIBUFVTXOFFX_4SMPL_CHP0_CORRECT_DEF, PRIBUFVTXOFFY_4SMPL_CHP0_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA4_OFFSET_Y0", GC.bInfo->RegPath, PRIBUFVTXOFFY_4SMPL_CORRECT_CHP0_DEF);	// 125
+  _GlideRoot.environment.aaYOffset[11][1]   = GLIDE_34GETENV_Y("FX_GLIDE_AA4_OFFSET_X2", "FX_GLIDE_AA4_OFFSET_Y2", GC.bInfo->RegPath, PRIBUFVTXOFFX_4SMPL_CHP1_CORRECT_DEF, PRIBUFVTXOFFY_4SMPL_CHP1_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA4_OFFSET_Y2", GC.bInfo->RegPath, PRIBUFVTXOFFY_4SMPL_CORRECT_CHP1_DEF);    
+  _GlideRoot.environment.aaYOffset[11][2]   = GLIDE_34GETENV_Y("FX_GLIDE_AA4_OFFSET_X1", "FX_GLIDE_AA4_OFFSET_Y1", GC.bInfo->RegPath, SECBUFVTXOFFX_4SMPL_CHP0_CORRECT_DEF, SECBUFVTXOFFY_4SMPL_CHP0_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA4_OFFSET_Y1", GC.bInfo->RegPath, SECBUFVTXOFFY_4SMPL_CORRECT_CHP0_DEF);	// 
+  _GlideRoot.environment.aaYOffset[11][3]   = GLIDE_34GETENV_Y("FX_GLIDE_AA4_OFFSET_X3", "FX_GLIDE_AA4_OFFSET_Y3", GC.bInfo->RegPath, SECBUFVTXOFFX_4SMPL_CHP1_CORRECT_DEF, SECBUFVTXOFFY_4SMPL_CHP1_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA4_OFFSET_Y3", GC.bInfo->RegPath, SECBUFVTXOFFY_4SMPL_CORRECT_CHP1_DEF);    
+  _GlideRoot.environment.aaYOffset[11][4]   = GLIDE_34GETENV_Y("FX_GLIDE_AA4_OFFSET_X2", "FX_GLIDE_AA4_OFFSET_Y2", GC.bInfo->RegPath, PRIBUFVTXOFFX_4SMPL_CHP1_CORRECT_DEF, PRIBUFVTXOFFY_4SMPL_CHP1_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA4_OFFSET_Y2", GC.bInfo->RegPath, PRIBUFVTXOFFY_4SMPL_CORRECT_CHP1_DEF); 
+  _GlideRoot.environment.aaYOffset[11][5]   = GLIDE_34GETENV_Y("FX_GLIDE_AA4_OFFSET_X0", "FX_GLIDE_AA4_OFFSET_Y0", GC.bInfo->RegPath, PRIBUFVTXOFFX_4SMPL_CHP0_CORRECT_DEF, PRIBUFVTXOFFY_4SMPL_CHP0_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA4_OFFSET_Y0", GC.bInfo->RegPath, PRIBUFVTXOFFY_4SMPL_CORRECT_CHP0_DEF);
+  _GlideRoot.environment.aaYOffset[11][6]   = GLIDE_34GETENV_Y("FX_GLIDE_AA4_OFFSET_X3", "FX_GLIDE_AA4_OFFSET_Y3", GC.bInfo->RegPath, SECBUFVTXOFFX_4SMPL_CHP1_CORRECT_DEF, SECBUFVTXOFFY_4SMPL_CHP1_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA4_OFFSET_Y3", GC.bInfo->RegPath, SECBUFVTXOFFY_4SMPL_CORRECT_CHP1_DEF); 
+  _GlideRoot.environment.aaYOffset[11][7]   = GLIDE_34GETENV_Y("FX_GLIDE_AA4_OFFSET_X1", "FX_GLIDE_AA4_OFFSET_Y1", GC.bInfo->RegPath, SECBUFVTXOFFX_4SMPL_CHP0_CORRECT_DEF, SECBUFVTXOFFY_4SMPL_CHP0_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA4_OFFSET_Y1", GC.bInfo->RegPath, SECBUFVTXOFFY_4SMPL_CORRECT_CHP0_DEF);    
+
+  /* 4chip 8xaa */
+  /* set jitter dispersity for 8xaa */
+  _GlideRoot.environment.aaJitterDisp      = GLIDE_FGETENV("FX_GLIDE_AA_JITTERDISP", GC.bInfo->RegPath, 1.0f);
+  GDBG_INFO(80,"      aaJitterDisp: %f\n",_GlideRoot.environment.aaJitterDisp);
+  /* set rotation for 8xaa */
+  _GlideRoot.environment.aaGridRotation    = GLIDE_FGETENV("FX_GLIDE_AA_GRIDROTATION", GC.bInfo->RegPath, 27.5f) - 27.5f;
+  GDBG_INFO(80,"    aaGridRotation: %f\n",_GlideRoot.environment.aaGridRotation);
+  _GlideRoot.environment.aaXOffset[12][0]   = GLIDE_34GETENV_X("FX_GLIDE_AA8_OFFSET_X0", "FX_GLIDE_AA8_OFFSET_Y0", GC.bInfo->RegPath, PRIBUFVTXOFFX_8SMPL_CHP0_CORRECT_DEF, PRIBUFVTXOFFY_8SMPL_CHP0_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA8_OFFSET_X0", GC.bInfo->RegPath, PRIBUFVTXOFFX_8SMPL_CHP0_CORRECT_DEF);
+  _GlideRoot.environment.aaXOffset[12][1]   = GLIDE_34GETENV_X("FX_GLIDE_AA8_OFFSET_X1", "FX_GLIDE_AA8_OFFSET_Y1", GC.bInfo->RegPath, SECBUFVTXOFFX_8SMPL_CHP0_CORRECT_DEF, SECBUFVTXOFFY_8SMPL_CHP0_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA8_OFFSET_X1", GC.bInfo->RegPath, SECBUFVTXOFFX_8SMPL_CHP0_CORRECT_DEF);
+  _GlideRoot.environment.aaXOffset[12][2]   = GLIDE_34GETENV_X("FX_GLIDE_AA8_OFFSET_X2", "FX_GLIDE_AA8_OFFSET_Y2", GC.bInfo->RegPath, PRIBUFVTXOFFX_8SMPL_CHP1_CORRECT_DEF, PRIBUFVTXOFFY_8SMPL_CHP1_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA8_OFFSET_X2", GC.bInfo->RegPath, PRIBUFVTXOFFX_8SMPL_CHP1_CORRECT_DEF);
+  _GlideRoot.environment.aaXOffset[12][3]   = GLIDE_34GETENV_X("FX_GLIDE_AA8_OFFSET_X3", "FX_GLIDE_AA8_OFFSET_Y3", GC.bInfo->RegPath, SECBUFVTXOFFX_8SMPL_CHP1_CORRECT_DEF, SECBUFVTXOFFY_8SMPL_CHP1_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA8_OFFSET_X3", GC.bInfo->RegPath, SECBUFVTXOFFX_8SMPL_CHP1_CORRECT_DEF);
+  _GlideRoot.environment.aaXOffset[12][4]   = GLIDE_34GETENV_X("FX_GLIDE_AA8_OFFSET_X4", "FX_GLIDE_AA8_OFFSET_Y4", GC.bInfo->RegPath, PRIBUFVTXOFFX_8SMPL_CHP2_CORRECT_DEF, PRIBUFVTXOFFY_8SMPL_CHP2_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA8_OFFSET_X4", GC.bInfo->RegPath, PRIBUFVTXOFFX_8SMPL_CHP2_CORRECT_DEF);
+  _GlideRoot.environment.aaXOffset[12][5]   = GLIDE_34GETENV_X("FX_GLIDE_AA8_OFFSET_X5", "FX_GLIDE_AA8_OFFSET_Y5", GC.bInfo->RegPath, SECBUFVTXOFFX_8SMPL_CHP2_CORRECT_DEF, SECBUFVTXOFFY_8SMPL_CHP2_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA8_OFFSET_X5", GC.bInfo->RegPath, SECBUFVTXOFFX_8SMPL_CHP2_CORRECT_DEF);
+  _GlideRoot.environment.aaXOffset[12][6]   = GLIDE_34GETENV_X("FX_GLIDE_AA8_OFFSET_X6", "FX_GLIDE_AA8_OFFSET_Y6", GC.bInfo->RegPath, PRIBUFVTXOFFX_8SMPL_CHP3_CORRECT_DEF, PRIBUFVTXOFFY_8SMPL_CHP3_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA8_OFFSET_X6", GC.bInfo->RegPath, PRIBUFVTXOFFX_8SMPL_CHP3_CORRECT_DEF);
+  _GlideRoot.environment.aaXOffset[12][7]   = GLIDE_34GETENV_X("FX_GLIDE_AA8_OFFSET_X7", "FX_GLIDE_AA8_OFFSET_Y7", GC.bInfo->RegPath, SECBUFVTXOFFX_8SMPL_CHP3_CORRECT_DEF, SECBUFVTXOFFY_8SMPL_CHP3_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA8_OFFSET_X7", GC.bInfo->RegPath, SECBUFVTXOFFX_8SMPL_CHP3_CORRECT_DEF);
+
+  _GlideRoot.environment.aaYOffset[12][0]   = GLIDE_34GETENV_Y("FX_GLIDE_AA8_OFFSET_X0", "FX_GLIDE_AA8_OFFSET_Y0", GC.bInfo->RegPath, PRIBUFVTXOFFX_8SMPL_CHP0_CORRECT_DEF, PRIBUFVTXOFFY_8SMPL_CHP0_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA8_OFFSET_Y0", GC.bInfo->RegPath, PRIBUFVTXOFFY_8SMPL_CHP0_CORRECT_DEF);
+  _GlideRoot.environment.aaYOffset[12][1]   = GLIDE_34GETENV_Y("FX_GLIDE_AA8_OFFSET_X1", "FX_GLIDE_AA8_OFFSET_Y1", GC.bInfo->RegPath, SECBUFVTXOFFX_8SMPL_CHP0_CORRECT_DEF, SECBUFVTXOFFY_8SMPL_CHP0_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA8_OFFSET_Y1", GC.bInfo->RegPath, SECBUFVTXOFFY_8SMPL_CHP0_CORRECT_DEF);
+  _GlideRoot.environment.aaYOffset[12][2]   = GLIDE_34GETENV_Y("FX_GLIDE_AA8_OFFSET_X2", "FX_GLIDE_AA8_OFFSET_Y2", GC.bInfo->RegPath, PRIBUFVTXOFFX_8SMPL_CHP1_CORRECT_DEF, PRIBUFVTXOFFY_8SMPL_CHP1_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA8_OFFSET_Y2", GC.bInfo->RegPath, PRIBUFVTXOFFY_8SMPL_CHP1_CORRECT_DEF);
+  _GlideRoot.environment.aaYOffset[12][3]   = GLIDE_34GETENV_Y("FX_GLIDE_AA8_OFFSET_X3", "FX_GLIDE_AA8_OFFSET_Y3", GC.bInfo->RegPath, SECBUFVTXOFFX_8SMPL_CHP1_CORRECT_DEF, SECBUFVTXOFFY_8SMPL_CHP1_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA8_OFFSET_Y3", GC.bInfo->RegPath, SECBUFVTXOFFY_8SMPL_CHP1_CORRECT_DEF);
+  _GlideRoot.environment.aaYOffset[12][4]   = GLIDE_34GETENV_Y("FX_GLIDE_AA8_OFFSET_X4", "FX_GLIDE_AA8_OFFSET_Y4", GC.bInfo->RegPath, PRIBUFVTXOFFX_8SMPL_CHP2_CORRECT_DEF, PRIBUFVTXOFFY_8SMPL_CHP2_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA8_OFFSET_Y4", GC.bInfo->RegPath, PRIBUFVTXOFFY_8SMPL_CHP2_CORRECT_DEF);
+  _GlideRoot.environment.aaYOffset[12][5]   = GLIDE_34GETENV_Y("FX_GLIDE_AA8_OFFSET_X5", "FX_GLIDE_AA8_OFFSET_Y5", GC.bInfo->RegPath, SECBUFVTXOFFX_8SMPL_CHP2_CORRECT_DEF, SECBUFVTXOFFY_8SMPL_CHP2_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA8_OFFSET_Y5", GC.bInfo->RegPath, SECBUFVTXOFFY_8SMPL_CHP2_CORRECT_DEF);
+  _GlideRoot.environment.aaYOffset[12][6]   = GLIDE_34GETENV_Y("FX_GLIDE_AA8_OFFSET_X6", "FX_GLIDE_AA8_OFFSET_Y6", GC.bInfo->RegPath, PRIBUFVTXOFFX_8SMPL_CHP3_CORRECT_DEF, PRIBUFVTXOFFY_8SMPL_CHP3_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA8_OFFSET_Y6", GC.bInfo->RegPath, PRIBUFVTXOFFY_8SMPL_CHP3_CORRECT_DEF);
+  _GlideRoot.environment.aaYOffset[12][7]   = GLIDE_34GETENV_Y("FX_GLIDE_AA8_OFFSET_X7", "FX_GLIDE_AA8_OFFSET_Y7", GC.bInfo->RegPath, SECBUFVTXOFFX_8SMPL_CHP3_CORRECT_DEF, SECBUFVTXOFFY_8SMPL_CHP3_CORRECT_DEF);//GLIDE_34GETENV("FX_GLIDE_AA8_OFFSET_Y7", GC.bInfo->RegPath, SECBUFVTXOFFY_8SMPL_CHP3_CORRECT_DEF);
+  
+  /*
+   * AJB-  Support the slightly silly way the DirectX gang controls
+   *       SLI & AA from the 3dfx tools control panel, just to make
+   *       life a little easier for Reid.
+   *
+   *       Here is a breakdown of the bizarre table of magic numbers:
+   *
+   *       0 - SLI & AA disable
+   *       1 - SLI disabled, 2 sample AA enabled			
+   *       2 - 2-way SLI enabled, AA disabled				
+   *       3 - 2-way SLI enabled, 2 sample AA enabled		
+   *       4 - SLI disabled, 4 sample AA enabled			
+   *       5 - 4-way SLI enabled, AA disabled				
+   *       6 - 4-way SLI enabled, 2 sample AA enabled		
+   *       7 - 2-way SLI enabled, 4 sample AA enabled
+   *	   8 - SLI disabled, 8 sample AA enabled
+   *
+   *       to add to the silliness:
+   *
+   *       settings 0 & 1 are valid for all configurations
+   *       settings 2, 3 & 4 are valid for 2 chip boards only
+   *       settings 5, 6 & 7 are valid for 4 chip boards only
+   *
+   *       to make life easier on everyone, we won't enforce the board
+   *       type restriction and we will default to use whatever SLI
+   *       is available with no AA if the variable cannot be found.
+   */
+  _GlideRoot.environment.forceSingleChip = 0 ;
+  _GlideRoot.environment.aaSample = 0 ;
+
+  switch(GLIDE_GETENV("SSTH3_SLI_AA_CONFIGURATION", GC.bInfo->RegPath, 2L))
+  { 
+    case 1:
+      _GlideRoot.environment.aaSample = 2 ;
+    case 0:
+      _GlideRoot.environment.forceSingleChip = 1 ;
+      break ;
+    case 3:
+    case 6:
+      _GlideRoot.environment.aaSample = 2 ;
+      break ;
+    case 4:
+    case 7:
+      _GlideRoot.environment.aaSample = 4 ;
+      break;
+//8xaa
+    case 8:
+      _GlideRoot.environment.aaSample = 8 ;
+      break ;
+    
+    default:
+      break ;
+  }
+
+  /*
+  ** AJB-  This lets Joe bag-o-donuts force 32bpp & AA rendering
+  **       for apps that call grSstWinOpen.
+  */
+  _GlideRoot.environment.outputBpp = GLIDE_GETENV("FX_GLIDE_BPP", GC.bInfo->RegPath, 0L) ;
+
+  /* Note- If the old school Glide env. vars for AA sample & Num chips
+   * are active, they should ALWAYS override the control panel variable
+   */
+  if (GETENV("FX_GLIDE_AA_SAMPLE", GC.bInfo->RegPath))
+    _GlideRoot.environment.aaSample = atol(GETENV("FX_GLIDE_AA_SAMPLE", GC.bInfo->RegPath)) ;
+
+  if (GLIDE_GETENV("FX_GLIDE_NUM_CHIPS", GC.bInfo->RegPath, 0L) > 1)
+    _GlideRoot.environment.forceSingleChip = 0 ;
+
+  /*
+  **  CHD - This let's Joe bag-o-croissant force rendering-column width.
+  */
+  _GlideRoot.environment.columnWidth = GLIDE_GETENV("FX_GLIDE_COLUMN_WIDTH", GC.bInfo->RegPath, 32L) ;
+  /*
+   * AJB- This lets those lucky people with non-flaky SLI slave chips
+   *      enable the WAX functions that cause us unlucky folks to hang.
+   */
+  _GlideRoot.environment.waxon = GLIDE_GETENV("FX_GLIDE_WAX_ON", GC.bInfo->RegPath, 1L) ;
+
+  /*
+   * KCD- Let user toggle AA on and off on the fly to impress their friends.
+   */
+  _GlideRoot.environment.aaToggleKey = GLIDE_GETENV("FX_GLIDE_AA_TOGGLE_KEY", GC.bInfo->RegPath, 0L) ;
+
+  /* Save off 32-bit screenshots from four-sample 16-bit AA buffers */
+  _GlideRoot.environment.aaScreenshotKey = GLIDE_GETENV("FX_GLIDE_SCREENSHOT_KEY", GC.bInfo->RegPath, 0L) ;
+
+  /* Which way to do 2-sample AA? */
+  _GlideRoot.environment.forceOldAA = GLIDE_GETENV("FX_GLIDE_FORCE_OLD_AA", GC.bInfo->RegPath, 0L);
+
+  /*
+   * AJB- 1= Always analog sli, 0= Glide decides, -1= always digital
+   */
+  _GlideRoot.environment.analogSli = GLIDE_GETENV("FX_GLIDE_ANALOG_SLI", GC.bInfo->RegPath, 0L) ;
+
+  _GlideRoot.environment.lodBias = GLIDE_GETENV("FX_GLIDE_LOD_BIAS", GC.bInfo->RegPath, 0L) ;
+
+  /****************************************************************** 
+   * 5/4/99 gregk
+   * Adding user support for turning on/off dither substraction
+   * According to Alpha Blending Quality Tab of control panel choices   
+   * Optimal/Sharper -> disable dither subtraction    
+   * Smoother        -> enable  dither subtraction                     
+   ******************************************************************/  
+   ditherMode = GLIDE_GETENV("SSTH3_ALPHADITHERMODE", GC.bInfo->RegPath, 1L);
+   switch(ditherMode)     
+      {
+      default:
+      case OPTIMAL: /* Or Automatic? */
+      case SHARPER:
+        _GlideRoot.environment.disableDitherSub = FXTRUE;
+        break;
+      case SMOOTHER:
+        _GlideRoot.environment.disableDitherSub = FXFALSE;
+        break;
+      }  
+    GDBG_INFO(80,"  disableDitherSub: %d\n",_GlideRoot.environment.disableDitherSub);  
+  
+  
+  _GlideRoot.environment.texLodDither      = GLIDE_GETENV("FX_GLIDE_LOD_DITHER", GC.bInfo->RegPath, 0) ? SST_TLODDITHER : 0x00UL;
+  GDBG_INFO(80,"      texLodDither: %d\n",_GlideRoot.environment.texLodDither);
+  _GlideRoot.environment.texSubLodDither = GLIDE_GETENV("FX_GLIDE_LOD_SUBSAMPLE_DITHER", GC.bInfo->RegPath, 1L) ;
+  GDBG_INFO(80,"   texSubLodDither: %d\n",_GlideRoot.environment.texSubLodDither );
+  _GlideRoot.environment.nColorBuffer      = GLIDE_GETENV("FX_GLIDE_ALLOC_COLOR", GC.bInfo->RegPath, -1L);
+  GDBG_INFO(80,"      nColorBuffer: %d\n",_GlideRoot.environment.nColorBuffer);
+  _GlideRoot.environment.tmuMemory =       GLIDE_GETENV("FX_GLIDE_TMU_MEMSIZE", GC.bInfo->RegPath, -1L);
+  GDBG_INFO(80,"\ttmuMemory: %d\n",_GlideRoot.environment.tmuMemory);
+  _GlideRoot.environment.nAuxBuffer        = GLIDE_GETENV("FX_GLIDE_ALLOC_AUX", GC.bInfo->RegPath, -1L);    
+  GDBG_INFO(80,"        nAuxBuffer: %d\n",_GlideRoot.environment.nAuxBuffer);
+  _GlideRoot.environment.swFifoLWM         = GLIDE_GETENV("FX_GLIDE_LWM", GC.bInfo->RegPath, -1L);
+  GDBG_INFO(80,"         swFifoLWM: %d\n",_GlideRoot.environment.swFifoLWM);
+  _GlideRoot.environment.swapInterval      = GLIDE_GETENV("FX_GLIDE_SWAPINTERVAL", GC.bInfo->RegPath, -1L);
+  GDBG_INFO(80,"      swapInterval: %d\n",_GlideRoot.environment.swapInterval);
+  _GlideRoot.environment.snapshot          = GLIDE_GETENV("FX_SNAPSHOT", GC.bInfo->RegPath, -1L);
+  GDBG_INFO(80,"          snapshot: %d\n",_GlideRoot.environment.snapshot);
+  _GlideRoot.environment.guardbandclipping = GLIDE_GETENV("FX_GLIDE_GBC", GC.bInfo->RegPath, 1L);
+  GDBG_INFO(80," guardbandclipping: %d\n",_GlideRoot.environment.guardbandclipping);
+  /* KoolSmoky - enable 2ppc only in certain condition. -1=disable 1=enable 0=glide desides. disabled for now */
+  _GlideRoot.environment.do2ppc            = GLIDE_GETENV("FX_GLIDE_2PPC", GC.bInfo->RegPath, -1L);
+  GDBG_INFO(80," do2ppc           : %d\n",_GlideRoot.environment.do2ppc);
+  _GlideRoot.environment.band2ppc          = GLIDE_GETENV("FX_GLIDE_2PPC_BAND", GC.bInfo->RegPath, 1L/*2L*/);
+  GDBG_INFO(80," band2ppc         : %d\n",_GlideRoot.environment.band2ppc);
+  _GlideRoot.environment.sliBandHeight     = GLIDE_GETENV("FX_GLIDE_SLI_BAND_HEIGHT", GC.bInfo->RegPath, 0L);
+  GDBG_INFO(80," sliBandHeight    : %d\n",_GlideRoot.environment.sliBandHeight);
+  _GlideRoot.environment.aaClip     = GLIDE_GETENV("FX_GLIDE_AA_CLIP", GC.bInfo->RegPath, 1L);
+  GDBG_INFO(80," aaClip    : %d\n",_GlideRoot.environment.aaClip);
+
+  /* [gtxe] LFB RAW read/write
+   * DOS: raw LFB access (Windows behaviour, stride bufLfbStride = 0x2000)
+   * for 565 locks without pixel pipeline. It is the default; both locks must
+   * agree because some games (Screamer Rally, OpenGL) take the stride from the
+   * write lock and also use it for reads.
+   *   FX_GLIDE_LFB_RAW_READ=0 (or -1)   read locks use the 3D LFB window
+   *   FX_GLIDE_LFB_RAW_WRITE=0 (or -1)  write locks use the 3D LFB window
+   *                                     (needed by games that keep one write
+   *                                     lock over many buffer swaps, for
+   *                                     example Carmageddon: the raw pointer
+   *                                     is a fixed buffer and would flicker)
+   * Never used with AA (grPixelSample > 1): the raw buffer addresses are not
+   * usable there (crash). */
+  _GlideRoot.environment.LfbRawRead        = GLIDE_GETENV("FX_GLIDE_LFB_RAW_READ", GC.bInfo->RegPath, 1L);
+  GDBG_INFO(80," LfbRawRead       : %d\n",_GlideRoot.environment.LfbRawRead);
+  _GlideRoot.environment.LfbRawWrite       = GLIDE_GETENV("FX_GLIDE_LFB_RAW_WRITE", GC.bInfo->RegPath, 1L);
+  GDBG_INFO(80," LfbRawWrite      : %d\n",_GlideRoot.environment.LfbRawWrite);
+  _GlideRoot.environment.LfbStride         = GLIDE_GETENV("FX_GLIDE_LFB_STRIDE", GC.bInfo->RegPath, 1L);
+  GDBG_INFO(80," LfbStride        : %d\n",_GlideRoot.environment.LfbStride);
+
+
+  /* KoolSmoky - there is a possibility that grEnable(GR_OPENGL_MODE_EXT) is called once
+   * but grSstSelect is called multiple times, so we won't retreive the sliBandHeightForce
+   * envar if it's already set to openGL app.
+   */
+  //if( _GlideRoot.environment.sliBandHeightForce != FXTRUE )
+  //  _GlideRoot.environment.sliBandHeightForce = GLIDE_GETENV("FX_GLIDE_FORCE_SLI_BAND_HEIGHT", GC.bInfo->RegPath, 0L);
+  //GDBG_INFO(80," sliBandHeightForce : %d\n",_GlideRoot.environment.sliBandHeightForce);
+
+  _GlideRoot.environment.swapPendingCount  = GLIDE_GETENV("FX_GLIDE_SWAPPENDINGCOUNT", GC.bInfo->RegPath, 1L);
+  if (_GlideRoot.environment.swapPendingCount > 3)
+    _GlideRoot.environment.swapPendingCount = 3;
+  if (_GlideRoot.environment.swapPendingCount < 0)
+    _GlideRoot.environment.swapPendingCount = 0;
+  GDBG_INFO(80," swapPendingCount : %d\n",_GlideRoot.environment.swapPendingCount);
+
+  /* KoolSmoky - the default RGB gamma reset to 1.3 */
+  _GlideRoot.environment.gammaR = GLIDE_FGETENV("SSTH3_RGAMMA", GC.bInfo->RegPath, 1.3f);
+  _GlideRoot.environment.gammaG = GLIDE_FGETENV("SSTH3_GGAMMA", GC.bInfo->RegPath, 1.3f);
+  _GlideRoot.environment.gammaB = GLIDE_FGETENV("SSTH3_BGAMMA", GC.bInfo->RegPath, 1.3f);
+  
+  _GlideRoot.environment.useAppGamma  = GLIDE_GETENV("FX_GLIDE_USE_APP_GAMMA", GC.bInfo->RegPath, 0L); /* [gtxe] changed default to 0 */
+
+  /* The x86 CPU detection is not built (cpudtect_stubs.c), no CPU specific procs. */
+  _GlideRoot.CPUType = GLIDE_GETENV("FX_CPU", GC.bInfo->RegPath, 0x0UL);    
+  GDBG_INFO(0,"               cpu: 0x%x\n",_GlideRoot.CPUType);
 
   /* Setup the basic proc tables based on the cpu type. */
   {
-    _GlideRoot.CPUType = 0x0UL; // Clemens patch: hardcode for now GLIDE_GETENV("FX_CPU", _cpu_detect_asm() );
-    GDBG_INFO(80,"\tcpu: %d\n",_GlideRoot.CPUType);
-      
-    /* Default case */
+    /* Default case - rasterization routines */
 #if GLIDE_DISPATCH_SETUP
     _GlideRoot.curTriProcs = _triSetupProcs + 0;
 #endif /* GLIDE_DISPATCH_SETUP */
-
+    
+    /* Default case - texture download procs */
     _GlideRoot.curTexProcs = _texDownloadProcs + 0;
-      
+    
+    /* null proc case */
+#define ARRAY_LAST(__array) ((sizeof(__array) / sizeof((__array)[0])) - 1)
+#if GLIDE_DISPATCH_SETUP
+    _GlideRoot.nullTriProcs = _triSetupProcs + ARRAY_LAST(_triSetupProcs);
+#endif /* GLIDE_DISPATCH_SETUP */
+    _GlideRoot.nullTexProcs = _texDownloadProcs + ARRAY_LAST(_texDownloadProcs);
+#undef ARRAY_LAST
+    
     /* Check for vendor specific optimization cases */
     switch((_GlideRoot.CPUType & 0xFFFF0000UL) >> 16UL) {
     case kCPUVendorIntel:
       break;
-        
+
+#if GL_AMD3D
     case kCPUVendorAMD:
     case kCPUVendorCyrix:
     case kCPUVendorIDT:
-      if ((_GlideRoot.CPUType & 0x02UL) == 0x02UL) { /* MMX & 3DNow!(tm) feature bits set */
+      if ((_GlideRoot.CPUType & 0x2L) == 0x2UL) {  /* MMX and 3DNow! feature bits set */
+        GDBG_INFO(0,"using MMX and 3DNow!\n");
+        /* rasterization routines */
 #if GLIDE_DISPATCH_SETUP
         _GlideRoot.curTriProcs = _triSetupProcs + 1;
 #endif /* GLIDE_DISPATCH_SETUP */
 
+        /* texture download procs */
         _GlideRoot.curTexProcs = _texDownloadProcs + 1;
       }
       break;
-        
+#endif /* GL_AMD3D */
+
     case kCPUVendorUnknown:
     default:
       break;
     }
   }
   
-  _GlideRoot.environment.emulRush = (GETENV("FX_GLIDE_EMUL_RUSH") != NULL);
-  GDBG_INFO(80,"\temulate Rush: %d\n", _GlideRoot.environment.emulRush);
-  
-  _GlideRoot.environment.autoBump = (GETENV("FX_GLIDE_BUMP") == NULL);
+#if __POWERPC__ && PCI_BUMP_N_GRIND
+  _GlideRoot.environment.autoBump = FXFALSE;
+#else  
+  _GlideRoot.environment.autoBump = GETENV("FX_GLIDE_BUMP", GC.bInfo->RegPath) == NULL;
+#endif  
   GDBG_INFO(80, "\tautoBump:          %s\n",
             _GlideRoot.environment.autoBump ? "FXTRUE" : "FXFALSE");
   
-  if (GETENV("FX_GLIDE_BUMPSIZE"))
-  {
-    unsigned int u;
-    if (sscanf(GETENV("FX_GLIDE_BUMPSIZE"), "%x", &u) == 1)
-      _GlideRoot.environment.bumpSize = u;
-  }
+  if (GETENV("FX_GLIDE_BUMPSIZE", GC.bInfo->RegPath))
+    sscanf(GETENV("FX_GLIDE_BUMPSIZE", GC.bInfo->RegPath), "%x",
+           &_GlideRoot.environment.bumpSize);
   else
+#if __POWERPC__  
+    _GlideRoot.environment.bumpSize = 0x1000;
+#else
     _GlideRoot.environment.bumpSize = 0x10000;
-  GDBG_INFO(80, "\tbumpSize:          0x%x\n", _GlideRoot.environment.bumpSize);
+#endif
+
+  _GlideRoot.environment.fenceLimit =
+    GLIDE_GETENV("FX_GLIDE_FENCE_LIMIT", GC.bInfo->RegPath, 0x10000);
+  if (_GlideRoot.environment.fenceLimit > 0x10000)
+    _GlideRoot.environment.fenceLimit = 0x10000;
   
-  _GlideRoot.environment.bumpSize >>= 2; /* So we don't have to later */
-
-  _GlideRoot.environment.grxClk = GLIDE_GETENV("FX_GLIDE_GRXCLK", -1);
-
-  GDBG_INFO(80, "\tGamma R:          %1.1f\n",
-            _GlideRoot.environment.gammaR);
-  GDBG_INFO(80, "\tGamma G:          %1.1f\n",
-            _GlideRoot.environment.gammaG);
-  GDBG_INFO(80, "\tGamma B:          %1.1f\n",
-            _GlideRoot.environment.gammaB);
-
+  /* Pre-convert the bump size from bytes to words */
+  _GlideRoot.environment.bumpSize >>= 2UL;
+  GDBG_INFO(80, "\tbumpSize:          0x%x\n", _GlideRoot.environment.bumpSize);
 
   /* constant pool */
   _GlideRoot.pool.f0   =   0.0F;
@@ -1041,23 +1738,38 @@ _GlideInitEnvironment(void)
   _GlideRoot.pool.fBiasHi = (float)(0x01 << 15);
   _GlideRoot.pool.fBiasLo = (float)(0x01 << 23);
 #endif /* GLIDE_PACKED_RGB */
-  
-  _GlideRoot.current_sst = 0;                    /* make sure there's a valid GC */
-  _GlideRoot.curGC       = &_GlideRoot.GCs[0];   /* just for 'booting' the library */
-  
+
+  _GlideRoot.environment.emulRush = (GETENV("FX_GLIDE_EMUL_RUSH", GC.bInfo->RegPath) != NULL);
+  GDBG_INFO(80,"\temulate Rush: %d\n", _GlideRoot.environment.emulRush);
+#if 0 /* KoolSmoky - disable for now */
+  _GlideRoot.environment.grxClk = GLIDE_GETENV("FX_GLIDE_GRXCLK", GC.bInfo->RegPath, -1);
+#endif
+  _GlideRoot.environment.enUma = 0;
+
+  /* KoolSmoky - current_sst is not always 0  */
+  /* _GlideRoot.current_sst = 0; */ /* make sure there's a valid GC */
+  _GlideRoot.current_sst = ctx;
+  _GlideRoot.curGC       = &_GlideRoot.GCs[ctx];
+
   grErrorSetCallback(_grErrorDefaultCallback);
-  
+
+  /* KoolSmoky - Moved to grGlideInit
   if ( !_grSstDetectResources() ) {
 #ifdef GLIDE_INIT_HWC
     GrErrorCallback( hwcGetErrorString(), FXTRUE );
 #endif
-  }
+  } */
   
+
+  /* KoolSmoky - just get the info for the requested sst
   for (i = 0; i < _GlideRoot.hwConfig.num_sst; i++) {
-    _GlideRoot.GCs[i].mm_table.free_mmid = 0;
     displayBoardInfo(i, &_GlideRoot.hwConfig);
   }
-  
+  */
+  _GlideRoot.GCs[ctx].mm_table.free_mmid = 0;
+  displayBoardInfo(ctx, &_GlideRoot.hwConfig);
+
   _grMipMapInit();
   _GlideRoot.initialized = FXTRUE;               /* save this for the end */
+#undef FN_NAME
 } /* _GlideInitEnvironment */

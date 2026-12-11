@@ -2270,7 +2270,7 @@ _grAAVpDrawTriangles(FxI32 mode, FxI32 ttype, FxI32 count, void *pointers)
         if (ay < 0) ay ^= 0x7FFFFFFF;
         if (by < 0) by ^= 0x7FFFFFFF;
         if (cy < 0) cy ^= 0x7FFFFFFF;
-        
+
         if (ay < by) {
           if (by > cy) {    /* acb */
             if (ay < cy) {

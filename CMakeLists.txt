@@ -8,18 +8,20 @@ include(GlideArch)
 # The Glide libraries, the names are also the names of their targets:
 #   glide2x_voodoo2    glide2x/cvg  glide2x.dll
 #   glide2x_voodoo3    glide2x/h3   glide2x.dll for Voodoo Banshee/3
-#   glide2x_voodoo45   glide2x/h5   glide2x.dll for Voodoo Banshee/3/4/5, the
-#                                   Glide2x sources of h3 with the Napalm
-#                                   support, on the hardware layer of glide3x/h5
+#   glide2x_voodoo45   glide2x/h3   glide2x.dll for Voodoo Banshee/3/4/5, the
+#                                   same sources with the Napalm support
+#                                   (FX_GLIDE_NAPALM), both on the hardware
+#                                   layer of glide3x/h5
 #   glide3x_voodoo2    glide3x/cvg  glide3x.dll
 #   glide3x_voodoo345  glide3x/h5   glide3x.dll for Voodoo Banshee/3/4/5,
 #                                   also with the chip simulator and for DRI
 # The single libraries can also be built from their directories, except
-# glide3x_voodoo345, which only is built from here.
+# glide2x_voodoo3, glide2x_voodoo45 and glide3x_voodoo345, which only are built
+# from here.
 set(GLIDE_ALL_LIBRARIES glide2x_voodoo2 glide2x_voodoo3 glide2x_voodoo45 glide3x_voodoo2 glide3x_voodoo345)
 set(GLIDE_DIR_glide2x_voodoo2 glide2x/cvg)
 set(GLIDE_DIR_glide2x_voodoo3 glide2x/h3)
-set(GLIDE_DIR_glide2x_voodoo45 glide2x/h5)
+set(GLIDE_DIR_glide2x_voodoo45 glide2x/h3)
 set(GLIDE_DIR_glide3x_voodoo2 glide3x/cvg)
 set(GLIDE_DIR_glide3x_voodoo345 glide3x/h5)
 
@@ -87,13 +89,22 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 set (FXMISC_DIR ${CMAKE_SOURCE_DIR}/swlibs/fxmisc)
 set (TEXUS2_DIR ${CMAKE_SOURCE_DIR}/swlibs/texus2/lib)
 
-if(GLIDE_BUILD_VOODOO345 OR "glide2x_voodoo45" IN_LIST GLIDE_LIBRARIES)
+if(GLIDE_BUILD_VOODOO345 OR "glide2x_voodoo3" IN_LIST GLIDE_LIBRARIES OR "glide2x_voodoo45" IN_LIST GLIDE_LIBRARIES)
     add_subdirectory(common)
     add_subdirectory(swlibs)
 endif()
 
 foreach(library ${GLIDE_LIBRARIES})
-    add_subdirectory(${GLIDE_DIR_${library}})
+    # glide2x/h3 is one source tree for two libraries, built by FX_GLIDE_NAPALM.
+    if(library STREQUAL "glide2x_voodoo45")
+        set(GLIDE2X_NAPALM ON)
+        add_subdirectory(${GLIDE_DIR_${library}} ${CMAKE_CURRENT_BINARY_DIR}/glide2x/voodoo45)
+    elseif(library STREQUAL "glide2x_voodoo3")
+        set(GLIDE2X_NAPALM OFF)
+        add_subdirectory(${GLIDE_DIR_${library}} ${CMAKE_CURRENT_BINARY_DIR}/glide2x/voodoo3)
+    else()
+        add_subdirectory(${GLIDE_DIR_${library}})
+    endif()
 endforeach()
 
 if(GLIDE_BUILD_VOODOO345)

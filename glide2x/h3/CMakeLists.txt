@@ -1,90 +1,106 @@
-CMAKE_MINIMUM_REQUIRED(VERSION 3.13)
+# Glide2x for the Voodoo Banshee/Voodoo3 (glide2x_voodoo3) and the Voodoo4/5
+# (glide2x_voodoo45), from one source tree.
+#
+# The Glide2x sources (glide/src) are the ones of the former glide2x/h3 with the
+# Napalm (VSA-100) support that KoolSmoky ported from Glide3x, taken over from
+# https://codeberg.org/gtxe/voodoo5_glide2x.ovl. The Napalm code is behind
+# FX_GLIDE_NAPALM, like in glide3x/h5. The hardware layer (minihwc, cinit,
+# incsrc, the BIOS-less boot) is the one of glide3x/h5, it is shared and is not
+# copied.
+#
+# The root CMakeLists.txt adds this directory once per library and sets
+# GLIDE2X_NAPALM first: ON for glide2x_voodoo45, OFF for glide2x_voodoo3.
+# It cannot be built on its own, it needs the libraries of common/ and swlibs/.
 
-PROJECT(glide2x_voodoo3 VERSION 1.0 DESCRIPTION "Glide2x API for Voodoo Banshee/Voodoo3" LANGUAGES C)
+if(NOT DEFINED GLIDE2X_NAPALM)
+    message(FATAL_ERROR "glide2x/h3 is only built from the root CMakeLists.txt")
+endif()
+if(GLIDE2X_NAPALM)
+    set(GLIDE2X_NAME glide2x_voodoo45)
+    set(GLIDE2X_DESCRIPTION "Glide2x API for Voodoo Banshee/3/4/5")
+else()
+    set(GLIDE2X_NAME glide2x_voodoo3)
+    set(GLIDE2X_DESCRIPTION "Glide2x API for Voodoo Banshee/Voodoo3")
+endif()
 
-list(APPEND CMAKE_MODULE_PATH ${CMAKE_CURRENT_SOURCE_DIR}/../../cmake)
-include(GlideArch)
+project(${GLIDE2X_NAME} VERSION 1.0 DESCRIPTION "${GLIDE2X_DESCRIPTION}" LANGUAGES C)
+
+list(APPEND CMAKE_MODULE_PATH ${CMAKE_SOURCE_DIR}/cmake)
 include(GlideDll)
 include(GlideFxGasm)
 include(GlideWin9x)
 
-# win9x.asm is the only assembly source.
 if(WIN32 AND BUILD_32BIT)
     enable_language(ASM_NASM)
 endif()
 
-OPTION(USE_3DNOW "Support 3DNow" OFF) # this probably anyway doesn't work
-OPTION(USE_FIFO "Enable FIFO support" ON)
+set(GLIDE2_DIR ${CMAKE_CURRENT_SOURCE_DIR})
+set(GLIDE3_H5_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../glide3x/h5)
+set(CINIT_DIR ${GLIDE3_H5_DIR}/cinit)
+set(MINIHWC_DIR ${GLIDE3_H5_DIR}/minihwc)
+set(GENERATED_DIR ${CMAKE_CURRENT_BINARY_DIR}/generated)
 
-    
+# The variable of glide3x/h5 that hwinit uses.
+set(GLIDE_H5_DIR ${GLIDE3_H5_DIR})
+if(NOT WIN32 AND NOT TARGET voodoo_hwinit)
+    add_subdirectory(${GLIDE3_H5_DIR}/hwinit ${CMAKE_CURRENT_BINARY_DIR}/hwinit)
+endif()
 
-set (NEWPCI_LIB_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../swlibs/newpci/pcilib)
-set (FXMISC_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../swlibs/fxmisc)
-set (MINIHWC_DIR ${CMAKE_CURRENT_SOURCE_DIR}/minihwc)
-set (GENERATED_DIR ${CMAKE_CURRENT_BINARY_DIR}/generated)
-
-set(GLIDE_SOURCES 
-    ${CMAKE_CURRENT_SOURCE_DIR}/glide/src/fifo.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/glide/src/gsplash.c 
-    ${CMAKE_CURRENT_SOURCE_DIR}/glide/src/g3df.c  
-    ${CMAKE_CURRENT_SOURCE_DIR}/glide/src/gu.c 
-    ${CMAKE_CURRENT_SOURCE_DIR}/glide/src/guclip.c 
-    ${CMAKE_CURRENT_SOURCE_DIR}/glide/src/gpci.c 
-    ${CMAKE_CURRENT_SOURCE_DIR}/glide/src/gump.c 
-    ${CMAKE_CURRENT_SOURCE_DIR}/glide/src/diglide.c 
-    ${CMAKE_CURRENT_SOURCE_DIR}/glide/src/disst.c 
-    ${CMAKE_CURRENT_SOURCE_DIR}/glide/src/ditex.c 
-    ${CMAKE_CURRENT_SOURCE_DIR}/glide/src/gbanner.c 
-    ${CMAKE_CURRENT_SOURCE_DIR}/glide/src/gerror.c 
-    ${CMAKE_CURRENT_SOURCE_DIR}/glide/src/gmovie.c 
-    ${CMAKE_CURRENT_SOURCE_DIR}/glide/src/digutex.c 
-    ${CMAKE_CURRENT_SOURCE_DIR}/glide/src/ddgump.c 
-    ${CMAKE_CURRENT_SOURCE_DIR}/glide/src/gaa.c 
-    ${CMAKE_CURRENT_SOURCE_DIR}/glide/src/gdraw.c 
-    ${CMAKE_CURRENT_SOURCE_DIR}/glide/src/gglide.c 
-    ${CMAKE_CURRENT_SOURCE_DIR}/glide/src/glfb.c 
-    ${CMAKE_CURRENT_SOURCE_DIR}/glide/src/gsst.c 
-    ${CMAKE_CURRENT_SOURCE_DIR}/glide/src/gtex.c 
-    ${CMAKE_CURRENT_SOURCE_DIR}/glide/src/gtexdl.c 
-    ${CMAKE_CURRENT_SOURCE_DIR}/glide/src/gutex.c 
-    ${CMAKE_CURRENT_SOURCE_DIR}/glide/src/xtexdl_def.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/glide/src/cpudtect_stubs.c
+set(GLIDE_SOURCES
+    ${GLIDE2_DIR}/glide/src/fifo.c
+    ${GLIDE2_DIR}/glide/src/gsplash.c
+    ${GLIDE2_DIR}/glide/src/g3df.c
+    ${GLIDE2_DIR}/glide/src/gu.c
+    ${GLIDE2_DIR}/glide/src/guclip.c
+    ${GLIDE2_DIR}/glide/src/gpci.c
+    ${GLIDE2_DIR}/glide/src/gump.c
+    ${GLIDE2_DIR}/glide/src/diglide.c
+    ${GLIDE2_DIR}/glide/src/disst.c
+    ${GLIDE2_DIR}/glide/src/ditex.c
+    ${GLIDE2_DIR}/glide/src/gbanner.c
+    ${GLIDE2_DIR}/glide/src/gerror.c
+    ${GLIDE2_DIR}/glide/src/gmovie.c
+    ${GLIDE2_DIR}/glide/src/digutex.c
+    ${GLIDE2_DIR}/glide/src/ddgump.c
+    ${GLIDE2_DIR}/glide/src/gaa.c
+    ${GLIDE2_DIR}/glide/src/gdraw.c
+    ${GLIDE2_DIR}/glide/src/gglide.c
+    ${GLIDE2_DIR}/glide/src/glfb.c
+    ${GLIDE2_DIR}/glide/src/gsst.c
+    ${GLIDE2_DIR}/glide/src/gtex.c
+    ${GLIDE2_DIR}/glide/src/gtexdl.c
+    ${GLIDE2_DIR}/glide/src/gutex.c
+    ${GLIDE2_DIR}/glide/src/xtexdl_def.c
+    ${GLIDE2_DIR}/glide/src/cpudtect_stubs.c
+    # The C routines draw the triangles, never the assembler ones.
+    ${GLIDE2_DIR}/glide/src/gxdraw.c
 )
 
-
-
-set(GLIDE_SOURCES ${GLIDE_SOURCES} 
-    # We always use the C routines for drawing triangles, never the asm or 3dnow ones
-    ${CMAKE_CURRENT_SOURCE_DIR}/glide/src/gxdraw.c
-)
-
-# platform specific compile files
 if(WIN32)
-    # Windows build
-    set(GLIDE_OUTSIDE_SOURCES ${GLIDE_OUTSIDE_SOURCES}
+    set(GLIDE_OUTSIDE_SOURCES
         ${MINIHWC_DIR}/hwcio.c
         ${MINIHWC_DIR}/gdebug.c
         ${MINIHWC_DIR}/minihwc.c
         ${MINIHWC_DIR}/win_mode.c
     )
-    if (${BUILD_32BIT})
-        # This code is anyway only relevant for Win9x, and can be excluded for x64 builds.
-        set (GLIDE_ASM_SOURCES ${GLIDE_ASM_SOURCES}
-            ${MINIHWC_DIR}/win9x.asm
-        )
+    if(BUILD_32BIT)
+        # Only relevant for Win9x.
+        set(GLIDE_ASM_SOURCES ${MINIHWC_DIR}/win9x.asm)
     endif()
 else()
-    # Linux build
-    set(GLIDE_OUTSIDE_SOURCES ${GLIDE_OUTSIDE_SOURCES}
-        ${NEWPCI_LIB_DIR}/fxpci.c
-        ${NEWPCI_LIB_DIR}/fxlinux.c
-        
+    set(GLIDE_OUTSIDE_SOURCES
         ${MINIHWC_DIR}/hwcio.c
         ${MINIHWC_DIR}/gdebug.c
-        
+        ${MINIHWC_DIR}/minihwc.c
+        ${MINIHWC_DIR}/lin_mode.c
+        ${MINIHWC_DIR}/gpio.c
+        ${CINIT_DIR}/h3cinit.c
         ${FXMISC_DIR}/fxos.c
         ${FXMISC_DIR}/fximg.c
     )
+    # Boots cards whose video BIOS did not run, see glide3x/h5.
+    list(APPEND GLIDE_OUTSIDE_SOURCES ${MINIHWC_DIR}/lin_boot.c)
+    set(GLIDE_BIOS_BOOT ON)
 endif()
 
 # Compile configuration shared by the DLL and the fxgasm header generator,
@@ -92,83 +108,84 @@ endif()
 add_library(${PROJECT_NAME}_config INTERFACE)
 
 target_include_directories(${PROJECT_NAME}_config INTERFACE
-    ${CMAKE_CURRENT_SOURCE_DIR}/glide/src
-    ${CMAKE_CURRENT_SOURCE_DIR}/incsrc
-    ${CMAKE_CURRENT_SOURCE_DIR}/init
-    ${CMAKE_CURRENT_SOURCE_DIR}/minihwc
-    ${CMAKE_CURRENT_SOURCE_DIR}/../../swlibs/fxmisc
-    ${CMAKE_CURRENT_SOURCE_DIR}/../../swlibs/newpci/pcilib
-    ${CMAKE_CURRENT_SOURCE_DIR}/../../swlibs/fxmemmap
+    ${GLIDE2_DIR}/glide/src
+    ${GLIDE3_H5_DIR}/incsrc
+    ${GLIDE3_H5_DIR}/minihwc
+    ${CINIT_DIR}
+    ${CMAKE_SOURCE_DIR}/swlibs/newpci/pcilib
     ${GENERATED_DIR}
+)
+
+target_link_libraries(${PROJECT_NAME}_config INTERFACE
+    glide_common
+    fxmisc
+    fxmemmap
 )
 
 target_compile_definitions(${PROJECT_NAME}_config INTERFACE
     # general
-    -D__3Dfx_PCI_CFG__ 
+    -D__3Dfx_PCI_CFG__
     -DGLIDE_HW_TRI_SETUP=1
-    -DGLIDE_INIT_HWC    
+    -DGLIDE_INIT_HWC
     -DGLIDE_PACKED_RGB=0
-    -DGLIDE_TRI_CULLING=1 
+    -DGLIDE_TRI_CULLING=1
     -DGLIDE_DEFAULT_GAMMA=1.3f
     -DGLIDE_LIB=1
     -DHAL_HW=1
-    
-    # subsystem
-    -DH3
-    
-    # other 
-    -DGLIDE_PLUG 
-    -DGLIDE_SPLASH 
-    
-    # forgot where this came from
-    #-DGLIDE_DISPATCH_SETUP=1 // for asm only
-    -DGLIDE_DISPATCH_DOWNLOAD=1 
-    -DGLIDE_CHIP_BROADCAST=1 
-    -DGLIDE_BLIT_CLEAR=1 
+    -DUSE_PACKET_FIFO=1
+    -DGLIDE_PACKET3_TRI_SETUP=1
 
+    # subsystem, the chips of glide3x/h5: Banshee/Voodoo3 (H3, H4)
+    -DH3
+    -DH4
+
+    # other
+    -DGLIDE_PLUG
+    -DGLIDE_SPLASH
+    -DGLIDE_DISPATCH_DOWNLOAD=1
+    -DGLIDE_CHIP_BROADCAST=1
+    -DGLIDE_BLIT_CLEAR=1
     -DGL_X86
-    
+
     # Do not use the ASM routines, but the C triangle setup routines instead
     -DGLIDE_USE_C_TRISETUP=1
 )
-# Use FIFO?
-if (${USE_FIFO})
+
+# Without it this is the Glide2x of the Voodoo Banshee and Voodoo3, which has
+# none of the Napalm registers, state and packets.
+if(GLIDE2X_NAPALM)
     target_compile_definitions(${PROJECT_NAME}_config INTERFACE
-        -DUSE_PACKET_FIFO=1
-        -DGLIDE_PACKET3_TRI_SETUP=1
+        -DFX_GLIDE_NAPALM=1
+        -DGLIDE_CHECK_TRILINEAR=1
     )
 endif()
 
-
-if (NOT ${BUILD_32BIT})
-    target_compile_definitions(${PROJECT_NAME}_config INTERFACE
-        -DGLIDE_BUILD_64BIT
-    )
+if(NOT BUILD_32BIT)
+    target_compile_definitions(${PROJECT_NAME}_config INTERFACE -DGLIDE_BUILD_64BIT)
 endif()
-
 
 if(WIN32)
-    # Windows-only defines. WINNT must not be defined, it selects the
-    # Windows NT kernel mode driver interface instead of the Win9x one.
+    # WINNT must not be defined, it selects the Windows NT kernel mode driver
+    # interface instead of the Win9x one.
     target_compile_definitions(${PROJECT_NAME}_config INTERFACE
         -DHWC_EXT_INIT=1
-        -DFX_DLL_ENABLE 
+        -DFX_DLL_ENABLE
         -DHWC_ACCESS_DDRAW=1
+        -DNEED_MSGFILE_ASSIGN
+        _NASM_BUILD_FOR_WIN32
     )
     if(NOT MSVC)
-        # MinGW predefines WINNT
         target_compile_options(${PROJECT_NAME}_config INTERFACE $<$<COMPILE_LANGUAGE:C>:-UWINNT>)
     endif()
 else()
-    # Linux defines
     target_compile_definitions(${PROJECT_NAME}_config INTERFACE
         -D__linux__
+        -DGLIDE_CHECK_CONTEXT
+        -DHWC_BIOS_BOOT=1
+        _NASM_BUILD_FOR_LINUX
     )
 endif()
 
-
-# Additional debug logs when building debug variant
-# $<CONFIG:Debug> is case insensitive and also works with multi-config generators.
 target_compile_definitions(${PROJECT_NAME}_config INTERFACE
     $<$<CONFIG:Debug>:GDBG_INFO_ON>
     $<$<CONFIG:Debug>:GLIDE_DEBUG>
@@ -176,56 +193,33 @@ target_compile_definitions(${PROJECT_NAME}_config INTERFACE
     $<$<CONFIG:Debug>:GLIDE_SANITY_SIZE>
 )
 
-# OS-specific-specific defines
-if(WIN32)
-    
-    # All attributes starting with "_NASM" are needed to be able to build the asm sources correctly.
-    # The *.asm files contain os-specific sections, that are switched using the defines below.
-    # NASM does not provide any _WIN32 or unix defines, so we have to add them ourselves.
-    target_compile_definitions(${PROJECT_NAME}_config INTERFACE
-        _NASM_BUILD_FOR_WIN32
-    )
-    
-else()
-    target_compile_definitions(${PROJECT_NAME}_config INTERFACE
-        _NASM_BUILD_FOR_LINUX
-    )
-endif()
-
 glide_add_fxgasm_headers(${PROJECT_NAME}_fxgasm
-    SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/glide/src/fxgasm_tool/src/fxgasm.c
+    SOURCE ${GLIDE2_DIR}/glide/src/fxgasm_tool/src/fxgasm.c
     CONFIG ${PROJECT_NAME}_config
     OUTPUT_DIR ${GENERATED_DIR}
-    GLIDE_SOURCE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/glide/src
+    GLIDE_SOURCE_DIR ${GLIDE2_DIR}/glide/src
 )
 
 add_library(${PROJECT_NAME}_objects OBJECT
     ${GLIDE_SOURCES}
-    
     ${GLIDE_OUTSIDE_SOURCES}
     ${GLIDE_ASM_SOURCES})
-target_link_libraries(${PROJECT_NAME}_objects PRIVATE ${PROJECT_NAME}_config)
+target_link_libraries(${PROJECT_NAME}_objects PRIVATE ${PROJECT_NAME}_config pcilib)
 add_dependencies(${PROJECT_NAME}_objects ${PROJECT_NAME}_fxgasm)
-
-# Create a shared library 
-glide_add_dll(${PROJECT_NAME} OBJECTS ${PROJECT_NAME}_objects OUTPUT_NAME glide2x)
-
-target_link_libraries(${PROJECT_NAME} PUBLIC ${PROJECT_NAME}_config)
-glide_check_win9x_compatibility(${PROJECT_NAME})
-
-#if(MSVC)
-#  # disable all warnings for now (too many)
-#  target_compile_options(${PROJECT_NAME}_objects PRIVATE /W0)
-#else()
-#  target_compile_options(${PROJECT_NAME}_objects PRIVATE -Wall -Wextra -Wpedantic)
-#endif()
-
-if(WIN32)
-    # Windows build uses DirectDraw to detect possible screen resolutions and prepare
-    # the context, therefore we need to link the DirectDraw libs.
-    target_link_libraries(${PROJECT_NAME} PUBLIC
-        dxguid.lib
-        ddraw.lib
-    )
+if(GLIDE_BIOS_BOOT)
+    target_link_libraries(${PROJECT_NAME}_objects PRIVATE voodoo_hwinit)
 endif()
 
+glide_add_dll(${PROJECT_NAME} OBJECTS ${PROJECT_NAME}_objects OUTPUT_NAME glide2x)
+target_link_libraries(${PROJECT_NAME} PUBLIC ${PROJECT_NAME}_config pcilib)
+if(GLIDE_BIOS_BOOT)
+    target_link_libraries(${PROJECT_NAME} PRIVATE voodoo_hwinit)
+endif()
+if(UNIX)
+    target_link_libraries(${PROJECT_NAME} PRIVATE m)
+endif()
+glide_check_win9x_compatibility(${PROJECT_NAME})
+
+if(WIN32)
+    target_link_libraries(${PROJECT_NAME} PUBLIC dxguid.lib ddraw.lib)
+endif()

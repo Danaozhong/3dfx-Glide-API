@@ -388,6 +388,7 @@ _grTexTextureMemRequired(GrLOD_t small_lod, GrLOD_t large_lod,
 #undef FN_NAME
 } /* _grTexTextureMemRequired */
 
+#if 0 /* KoolSmoky - removed */
 FxU16
 _grTexFloatLODToFixedLOD( float value )
 {
@@ -401,6 +402,7 @@ _grTexFloatLODToFixedLOD( float value )
 
   return new_value;
 } /* _grTexFloatLODToFixedLOD */
+#endif
 
 /*---------------------------------------------------------------------------
 ** _grTexCalcBaseAddress
@@ -491,7 +493,7 @@ GR_DIENTRY(grTexDetailControl, void,
 GR_DIENTRY(grTexMinAddress, FxU32, ( GrChipID_t tmu ))
 {
 #define FN_NAME "grTexMinAddress"
-  GR_BEGIN_NOFIFOCHECK("grTexMinAddress",88);
+  GR_BEGIN_NOFIFOCHECK_RET("grTexMinAddress",88);
   GDBG_INFO_MORE(gc->myLevel,"(%d)\n",tmu);
   GR_CHECK_TMU(FN_NAME, tmu);
   FXUNUSED( tmu );
@@ -515,7 +517,7 @@ GR_DIENTRY(grTexMinAddress, FxU32, ( GrChipID_t tmu ))
 GR_DIENTRY(grTexMaxAddress, FxU32, ( GrChipID_t tmu ))
 {
 #define FN_NAME "grTexMaxAddress"
-  GR_BEGIN_NOFIFOCHECK("grTexMaxAddress",88);
+  GR_BEGIN_NOFIFOCHECK_RET("grTexMaxAddress",88);
   GDBG_INFO_MORE(gc->myLevel,"(%d)\n",tmu);
   GR_CHECK_TMU(FN_NAME, tmu );
   GR_RETURN(gc->tmu_state[tmu].total_mem - SST_TEXTURE_ALIGN);
