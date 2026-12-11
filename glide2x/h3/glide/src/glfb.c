@@ -182,6 +182,7 @@
  * 
 **
 */
+//!!!#include <stdlib.h>
 #include <3dfx.h>
 #define FX_DLL_DEFINITION
 #include <fxdll.h>
@@ -237,6 +238,9 @@ GR_ENTRY(grLfbConstantDepth, void, (FxU16 depth))
   FXTRUE  - lock is successful
   FXFALSE - lock fails
   -------------------------------------------------------------------*/
+#if LFB_DISABLE_SLAVE_FIFO
+static FxU32 slaveBaseSize;
+#endif
 
 GR_ENTRY(grLfbLock, FxBool,(GrLock_t type, GrBuffer_t buffer, 
                             GrLfbWriteMode_t writeMode, GrOriginLocation_t origin, 
@@ -245,12 +249,18 @@ GR_ENTRY(grLfbLock, FxBool,(GrLock_t type, GrBuffer_t buffer,
 #define FN_NAME "grLfbLock"
   FxBool
     rv = FXTRUE;
+  const FxBool 
+    idleLockP = ((type & GR_LFB_NOIDLE) == 0);
   FxU32
     lfbMode,
     zaColor,
-    fbzMode;
+    fbzMode,
+    renderMode,
+    _3dlfb = FXFALSE;
+  GrLfbWriteMode_t fbMode = 0;
+  GrLfbWriteMode_t depthMode = 0;
 
-  GR_BEGIN_NOFIFOCHECK("grLfbLock", 82);
+  GR_BEGIN_NOFIFOCHECK_RET("grLfbLock", 82);
   GDBG_INFO_MORE(gc->myLevel,"(%d,%d,%d,%d,%d,0x%x)\n", type, buffer, 
                  writeMode, origin, pixelPipeline, info);
 
@@ -258,6 +268,16 @@ GR_ENTRY(grLfbLock, FxBool,(GrLock_t type, GrBuffer_t buffer,
   GR_CHECK_F(myName, info->size != sizeof(GrLfbInfo_t), "uninitialized info structure passed.");
   GR_CHECK_F(myName, info == NULL, "Null info structure passed.");
 
+  type = type & ~(GR_LFB_NOIDLE);
+  
+  /* Pray that no one has made any glide calls that touch the hardware... */
+#ifdef FX_GLIDE_NAPALM
+  if((gc->sliCount > 1) &&
+     (type == GR_LFB_READ_ONLY)) {
+    hwcSLIReadDisable(gc->bInfo);
+  }
+#endif
+  
   /* Load now flushed state */
   lfbMode = gc->state.fbi_config.lfbMode;
   fbzMode = gc->state.fbi_config.fbzMode;
@@ -292,6 +312,41 @@ GR_ENTRY(grLfbLock, FxBool,(GrLock_t type, GrBuffer_t buffer,
         rv = FXFALSE;
         break;
       }
+
+      /* New: Since we now have multiple read formats, we set the
+              writeFormat in the passed in lfbInfo struct to match
+              what the actual framebuffer format is. */
+      {
+        FxU32 fbMode = 0;
+        FxU32 depthMode = 0;
+        switch(gc->grPixelFormat) {
+          case GR_PIXFMT_ARGB_1555:
+          case GR_PIXFMT_AA_2_ARGB_1555:
+          case GR_PIXFMT_AA_4_ARGB_1555:
+          case GR_PIXFMT_AA_8_ARGB_1555:	/* 8xaa */
+            fbMode = GR_LFBWRITEMODE_1555;
+            depthMode = GR_LFBWRITEMODE_ZA16;
+            break;
+          case GR_PIXFMT_ARGB_8888:
+          case GR_PIXFMT_AA_2_ARGB_8888:
+          case GR_PIXFMT_AA_4_ARGB_8888:
+          case GR_PIXFMT_AA_8_ARGB_8888:	/* 8xaa */
+            fbMode = GR_LFBWRITEMODE_8888;
+            depthMode = GR_LFBWRITEMODE_Z32;
+            break;
+          case GR_PIXFMT_RGB_565:
+          case GR_PIXFMT_AA_2_RGB_565:
+          case GR_PIXFMT_AA_4_RGB_565:
+          case GR_PIXFMT_AA_8_RGB_565:		/* 8xaa */
+          default:
+            fbMode = GR_LFBWRITEMODE_565;
+            depthMode = GR_LFBWRITEMODE_ZA16;
+            break;
+        }  
+        info->writeMode = ((buffer == GR_BUFFER_AUXBUFFER)
+                           ? depthMode
+                           : fbMode);
+      }
       
       lfbMode |= (origin ? SST_LFB_YORIGIN : 0);
       break;
@@ -323,24 +378,67 @@ GR_ENTRY(grLfbLock, FxBool,(GrLock_t type, GrBuffer_t buffer,
       }
 
       /* Default to hw */
+      switch(gc->grPixelFormat) {
+        case GR_PIXFMT_ARGB_1555:
+        case GR_PIXFMT_AA_2_ARGB_1555:
+        case GR_PIXFMT_AA_4_ARGB_1555:
+        case GR_PIXFMT_AA_8_ARGB_1555: 	/* 8xaa */
+          fbMode = GR_LFBWRITEMODE_1555;
+          depthMode = GR_LFBWRITEMODE_ZA16;
+          break;
+        case GR_PIXFMT_ARGB_8888:
+        case GR_PIXFMT_AA_2_ARGB_8888:
+        case GR_PIXFMT_AA_4_ARGB_8888:
+        case GR_PIXFMT_AA_8_ARGB_8888:	/* 8xaa */
+          fbMode = GR_LFBWRITEMODE_8888;
+          depthMode = GR_LFBWRITEMODE_Z32;
+          break; 
+        case GR_PIXFMT_RGB_565:
+        case GR_PIXFMT_AA_2_RGB_565:
+        case GR_PIXFMT_AA_4_RGB_565:
+        case GR_PIXFMT_AA_8_RGB_565: 	/* 8xaa */
+        default:
+          fbMode = GR_LFBWRITEMODE_565;
+          depthMode = GR_LFBWRITEMODE_ZA16;
+          break;
+      }
       if (writeMode == GR_LFBWRITEMODE_ANY) {
         writeMode = ((buffer == GR_BUFFER_AUXBUFFER)
-                     ? GR_LFBWRITEMODE_ZA16
-                     : GR_LFBWRITEMODE_565);
+                     ? depthMode
+                     : fbMode);
       }
-          
+
+#if (GLIDE_PLATFORM & GLIDE_OS_MACOS) && SET_BSWAP
+      /* I'd do this in the switch() up above if writeMode wasn't being munged */
+      switch(writeMode) {
+      case GR_LFBWRITEMODE_565:
+      case GR_LFBWRITEMODE_555:
+      case GR_LFBWRITEMODE_1555:
+      case GR_LFBWRITEMODE_ZA16:
+      lfbMode |= SST_LFB_WRITE_SWAP16;
+      }
+#endif /* (GLIDE_PLATFORM & GLIDE_OS_MACOS) */
+      
       switch(buffer) {
       case GR_BUFFER_FRONTBUFFER:
       case GR_BUFFER_BACKBUFFER:
-        rv = (writeMode != GR_LFBWRITEMODE_ZA16);
+        rv = ((writeMode != GR_LFBWRITEMODE_ZA16) &&
+              (writeMode != GR_LFBWRITEMODE_Z32));
         break;
 
       case GR_BUFFER_AUXBUFFER:
-        rv = (writeMode == GR_LFBWRITEMODE_ZA16);
+        /* The aux (depth) buffer can only be written with a depth format
+         * (this is the sezero/Glide condition). Schleichfahrt locks it with
+         * ZA16 for its cockpit: the depth values keep the cockpit in front
+         * of the 3D world. The inverted test that was used here before made
+         * that lock fail. (Cockpit not in front) [gtxe] */
+        rv = (writeMode == GR_LFBWRITEMODE_ZA16) ||
+             (writeMode == GR_LFBWRITEMODE_Z32);
         break;
 
       default:
         GR_CHECK_F(myName, 1, "illegal buffer parameter passed");
+        rv = FXFALSE;
         break;
       }
 
@@ -373,6 +471,9 @@ GR_ENTRY(grLfbLock, FxBool,(GrLock_t type, GrBuffer_t buffer,
     /* Setup the hw w/ the settings computed above. */
     switch(type) {
     case GR_LFB_READ_ONLY:
+      /* I'm not sure why this is actually doing anything on UMA
+       * architectures since reads are always done via direct LFB
+       * accesses anyway, and nothing in this register affects that. -- KCD */
       GR_SET_EXPECTED_SIZE(sizeof(FxU32), 1);
       GR_SET(BROADCAST_ID, hw, lfbMode, lfbMode);
       GR_CHECK_SIZE();
@@ -415,62 +516,211 @@ GR_ENTRY(grLfbLock, FxBool,(GrLock_t type, GrBuffer_t buffer,
       }
 
       if (rv) {
+#ifdef	DRI_BUILD
+        if (!colBufferIndex) {
+          info->strideInBytes = driInfo.stride;
+        } else {
+          info->strideInBytes     = gc->bInfo->buffInfo.bufLfbStride;
+      }
+#else	/* defined(DRI_BUILD) */
+        /*
+         * This is the default for 3D LFBs,
+         * which are always 2048 pixels wide.
+         */
         info->strideInBytes     = 0x1000;
+#endif	/* defined(DRI_BUILD) */
         info->origin            = origin;
 
-        if (type == GR_LFB_READ_ONLY) {
-          info->lfbPtr = (void *)gc->lfbBuffers[colBufferIndex];
-        } else 
-#if (GLIDE_PLATFORM & GLIDE_OS_WIN32)
-        /* Next, If it is writeOnly and 565 and not pixelpipe,
-           we just return the current buffer lfbPtr as the write ptr. 
-           This fixes those games that use the lfb write pointer to do
-           lfb reads. --mikec */
-        if ((type == GR_LFB_WRITE_ONLY) &&
-            (writeMode == GR_LFBWRITEMODE_565) && 
-            /* Do not put GR_LFBWRITEMODE_ZA16 here! 
-             * Croc intro clears zbuffer differently --mikec */
-            (!pixelPipeline) && 
-            /* Origin must be upper left since we will return raw lfb */
-            (origin != GR_ORIGIN_LOWER_LEFT) &&
-            FXTRUE) {
-          info->lfbPtr = (void *)gc->lfbBuffers[colBufferIndex];
-        } else 
-#endif /* (GLIDE_PLATFORM & GLIDE_OS_WIN32) */
-        {
-          GR_SET_EXPECTED_SIZE(sizeof(FxU32), 1);
-          GR_SET(BROADCAST_ID, hw, colBufferAddr, gc->buffers[colBufferIndex]);
-          GR_CHECK_SIZE();
+        switch(type) {
+        case GR_LFB_READ_ONLY:
+          {
+#if defined(DRI_BUILD)
+            if (colBufferIndex == 0) {
+              info->strideInBytes = driInfo.stride;
+            } else {
+              info->strideInBytes     = gc->bInfo->buffInfo.bufLfbStride;
+            }
+#else	/* defined(DRI_BUILD) */
+            /* [gtxe] TODO: fix for 565 read/writes */
+            if((fbMode == GR_LFBWRITEMODE_565) &&
+              (!pixelPipeline) &&
+              (gc->grPixelSample > 1 || !_GlideRoot.environment.LfbRawRead)) {
+              /* for Screamer Rally (overlays stretched verticaly) use default 0x1000 */
+              if (_GlideRoot.environment.LfbStride) {
+                info->strideInBytes = gc->bInfo->buffInfo.bufLfbStride;
+                /* Tomb Raider ingamemenu fix.
+                 * Schleichfahrt still not happy with this (mission loading menu) */
+                info->lfbPtr = (void *)((size_t)gc->lfb_ptr + (info->strideInBytes * 0xFF));
+              }
+              else {
+                info->lfbPtr = (void *)(gc->lfb_ptr);
+              }
 
-          info->lfbPtr          = (void *)gc->lfb_ptr;
-
-          switch (writeMode) {
-          case GR_LFBWRITEMODE_565_DEPTH:
-          case GR_LFBWRITEMODE_555_DEPTH:
-          case GR_LFBWRITEMODE_1555_DEPTH:
-          case GR_LFBWRITEMODE_888:
-          case GR_LFBWRITEMODE_8888:
-            info->strideInBytes <<= 1;
-            break;
+            } else {
+              info->strideInBytes = gc->bInfo->buffInfo.bufLfbStride;
+              info->lfbPtr = (void *)gc->lfbBuffers[colBufferIndex];
+            }
+#endif	/* defined(DRI_BUILD) */
+#if __POWERPC__
+            if(IS_NAPALM(gc->bInfo->pciInfo.deviceID)) {
+              if(gc->grPixelSize == 2) {
+                info->lfbPtr = (void *)((size_t)info->lfbPtr + gc->bInfo->pciInfo.swizzleOffset[3]);                
+              } else {
+                info->lfbPtr = (void *)((size_t)info->lfbPtr + gc->bInfo->pciInfo.swizzleOffset[1]);  
+              }
+            }
+#endif
           }
+          break;
+#if (GLIDE_PLATFORM & GLIDE_OS_WIN32) || defined(__DOS__)
+        case GR_LFB_WRITE_ONLY:
+          {
+            /* Next, If it is writeOnly and 565 (or matches the FB format exactly) 
+               and not pixelpipe, we just return the current buffer lfbPtr as the
+               write ptr. This fixes those games that use the lfb write pointer to do
+               lfb reads. --mikec */
+            /* Note: It also appears that OpenGL depends on this, since they always
+             * take both a read and write lock, but only save off the stride value 
+             * from the latter one.  So if we return different strides OpenGL's lfb
+             * accesses will be whacked. -- KCD */
+            if((writeMode == fbMode) &&
+               (!pixelPipeline) && 
+               /* Origin must be upper left since we will return raw lfb */
+               (origin != GR_ORIGIN_LOWER_LEFT)
+#if defined(__DOS__)
+               && (gc->grPixelSample <= 1)
+               && _GlideRoot.environment.LfbRawWrite
+#endif
+               ){
+              info->lfbPtr = (void *)gc->lfbBuffers[colBufferIndex];
+              info->strideInBytes     = gc->bInfo->buffInfo.bufLfbStride;
+              GR_SET(BROADCAST_ID, hw, colBufferAddr, gc->buffers0[colBufferIndex]);
+            } else {
+              GR_SET(BROADCAST_ID, hw, colBufferAddr, gc->buffers0[colBufferIndex]);
+              /* tbext */
+              if (colBufferIndex < (FxU32)gc->grColBuf) {
+                GR_SET_EXPECTED_SIZE(sizeof(FxU32), 1);
+                GR_SET(BROADCAST_ID, hw, colBufferAddr, gc->buffers0[colBufferIndex]);
+                GR_CHECK_SIZE();
+              }
+              
+              /* Make sure dither rotation is disabled for 3D LFBs. */
+              _3dlfb = FXTRUE;
+              
+#if defined(DRI_BUILD)
+              /*
+               * For Linux, we just return the correct address and
+               * stride.
+               */
+              info->strideInBytes   = gc->bInfo->buffInfo.bufLfbStride;
+              info->lfbPtr          = (void *)gc->lfbBuffers[colBufferIndex];
+#else	/* defined(DRI_BUILD) */
+              info->lfbPtr          = (void *)gc->lfb_ptr;
+#endif	/* defined(DRI_BUILD) */
+              
+#ifndef DRI_BUILD
+              switch (writeMode) {
+              case GR_LFBWRITEMODE_565_DEPTH:
+              case GR_LFBWRITEMODE_555_DEPTH:
+              case GR_LFBWRITEMODE_1555_DEPTH:
+              case GR_LFBWRITEMODE_888:
+              case GR_LFBWRITEMODE_8888:
+              case GR_LFBWRITEMODE_Z32:
+                info->strideInBytes <<= 1;
+                break;
+              }
+#endif	/* defined(DRI_BUILD) */
+            }
+          }
+          break;
+
+#endif /* (GLIDE_PLATFORM & GLIDE_OS_WIN32) */
+        default:
+          {
+            /* %%KCD - Make sure we don't program the colBufferAddr to point to
+             * the AUX buffer if the user is trying to do 3D LFB writes to
+             * the AUX buffer! */
+            if (colBufferIndex < (FxU32)gc->grColBuf) {
+              GR_SET_EXPECTED_SIZE(sizeof(FxU32), 1);
+              GR_SET(BROADCAST_ID, hw, colBufferAddr, gc->buffers0[colBufferIndex]);
+              GR_CHECK_SIZE();
+            }
+            
+            _3dlfb = FXTRUE;
+            
+            info->lfbPtr          = (void *)gc->lfb_ptr;
+            
+            switch (writeMode) {
+            case GR_LFBWRITEMODE_565_DEPTH:
+            case GR_LFBWRITEMODE_555_DEPTH:
+            case GR_LFBWRITEMODE_1555_DEPTH:
+            case GR_LFBWRITEMODE_888:
+            case GR_LFBWRITEMODE_8888:
+            case GR_LFBWRITEMODE_Z32:
+              info->strideInBytes <<= 1;
+              break;
+            }
+          }
+          break;
         }
 
+#ifdef FX_GLIDE_NAPALM
+        /* SLI Effage.  It seems that in order for flipped LFBs to work right,
+         * we have to have renderMode set up the same way rendering would want it,
+         * otherwise bad stuff happens. */
+        if(IS_NAPALM(gc->bInfo->pciInfo.deviceID)) {
+          renderMode = gc->state.fbi_config.renderMode;
+          fbzMode = gc->state.fbi_config.fbzMode;
+
+          /* See above. */
+          if(_3dlfb) {
+            gc->state.fbi_config.renderMode &= ~SST_RM_DITHER_ROTATION;
+          }
+
+          /* This will screw with some shadow registers, so put them back. */
+          grSstOrigin(origin);
+          
+          gc->state.fbi_config.renderMode = renderMode;
+          gc->state.fbi_config.fbzMode = fbzMode;
+        }
+#endif
+
         /* NoIdle flag is ignored on all hardware except SST1 */
+        if (idleLockP) {
+          /* This is required to flush the write buffers before the
+           * actual LFB accesses.
+           */
+          P6FENCE;
 
-        /* This is required to flush the write buffers before the
-         * actual LFB accesses.
-         */
-        P6FENCE;
-
-        /* If we're not using hole counting then we need to make sure that
-         * any queued commands are actually flushed before checking the fifo
-         * ptr's location.
-         */
-        if (!gc->cmdTransportInfo.autoBump)
-          GR_BUMP_N_GRIND;
+          /* If we're not using hole counting then we need to make sure that
+           * any queued commands are actually flushed before checking the fifo
+           * ptr's location.
+           */
+          if (!gc->cmdTransportInfo.autoBump)
+            GR_BUMP_N_GRIND;
        
-        /* Must idle to get things in the right order. */
-        grSstIdle();
+          /* Must idle to get things in the right order. */
+          grSstIdle();
+        }
+        /* Pray that no one makes any glide calls that touch the hardware... */
+#ifdef FX_GLIDE_NAPALM
+        if((gc->sliCount > 1) &&
+           (type == GR_LFB_READ_ONLY)) {
+          hwcSLIReadEnable(gc->bInfo);
+        }
+#endif
+
+#if LFB_DISABLE_SLAVE_FIFO
+        /* Disable slave command FIFO */
+        if(gc->chipCount > 1) {
+          FxU32 depth;
+          do {
+            depth = GR_SLAVE_CAGP_GET(0, depth);
+          } while(depth != 0);
+        }
+        slaveBaseSize = GR_SLAVE_CAGP_GET(0, baseSize);
+        GR_SLAVE_CAGP_SET(0, baseSize, 0);
+#endif
         
         /* Increment lock count */
         gc->cmdTransportInfo.lfbLockCount = lockCount + 1;
@@ -503,7 +753,7 @@ GR_ENTRY(grLfbUnlock, FxBool, (GrLock_t type, GrBuffer_t buffer))
 #define FN_NAME "grLfbUnlock"
   FxBool rval = FXFALSE;
   
-  GR_BEGIN_NOFIFOCHECK("grLfbUnLock", 83);
+  GR_BEGIN_NOFIFOCHECK_RET("grLfbUnLock", 83);
   GDBG_INFO_MORE(gc->myLevel,"(%d, %d)\n", type, buffer);
   
   type = type & ~(GR_LFB_NOIDLE);
@@ -528,8 +778,22 @@ GR_ENTRY(grLfbUnlock, FxBool, (GrLock_t type, GrBuffer_t buffer))
     gc->cmdTransportInfo.lfbLockCount = 0;
     gc->lockPtrs[type] = (FxU32)-1;
 
+#ifdef FX_GLIDE_NAPALM
+    if((gc->sliCount > 1) &&
+       (type == GR_LFB_READ_ONLY)) {
+      hwcSLIReadDisable(gc->bInfo);
+    }
+#endif
+
+#if LFB_DISABLE_SLAVE_FIFO    
+    /* Enable slave command FIFO */
+    if(gc->chipCount > 1) {
+    GR_SLAVE_CAGP_SET(0, baseSize, slaveBaseSize);
+    }
+#endif
+
     GR_SET_EXPECTED_SIZE(sizeof(FxU32), 1);
-    GR_SET(BROADCAST_ID, hw, colBufferAddr, gc->buffers[gc->curBuffer]);
+    GR_SET(BROADCAST_ID, hw, colBufferAddr, gc->buffers0[gc->curBuffer]);
     GR_CHECK_SIZE();
 
     if (type == GR_LFB_WRITE_ONLY) {
@@ -544,7 +808,30 @@ GR_ENTRY(grLfbUnlock, FxBool, (GrLock_t type, GrBuffer_t buffer))
       GR_CHECK_SIZE();
     }
 
-    gc->cmdTransportInfo.lfbLockCount = lockCount - 1;
+    /* Restore dither rotation (and/or Y origin bit) */
+#ifdef FX_GLIDE_NAPALM
+    if(IS_NAPALM(gc->bInfo->pciInfo.deviceID)) {
+      GR_SET_EXPECTED_SIZE(sizeof(FxU32), 1);
+      GR_SET(BROADCAST_ID, hw, renderMode, gc->state.fbi_config.renderMode);
+      GR_CHECK_SIZE();
+      if (gc->sliCount > 1) 
+        _grEnableSliCtrl() ;
+    }
+#endif
+
+    if(lockCount) gc->cmdTransportInfo.lfbLockCount = lockCount - 1;
+
+#ifdef FX_GLIDE_NAPALM
+    if((gc->sliCount > 1) &&
+       (type == GR_LFB_READ_ONLY)) {
+      if(gc->cmdTransportInfo.lfbLockCount != 0) {
+        grSstIdle();
+        hwcSLIReadEnable(gc->bInfo);
+      } else {
+        hwcSLIReadDisable(gc->bInfo);
+      }        
+    }
+#endif  
   }
 
   GR_RETURN(rval);
@@ -656,7 +943,7 @@ _grLfbWriteRegion(FxBool pixPipelineP,
   GrLfbInfo_t      info;
   GrLfbWriteMode_t writeMode;
   
-  GR_BEGIN_NOFIFOCHECK(FN_NAME, 82);
+  GR_BEGIN_NOFIFOCHECK_RET(FN_NAME, 82);
   GDBG_INFO_MORE(gc->myLevel,
                  "(0x%x, %s, %d, %d, %d, %d, %d, %d, 0x%x)\n", 
                  dst_buffer,
@@ -706,13 +993,13 @@ _grLfbWriteRegion(FxBool pixPipelineP,
         while(scanline--) {
           end = (FxU32*)((char*)srcData + length - 2);
           while(srcData < end) {
-            SET(dstData[0], srcData[0]);
+            SET_LFB(dstData[0], srcData[0]);
             dstData++;
             srcData++;
           }
                     
           if (((int)length) & 0x2) {
-            SET16((*(FxU16*)&(dstData[0])),
+            SET_LFB_16((*(FxU16*)&(dstData[0])),
                   (*(FxU16*)&(srcData[0])));
             dstData = (FxU32*)(((FxU16*)dstData) + 1);
             srcData = (FxU32*)(((FxU16*)srcData) + 1);
@@ -725,19 +1012,19 @@ _grLfbWriteRegion(FxBool pixPipelineP,
         while(scanline--) {
           end = (FxU32*)((char*)srcData + length - 2);
           
-          SET16((*(FxU16*)&(dstData[0])),
+          SET_LFB_16((*(FxU16*)&(dstData[0])),
                 (*(FxU16*)&(srcData[0])));
           dstData = (FxU32*)(((FxU16*)dstData) + 1);
           srcData = (FxU32*)(((FxU16*)srcData) + 1);
                     
           while(srcData < end) {
-            SET(dstData[0], srcData[0]);
+            SET_LFB(dstData[0], srcData[0]);
             dstData++;
             srcData++;
           }
                     
           if (!(length & 0x2)) {
-            SET16((*(FxU16*)&(dstData[0])),
+            SET_LFB_16((*(FxU16*)&(dstData[0])),
                   (*(FxU16*)&(srcData[0])));
             dstData = (FxU32*)(((FxU16*)dstData) + 1);
             srcData = (FxU32*)(((FxU16*)srcData) + 1);
@@ -762,7 +1049,7 @@ _grLfbWriteRegion(FxBool pixPipelineP,
       while(scanline--) {
         end = (FxU32*)((char*)srcData + length);
         while(srcData < end) {
-          SET(dstData[0], srcData[0]);
+          SET_LFB(dstData[0], srcData[0]);
           dstData++;
           srcData++;
         }
@@ -822,7 +1109,7 @@ GR_ENTRY(grLfbWriteRegion, FxBool, (GrBuffer_t dst_buffer,
 {
   FxBool           rv = FXTRUE;
   
-  GR_BEGIN_NOFIFOCHECK("grLfbWriteRegion",82);
+  GR_BEGIN_NOFIFOCHECK_RET("grLfbWriteRegion",82);
   GDBG_INFO_MORE(gc->myLevel,
                  "(0x%x,%d,%d,%d,%d,%d,%d,0x%x)\n", 
                  dst_buffer, dst_x, dst_y, 
@@ -873,7 +1160,7 @@ GR_ENTRY(grLfbReadRegion, FxBool, (GrBuffer_t src_buffer,
   FxBool rv = FXTRUE;
   GrLfbInfo_t info;
   
-  GR_BEGIN_NOFIFOCHECK("grLfbReadRegion",82);
+  GR_BEGIN_NOFIFOCHECK_RET("grLfbReadRegion",82);
   GDBG_INFO_MORE(gc->myLevel,
                  "(0x%x,%d,%d,%d,%d,%d,0x%x)\n",
                  src_buffer, src_x, src_y,
@@ -885,7 +1172,7 @@ GR_ENTRY(grLfbReadRegion, FxBool, (GrBuffer_t src_buffer,
                 GR_LFBWRITEMODE_ANY,
                 GR_ORIGIN_UPPER_LEFT,
                 FXFALSE,
-                &info)) {
+                &info) ) {
     FxU32 *srcData;             /* Tracking Source Pointer */
     FxU32 *dstData;             /* Tracking Destination Pointer */
     FxU32 *end;                 /* Demarks End of each Scanline */
@@ -907,16 +1194,19 @@ GR_ENTRY(grLfbReadRegion, FxBool, (GrBuffer_t src_buffer,
     aligned  = !((int)srcData&0x2);
     odd      = (src_y+src_height) & 0x1;
     
+#if __POWERPC__
+  if(!(IS_NAPALM(gc->bInfo->pciInfo.deviceID))) {
+#endif  
     if (aligned) {
       while(scanline--) {
         end = (FxU32*)((char*)srcData + length - 2);
 
         while(srcData < end) {
-          *dstData++ = GR_GET(*srcData++);
+          *dstData++ = GET_LFB(*srcData++);
         }
 
         if (((int)length) & 0x2) {
-          (*(FxU16*)dstData) = GR_GET16(*srcData);
+          (*(FxU16*)dstData) = (FxU16)GET_LFB_16(*srcData);
           dstData = (FxU32*)(((FxU16*)dstData) + 1);
           srcData = (FxU32*)(((FxU16*)srcData) + 1);
         }
@@ -928,16 +1218,16 @@ GR_ENTRY(grLfbReadRegion, FxBool, (GrBuffer_t src_buffer,
       while(scanline--) {
         end = (FxU32*)((char*)srcData + length - 2);
 
-        (*(FxU16*)dstData) = (FxU16)GR_GET16(*srcData);
+        (*(FxU16*)dstData) = (FxU16)GET_LFB_16(*srcData);
         dstData = (FxU32*)(((FxU16*)dstData) + 1);
         srcData = (FxU32*)(((FxU16*)srcData) + 1);
 
         while(srcData < end) {
-          *dstData++ = GR_GET(*srcData++);
+          *dstData++ = GET_LFB(*srcData++);
         }
 
         if (!(((int)length) & 0x2)) {
-          (*(FxU16*)dstData) = GR_GET16(*srcData);
+          (*(FxU16*)dstData) = (FxU16)GET_LFB_16(*srcData);
           dstData = (FxU32*)(((FxU16*)dstData) + 1);
           srcData = (FxU32*)(((FxU16*)srcData) + 1);
         }
@@ -946,6 +1236,49 @@ GR_ENTRY(grLfbReadRegion, FxBool, (GrBuffer_t src_buffer,
         srcData = (FxU32*)(((char*)srcData)+srcJump);
       }
     }
+#if __POWERPC__
+  } else {
+    if (aligned) {
+      while(scanline--) {
+        end = (FxU32*)((char*)srcData + length - 2);
+
+        while(srcData < end) {
+          *dstData++ = *srcData++;
+        }
+
+        if (((int)length) & 0x2) {
+          (*(FxU16*)dstData) = (*(FxU16 *)srcData);
+          dstData = (FxU32*)(((FxU16*)dstData) + 1);
+          srcData = (FxU32*)(((FxU16*)srcData) + 1);
+        }
+                
+        dstData = (FxU32*)(((char*)dstData)+dstJump);
+        srcData = (FxU32*)(((char*)srcData)+srcJump);
+      }
+    } else {
+      while(scanline--) {
+        end = (FxU32*)((char*)srcData + length - 2);
+
+        (*(FxU16*)dstData) = (*(FxU16 *)srcData);
+        dstData = (FxU32*)(((FxU16*)dstData) + 1);
+        srcData = (FxU32*)(((FxU16*)srcData) + 1);
+
+        while(srcData < end) {
+          *dstData++ = *srcData++;
+        }
+
+        if (!(((int)length) & 0x2)) {
+          (*(FxU16*)dstData) = (*(FxU16 *)srcData);
+          dstData = (FxU32*)(((FxU16*)dstData) + 1);
+          srcData = (FxU32*)(((FxU16*)srcData) + 1);
+        }
+                
+        dstData = (FxU32*)(((char*)dstData)+dstJump);
+        srcData = (FxU32*)(((char*)srcData)+srcJump);
+      }
+    }
+  }
+#endif  
     grLfbUnlock(GR_LFB_READ_ONLY, src_buffer);
   } else {
     rv = FXFALSE;

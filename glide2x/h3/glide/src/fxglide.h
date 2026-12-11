@@ -380,6 +380,8 @@
 
 #include <h3.h>
 
+//#include "fxcmd.h"
+
 #if (GLIDE_PLATFORM & GLIDE_OS_WIN32)
 #define WIN32_LEANER_AND_MEANER
 #include <windows.h>
@@ -400,17 +402,25 @@
 /* hack for UMA via grHints */
 #define GR_HINT_ENABLE_UMA    0x10000000
 
+/* The ranges that the video mode code of glide3x/h5 (minihwc) walks through. */
+#ifndef GR_MIN_RESOLUTION
+#define GR_MIN_RESOLUTION   0
+#define GR_MAX_RESOLUTION   GR_RESOLUTION_MAX
+#define GR_MIN_REFRESH      0
+#define GR_MAX_REFRESH      8
+#endif
+
 #if GLIDE_INIT_HAL
 
 #include <fxhal.h>
 
+/* The environment, on Linux also a configuration file, see hwcGetenv. The
+ * second argument of the Windows driver (the registry path of the device) is
+ * ignored, there is no registry here. */
 #ifdef GETENV
 #undef GETENV
 #endif
-#ifdef __linux__
-/* We want to allow file based initialization */
-#define GETENV hwcGetenv
-#endif
+#define GETENV(a, ...) hwcGetenv(a)
 
 /* dpc - 2 june 1997 
  * Moved the fence check out to avoid empty if body warning w/ gcc.
@@ -427,6 +437,14 @@
 #define IDLE_HW(__hwPtr) (while (gc->ioRegs->status & (0x1f << 8)))
 
 #define HWC_BASE_ADDR_MASK 0x03UL
+
+/* The environment, on Linux also a configuration file, see hwcGetenv. The
+ * second argument of the Windows driver (the registry path of the device) is
+ * ignored, there is no registry here. */
+#ifdef GETENV
+#undef GETENV
+#endif
+#define GETENV(a, ...) hwcGetenv(a)
 
 #endif /* !GLIDE_INIT_HAL */
 
@@ -591,6 +609,17 @@ struct _GrState_s  {
     FxU32   stipple;
     FxU32   color0;
     FxU32   color1;
+#ifdef FX_GLIDE_NAPALM
+    FxU32 renderMode;         /* 0x1E0 (  0 ) */
+    FxU32 stencilMode;        /* 0x1E4 (  1 ) */
+    FxU32 stencilOp;          /* 0x1E8 (  2 ) */
+    FxU32 clipLeftRight1;     /* 0x200 (  8 ) */
+    FxU32 clipBottomTop1;     /* 0x204 (  9 ) */
+    FxU32 combineMode;        /* 0x208 ( 10 ) */
+    FxU32 sliCtrl;            /* 0x20C ( 11 ) */
+    FxU32 aaCtrl;             /* 0x210 ( 12 ) */
+    FxU32 chipMask;           /* 0x214 ( 13 ) */
+#endif /* !FX_GLIDE_NAPALM */
   } fbi_config;                 /* fbi register shadow */
   
   struct tmu_config_t {
@@ -601,10 +630,14 @@ struct _GrState_s  {
     FxU32   texBaseAddr_1;
     FxU32   texBaseAddr_2;
     FxU32   texBaseAddr_3_8;
+#ifdef FX_GLIDE_NAPALM
+    FxU32 combineMode;
+#endif /* FX_GLIDE_NAPALM */
     GrMipMapMode_t mmMode;      /* saved to allow MM en/dis */
     GrLOD_t        smallLod, largeLod; /* saved to allow MM en/dis */
     FxU32          evenOdd;
     GrNCCTable_t   nccTable;
+    FxBool         texSubLodDither;
   } tmu_config[GLIDE_NUM_TMU];  /* tmu register shadow           */
   
   FxBool                       /* Values needed to determine which */
@@ -619,7 +652,7 @@ struct _GrState_s  {
 #ifdef GLIDE3
   FxU16
 #else
-    FxU32
+  FxU32
 #endif
     lfb_constant_depth;        /* Constant value for depth buffer (LFBs) */
   GrAlpha_t
@@ -632,7 +665,9 @@ struct _GrState_s  {
     color_format;              /* ARGB, RGBA, etc. */
   
   GrOriginLocation_t           /* lower left, upper left */
-    origin;                     
+    origin;
+
+  /*GrTexTable_t tex_table;*/      /* Current palette type - ncc vs palette */
 
   GrMipMapId_t
     current_mm[GLIDE_NUM_TMU]; /* Which guTex** thing is the TMU set
@@ -645,7 +680,11 @@ struct _GrState_s  {
     screen_width, screen_height; /* Screen width and height */
   float
     a, r, g, b;                /* Constant color values for Delta0 mode */
-  
+
+  /*FxBool
+    mode2ppc,
+    mode2ppcTMU;*/
+
 #ifdef GLIDE3
   /* viewport and clip space coordinate related stuff */
   
@@ -945,6 +984,16 @@ typedef struct GrGC_s {
     *tex_ptr,                   /* texture memory address */
     *lfb_ptr,                   /* linear frame buffer address */
     *slave_ptr;                 /* Scanline Interleave Slave address */
+
+  FxU32
+    is_master,
+    chipCount,
+    sliCount,
+    sliBandHeight;
+
+#ifdef HAL_CSIM
+  HalInfo *halInfo;
+#endif
   
 #ifdef GLIDE_INIT_HWC
   hwcBoardInfo
@@ -1062,6 +1111,11 @@ typedef struct GrGC_s {
     FxU32
       bumpSize;                 /* # of DWORDS per bump */
 
+    FxU32
+      *lastFence;               /* Either beginning of the fifo (at
+                                   start or after a wrap), or the last
+                                   place we fenced.  Fencing must
+                                   occur every 64K writes. */
   } cmdTransportInfo;
   
 
@@ -1073,14 +1127,20 @@ typedef struct GrGC_s {
     *gRegs;                     /* 2D regs */
   SstRegs
     *sstRegs;                   /* Graphics Regs (3D Regs) */
+  SstRegs
+    *slaveSstRegs[3];           /* ptrs to slave chips */
+  SstCRegs
+    *slaveCRegs[3];             /* ptrs to slave chips cmd regs */
   FxU32
     *rawLfb,                    /* Poiinter to vAddr of baseAddress1 */
     nBuffers,
     curBuffer,
     frontBuffer,
     backBuffer,
-    buffers[4],
-    lfbBuffers[4];              /* Tile relative addresses of the color/aux
+    /*buffers[4],*/
+    buffers0[4],
+    buffers1[4];
+    size_t lfbBuffers[4];              /* Tile relative addresses of the color/aux
                                  * buffers for lfbReads.
                                  */
   
@@ -1104,12 +1164,25 @@ typedef struct GrGC_s {
     grAuxBuf,
     grHwnd;
 
-  /* Overlay Hack: This flag indicates if the overlay hack is on.  
-   * This is probably the wrong place for this kind of thing*/
-  int desktopOverlay;
-
   FxBool
     scanline_interleaved;
+
+  int grPixelFormat;            /* Specific pixel format */
+  int grPixelSample;            /* Total number of AA samples */
+  int grPixelSize;              /* Pixel size in bytes */
+  int grSamplesPerChip;         /* Numbef of AA samples per chip */
+  int sampleOffsetIndex;        /* Which index do we use for AA offsets? */
+  int enableSecondaryBuffer;    /* Whether or not secondary AA buffer is in use. */
+
+  FxBool do2ppc;
+  FxU32 chipmask;
+ /*FxU32 stencilCleared;*/
+
+  /* Overlay Hack: This flag indicates if the overlay hack is on.  
+   * This is probably the wrong place for this kind of thing*/
+  /*int desktopOverlay;*/
+
+  
 
 #ifndef GLIDE3_ALPHA
   struct {
@@ -1132,13 +1205,15 @@ typedef struct GrGC_s {
 
   FxU32  nColBuffers;
   FxBool open;                  /* Has GC Been Opened? */
-  FxBool hwInitP;               /* Has the hw associated w/ GC been initted and
+  /*FxBool hwInitP;*/               /* Has the hw associated w/ GC been initted and
                                    mapped?  This is managed in
                                    _grDetectResources:gpci.c the first time
                                    that the board is detected, and in
                                    grSstWinOpen:gsst.c if the hw has been
                                    shutdown in a call to grSstWinClose.
                                    */
+
+  FxU32 *lostContext;
 
 #if (GLIDE_PLATFORM & GLIDE_OS_WIN32)
   /* Splash screen/shameless plug crap */
@@ -1155,6 +1230,8 @@ typedef struct GrGC_s {
       plugProc;
   } pluginInfo;
 #endif /* (GLIDE_PLATFORM & GLIDE_OS_WIN32) */
+
+  FxBool contextP;
 } GrGC;
 
 
@@ -1167,6 +1244,9 @@ typedef struct GrGC_s {
 struct _GlideRoot_s {
   /* NOTE!!!! p6Fencer this must be the very first structure element always */
   int p6Fencer;                 /* xchg to here to keep this in cache!!! */
+  /*FxU32
+    tlsIndex,
+    tlsOffset;*/
   int current_sst;
   FxU32 CPUType;
   GrGC *curGC;                  /* point to the current GC      */
@@ -1230,6 +1310,21 @@ struct _GlideRoot_s {
     FxI32  tmuMemory;           /* tmuMemory */
     FxBool enUma;               /* enable uma                   */
     float  gammaR, gammaG, gammaB; /* Gamma settings */
+    FxBool useAppGamma;         /* enable(1)/disable(0)(default) application gamma control [gtxe] */
+    FxBool guardbandclipping;   /* enable gbc */
+    FxI32  do2ppc;              /* enable 2ppc */
+    FxU32  band2ppc;            /* 2ppc band */
+    FxU32  sliBandHeight;       /* sli band height */
+    FxI32  swapPendingCount;    /* pending buffer swap count    */
+    FxI32  forceOldAA;          /* Force AA to use SLI when possible */
+    FxI32  waxon ;              /* Enable use of WAX */
+    FxU32  aaToggleKey;         /* Raw Key code for AA toggle */
+    FxU32  aaScreenshotKey;     /* Raw Key code for AA toggle */
+    FxI32  analogSli ;          /* force digital or analog sli */
+    FxI32  lodBias;             /* User-adjustable lod bias value (signed) */
+    FxU32  sliBandHeightForce;  /* Force user-specified band height */
+    /*FxU32  is_opengl;*/           /* specify whether we are opengl app or not */
+    /*FxU32  noHW;*/                /* Disable HW writes */
 
     /* Force alternate buffer strategy */
     FxI32  nColorBuffer;
@@ -1238,6 +1333,27 @@ struct _GlideRoot_s {
     FxI32  grxClk;
     FxBool autoBump;            /* Auto bump or do it manually? */
     FxU32  bumpSize;
+
+    FxU32  forceSingleChip ;    /* force off SLI */
+    FxU32  outputBpp ;          /* force 16/32bpp rendering */
+    FxU32  aaSample ;           /* force 2/4 sample anti-aliasing */
+
+    FxU32  columnWidth;         /* 'n' in columns of n */
+    
+    /* Anti-aliasing default perturbation values */
+    FxU32  aaXOffset[13][8];		/* increase arrays for 8xaa */
+    FxU32  aaYOffset[13][8];
+    /* Limit number of writes between fences */
+    FxI32  fenceLimit;
+    FxBool texSubLodDither;     /* always do subsample mipmap dithering */
+    FxBool aaClip;              /* clean out AA garbage */
+	/* [gtxe] workarounds for grLfbLock */
+    FxBool LfbRawRead;          /* read locks use the 3D LFB window */
+    FxBool LfbRawWrite;         /* write locks use the 3D LFB window */
+    FxBool LfbStride;           /* read locks use 0x1000 Stride */
+    float  aaPixelOffset;       /* AA jitter pixel offset */
+    float  aaJitterDisp;        /* AA jitter dispersity */
+    double aaGridRotation;      /* AA grid rotation */
   } environment;
 
   struct {
@@ -1285,6 +1401,11 @@ struct _GlideRoot_s {
   GrTexDownloadProcVector*  curTexProcs;
 #define PROC_SELECT_TEXDOWNLOAD()                      _GlideRoot.curTexProcs
   FxBool OSWin95;
+
+#if GLIDE_DISPATCH_SETUP
+  GrTriSetupProcArchVector* nullTriProcs;
+#endif
+  GrTexDownloadProcVector*  nullTexProcs;
 };
 
 extern struct _GlideRoot_s GR_CDECL _GlideRoot;
@@ -1433,6 +1554,29 @@ _trisetup_nogradients(const GrVertex *va, const GrVertex *vb, const GrVertex *vc
 #  define TRISETUP _trisetup_asm
 #endif /* !GLIDE_USE_C_TRISETUP */
 #endif /* !GLIDE_DISPATCH_SETUP */
+
+void
+_grChipMask(FxU32 mask);
+
+void
+_grTex2ppc(FxBool enable);
+
+void
+_grAAOffsetValue(FxU32 *xOffset, 
+                 FxU32 *yOffset, 
+                 FxU32 minchipid,
+                 FxU32 maxchipid,
+                 FxBool enablePrimary,
+                 FxBool enableSecondary);
+
+void
+_grEnableSliCtrl(void);
+
+void
+_grDisableSliCtrl(void);
+
+void
+_grRenderMode(FxU32 pixelformat);
 
 #ifdef GLIDE3
 void
@@ -1605,7 +1749,7 @@ void
 _grDisplayStats(void);
 
 void
-_GlideInitEnvironment(void);
+_GlideInitEnvironment(int which);
 
 void FX_CSTYLE
 _grColorCombineDelta0Mode(FxBool delta0Mode);
@@ -1643,8 +1787,10 @@ _grShamelessPlug(void);
 FxBool
 _grSstDetectResources(void);
 
+#if 0 /* KoolSmoky - removed */
 FxU16
 _grTexFloatLODToFixedLOD(float value);
+#endif
 
 void FX_CSTYLE
 _grTexDetailControl(GrChipID_t tmu, FxU32 detail);
@@ -1728,12 +1874,12 @@ _grGet32(volatile FxU32* const sstAddr);
 #if !USE_PACKET_FIFO
 /* NOTE: fifoFree is the number of entries, each is 8 bytes */
 #define GR_CHECK_FOR_ROOM(n,p) \
-{ \
+do { \
   FxI32 fifoFree = gc->state.fifoFree - (n); \
   if (fifoFree < 0)          \
     fifoFree = _grSpinFifo(n); \
   gc->state.fifoFree = fifoFree;\
-}
+} while(0)
 #elif USE_PACKET_FIFO
 /* Stuff to manage the command fifo on cvg
  *
@@ -1758,6 +1904,8 @@ _grGet32(volatile FxU32* const sstAddr);
  */
 FxU32 _grHwFifoPtr(FxBool);
 #define HW_FIFO_PTR(a) _grHwFifoPtr(a)
+
+FxU32 _grHwFifoPtrSlave(FxU32 slave, FxBool ignored);
 
 #if FIFO_ASSERT_FULL
 extern const FxU32 kFifoCheckMask;
@@ -1787,16 +1935,24 @@ ASSERT_FAULT_IMMED((FxU32)gc->cmdTransportInfo.fifoRoom < gc->cmdTransportInfo.f
 ASSERT_FAULT_IMMED((FxU32)gc->cmdTransportInfo.fifoPtr < (FxU32)gc->cmdTransportInfo.fifoEnd)
 #endif /* !FIFO_ASSERT_FULL */
 
-void GR_CDECL
+/*void GR_CDECL*/
+extern void FX_CALL
 _FifoMakeRoom(const FxI32 blockSize, const char* fName, const int fLine);
 
 #if defined( TACO_MEMORY_FIFO_HACK )
 extern void _FifoFlush( void );
 #endif
 
+#if __POWERPC__ && PCI_BUMP_N_GRIND
+#define FIFO_CACHE_FLUSH(d)  __dcbf(d,-4)
+#else
+#define FIFO_CACHE_FLUSH(d)
+#endif
+
 #ifndef GLIDE_DEBUG
 #define GR_BUMP_N_GRIND \
 do { \
+  FIFO_CACHE_FLUSH(gc->cmdTransportInfo.fifoPtr); \
   P6FENCE; \
   GR_CAGP_SET(bump, gc->cmdTransportInfo.fifoPtr - gc->cmdTransportInfo.lastBump); \
   gc->cmdTransportInfo.lastBump = gc->cmdTransportInfo.fifoPtr; \
@@ -1815,6 +1971,23 @@ if (!gc->cmdTransportInfo.autoBump && \
     ((gc->cmdTransportInfo.fifoPtr + __writeSize) > gc->cmdTransportInfo.bumpPos)) \
   GR_BUMP_N_GRIND;
 
+  /*
+     Due to a feature in the hole-counting hardware, we must fence
+     every 64K writes, so if the routine will cross that line, we
+     fence and set a new gcFifo->lastFence value
+   */
+
+#define GR_CHECK_FOR_FENCE(__writeSize) \
+do {\
+  const FxU32 locWriteSize = __writeSize >> 2;\
+  if (((gc->cmdTransportInfo.fifoPtr + locWriteSize) -\
+      gc->cmdTransportInfo.lastFence) >= _GlideRoot.environment.fenceLimit) {\
+    GDBG_INFO(80, "Fencing at 0%x after 0x%x writes\n", gc->cmdTransportInfo.fifoPtr, gc->cmdTransportInfo.fifoPtr - gc->cmdTransportInfo.lastFence);\
+    P6FENCE;\
+    gc->cmdTransportInfo.lastFence = gc->cmdTransportInfo.fifoPtr;\
+  }\
+} while (0)
+
 #define GR_CHECK_FOR_ROOM(__n, __p) \
 do { \
   const FxU32 writeSize = (__n) + ((__p) * sizeof(FxU32));            /* Adjust for size of hdrs */ \
@@ -1827,6 +2000,7 @@ do { \
                gc->cmdTransportInfo.fifoRoom, writeSize); \
      _FifoMakeRoom(writeSize, __FILE__, __LINE__); \
   } \
+  GR_CHECK_FOR_FENCE(writeSize);\
   ASSERT((FxU32)gc->cmdTransportInfo.fifoRoom >= writeSize); \
   FIFO_ASSERT(); \
 } while(0)
@@ -1884,8 +2058,10 @@ if (gc->cmdTransportInfo.autoBump) {\
                 ASSERT(gc->counter == 0); \
                 ASSERT(gc->expected_counter == 0); \
                 GR_CHECK_FOR_ROOM(n,p); \
-                gc->expected_counter = n; \
-                GR_SET_FIFO_PTR(n, p)
+                if (gc->contextP) { \
+                  gc->expected_counter = n; \
+                  GR_SET_FIFO_PTR(n, p); \
+                }
 
 #  define GR_INC_SIZE(n) gc->counter += n
 #else
@@ -1916,7 +2092,45 @@ if (gc->cmdTransportInfo.autoBump) {\
                 gc->checkPtr = (FxU32)gc->cmdTransportInfo.fifoPtr; \
                 GDBG_INFO(gc->myLevel,myName); \
                 FXUNUSED(saveLevel); \
-                FXUNUSED(hw)
+                FXUNUSED(hw); \
+                if (!gc) \
+                  return; \
+                if (gc->lostContext) { \
+                  if (*gc->lostContext) { \
+                    return;\
+                  }\
+                }
+#define GR_BEGIN_NOFIFOCHECK_RET(name,level) \
+                GR_DCL_GC;      \
+                GR_DCL_HW;      \
+                const FxI32 saveLevel = gc->myLevel; \
+                static char myName[] = name;  \
+                GR_ASSERT(gc != NULL);  \
+                GR_ASSERT(hw != NULL);  \
+                gc->myLevel = level; \
+                gc->checkPtr = (FxU32)gc->cmdTransportInfo.fifoPtr; \
+                GDBG_INFO(gc->myLevel,myName); \
+                FXUNUSED(saveLevel); \
+                FXUNUSED(hw); \
+                if (!gc) \
+                  return 0; \
+                if (gc->lostContext) {\
+                  if (*gc->lostContext) { \
+                      return 0;\
+                  }\
+                }
+#define GR_BEGIN_NOFIFOCHECK_NORET(name,level) \
+                GR_DCL_GC;      \
+                GR_DCL_HW;      \
+                const FxI32 saveLevel = gc->myLevel; \
+                static char myName[] = name;  \
+                GR_ASSERT(gc != NULL);  \
+                GR_ASSERT(hw != NULL);  \
+                gc->myLevel = level; \
+                gc->checkPtr = (FxU32)gc->cmdTransportInfo.fifoPtr; \
+                GDBG_INFO(gc->myLevel,myName); \
+                FXUNUSED(saveLevel); \
+                FXUNUSED(hw);
 #define GR_TRACE_EXIT(__n) \
                 gc->myLevel = saveLevel; \
                 GDBG_INFO(281, "%s --done---------------------------------------\n", __n)
@@ -1928,7 +2142,29 @@ if (gc->cmdTransportInfo.autoBump) {\
 #define GR_BEGIN_NOFIFOCHECK(name,level) \
                 GR_DCL_GC;      \
                 GR_DCL_HW;      \
-                FXUNUSED(hw)
+                FXUNUSED(hw); \
+                if (!gc) \
+                  return; \
+                if (gc->lostContext) { \
+                  if (*gc->lostContext) { \
+                    return;\
+                  }\
+                }
+#define GR_BEGIN_NOFIFOCHECK_RET(name,level) \
+                GR_DCL_GC;      \
+                GR_DCL_HW;      \
+                FXUNUSED(hw); \
+                if (!gc) \
+                  return 0; \
+                if (gc->lostContext) {\
+                  if (*gc->lostContext) { \
+                      return 0;\
+                  }\
+                }
+#define GR_BEGIN_NOFIFOCHECK_NORET(name,level) \
+                GR_DCL_GC;      \
+                GR_DCL_HW;      \
+                FXUNUSED(hw);
 #define GR_TRACE_EXIT(__n)
 #define GR_TRACE_RETURN(__l, __n, __v) 
 #endif /* !DEBUG_MODE */
@@ -1997,12 +2233,35 @@ _grFifoFWriteDebug((FxU32) a, (float) b, (FxU32) c)
  *  - work around hw bugs
  *  - do platform specific whacky things.
  */
+#if HAL_CSIM
+/* If going through simulator make sure it sees the writes
+ * since our 'hw pointer' is not a real address.
+ */
+#  undef GET
+#  undef GET16
+#  undef SET
+#  undef SET16
+#  undef SETF
+#  undef SET_FIFO
+#  undef SETF_FIFO
+
+#  define GET(s)       halLoad32(&(s))
+#  define GET16(s)     halLoad16(&(s))
+#  define SET(d, s)    halStore32((volatile void*)&(d), (FxU32)(s))
+#  define SET16(d, s)  halStore16((volatile void*)&(d), (FxU16)(s))
+#  define SETF(d, s)   halStore32f((volatile void*)&(d), (s))
+#  define SET_FIFO(d, s)   halStore32((volatile void *)&(d), (FxU32)(s))
+#  define SETF_FIFO(d, s)  halStore32f((volatile void *)&(d), (s))
+
+#else /* !HAL_CSIM */
 #  if SET_BSWAP
 #    undef GET
 #    undef GET16
 #    undef SET
 #    undef SET16
 #    undef SETF
+#    undef SET_FIFO
+#    undef SETF_FIFO
 
 #    if __POWERPC__ && defined(__MWERKS__)
 #      define GET(s)               __lwbrx( (void*)&(s), 0 )
@@ -2023,21 +2282,40 @@ _grFifoFWriteDebug((FxU32) a, (float) b, (FxU32) c)
 #  else /* !SET_BSWAP */
 #    undef GET
 #    undef GET16
+#    undef SET_FIFO
+#    undef SETF_FIFO
 
 #    define GET(s)   s
 #    define GET16(s) s
+#    define SET_FIFO(d,s)       SET(d,s)
+#    define SETF_FIFO(d,s)      SETF(d,s)
+
 #  endif /* !SET_BSWAP */
+#endif /* HW Access macros */
 
 
 #if GLIDE_USE_DEBUG_FIFO
 #define kDebugFifoSize 0x1000UL
 #endif /* GLIDE_USE_DEBUG_FIFO */
 
+/* If there wasn't a platform defined SET_LINEAR_XXX then just use
+ * the default SET for the rest of the hw writes.
+ */
 #ifndef SET_LINEAR
-#define SET_LINEAR(__addr, __val)        SET(__addr, __val)
-#define SET_LINEAR_16(__addr, __val) SET(__addr, __val)
-#define SET_LINEAR_8(__addr, __val)  SET(__addr, __val)
+#define SET_LINEAR(__addr, __val)        SET_FIFO(__addr, __val)
+#define SET_LINEAR_16(__addr, __val) SET_FIFO(__addr, __val)
+#define SET_LINEAR_8(__addr, __val)  SET_FIFO(__addr, __val)
 #endif /* !defined(SET_LINEAR) */
+
+/* If there wasn't a platform defined SET_LFB_XXX then just use
+ * the default SET/GET for the rest of the hw writes.
+ */
+#ifndef SET_LFB
+#define SET_LFB(d, s)     SET(d, s)
+#define SET_LFB_16(d, s)  SET16(d, s)
+#define GET_LFB(s)        GET(s)
+#define GET_LFB_16(s)     GET16(s)
+#endif /* !defined(SET_LFB) */
 
 /* Extract the fp exponent from a floating point value.
  * NB: The value passed to this macro must be convertable
@@ -2107,9 +2385,9 @@ FxU32 _regBase = offsetof(SstGRegs, __regBase)
    GR_CHECK_COMPATABILITY(FN_NAME, \
                           !gc->open, \
                           "Called before grSstWinOpen()"); \
-  GR_CHECK_COMPATABILITY(FN_NAME, \
-                         (gc->cmdTransportInfo.lfbLockCount != 0), \
-                         "Called within grLfbLock/grLfbUnlockPair"); \
+  /*GR_CHECK_COMPATABILITY(FN_NAME,*/ \
+                         /*(gc->cmdTransportInfo.lfbLockCount != 0),*/ \
+                         /*"Called within grLfbLock/grLfbUnlockPair");*/ \
   GR_ASSERT((_regMask & curRegBit) == curRegBit);                            /* reg allocated in mask */ \
   if (curRegIndex > 0) \
   GR_ASSERT(((0xFFFFFFFFUL >> (32 - curRegIndex)) & _regCheckMask) == 0x00); /* All previous regs done */ \
@@ -2127,9 +2405,9 @@ FxU32 _regBase = offsetof(SstGRegs, __regBase)
    GR_CHECK_COMPATABILITY(FN_NAME, \
                           !gc->open, \
                           "Called before grSstWinOpen()"); \
-  GR_CHECK_COMPATABILITY(FN_NAME, \
-                         (gc->cmdTransportInfo.lfbLockCount != 0), \
-                         "Called within grLfbLock/grLfbUnlockPair"); \
+  /*GR_CHECK_COMPATABILITY(FN_NAME,*/ \
+                         /*(gc->cmdTransportInfo.lfbLockCount != 0),*/ \
+                         /*"Called within grLfbLock/grLfbUnlockPair");*/ \
   GR_ASSERT((_regMask & curRegBit) == curRegBit);                            /* reg allocated in mask */ \
   if (curRegIndex > 0) \
   GR_ASSERT(((0xFFFFFFFFUL >> (32 - curRegIndex)) & _regCheckMask) == 0x00); /* All previous regs done */ \
@@ -2236,7 +2514,7 @@ REG_GROUP_BEGIN_INTERNAL(__chipId, __regBase, __groupNum, \
                           SSTCP_PKT1), \
                          FXTRUE)
 
-#define GETREG(reg) (reg)
+#define GETREG(reg) GET(reg)
 
 #define REG_GROUP_BEGIN_INTERNAL(__chipId, __regBase, __groupNum, __groupMask, __pktHdr, __checkP) \
 { \
@@ -2258,7 +2536,7 @@ REG_GROUP_BEGIN_INTERNAL(__chipId, __regBase, __groupNum, \
   GDBG_INFO(120, "\tfifoPtr:            0x%x\n", (FxU32)gc->cmdTransportInfo.fifoPtr - (FxU32)gc->cmdTransportInfo.fifoStart - (FxU32)gc->rawLfb); \
   GDBG_INFO(120, "\tfifoRoom:           0x%x\n", gc->cmdTransportInfo.fifoRoom);\
   GDBG_INFO(120, "\treadPtrL:           0x%x\n", GETREG(gc->cRegs->cmdFifo0.readPtrL));\
-  SET(*_regGroupFifoPtr++, (__pktHdr))
+  SET_FIFO(*_regGroupFifoPtr++, (__pktHdr))
 
 #define REG_GROUP_BEGIN_INTERNAL_WAX(__regBase, __groupNum, __groupMask, __pktHdr, __checkP) \
 { \
@@ -2267,8 +2545,8 @@ REG_GROUP_BEGIN_INTERNAL(__chipId, __regBase, __groupNum, \
   REG_GROUP_DCL_WAX(__groupMask, __regBase, __groupNum, __checkP); \
   GR_ASSERT(((__pktHdr) & 0xE0000000UL) == 0x00UL); \
   FIFO_ASSERT(); \
-  GR_ASSERT(gc->cRegs->cmdFifo0.readPtrL >= gc->cmdTransportInfo.fifoOffset);\
-  GR_ASSERT(gc->cRegs->cmdFifo0.readPtrL < (gc->cmdTransportInfo.fifoOffset + gc->cmdTransportInfo.fifoSize));\
+  GR_ASSERT(GETREG(gc->cRegs->cmdFifo0.readPtrL) >= gc->cmdTransportInfo.fifoOffset);\
+  GR_ASSERT(GETREG(gc->cRegs->cmdFifo0.readPtrL) < (gc->cmdTransportInfo.fifoOffset + gc->cmdTransportInfo.fifoSize));\
   GDBG_INFO(220, "REG_GROUP_BEGIN_WAX:\n");\
   GDBG_INFO(220, "\tFile: %s Line %d\n", __FILE__, __LINE__);\
   GDBG_INFO(220, "\t_regGroupFifoPtr:  0x%x\n", (FxU32)_regGroupFifoPtr - (FxU32)gc->rawLfb);\
@@ -2278,11 +2556,11 @@ REG_GROUP_BEGIN_INTERNAL(__chipId, __regBase, __groupNum, \
   GDBG_INFO(220, "\t__regBase:          0x%x\n", offsetof(SstGRegs, __regBase));\
   GDBG_INFO(220, "\tfifoPtr:            0x%x\n", (FxU32)gc->cmdTransportInfo.fifoPtr - (FxU32)gc->cmdTransportInfo.fifoStart - (FxU32)gc->rawLfb); \
   GDBG_INFO(220, "\tfifoRoom:           0x%x\n", gc->cmdTransportInfo.fifoRoom);\
-  GDBG_INFO(220, "\treadPtrL:           0x%x\n", gc->cRegs->cmdFifo0.readPtrL);\
+  GDBG_INFO(220, "\treadPtrL:           0x%x\n", GETREG(gc->cRegs->cmdFifo0.readPtrL));\
   GDBG_INFO(220, "\tStart Reg:          0x%x\n", (__pktHdr & 0x7fff) >> 3);\
   GDBG_INFO(220, "\tReg Mask:           0x%x\n", (__pktHdr >> 15) & 0x3fff);\
   GDBG_INFO(220, "\tReg Type:           %s\n", ((__pktHdr >> 14) & 1) ? "2D" : "3D");\
-  SET(*_regGroupFifoPtr++, (__pktHdr))
+  SET_FIFO(*_regGroupFifoPtr++, (__pktHdr))
 
 
 #define REG_GROUP_SET(__regBase, __regAddr, __val) \
@@ -2295,7 +2573,7 @@ do { \
   GDBG_INFO(120, "REG_GROUP_SET:\n");\
   GDBG_INFO(120, "\tFile: %s Line %d\n", __FILE__, __LINE__);\
   GDBG_INFO(120, "\tfifoPtr: 0x%x, Val: 0x%x\n", (FxU32) _regGroupFifoPtr - (FxU32)gc->rawLfb, __val);\
-  SET(*_regGroupFifoPtr++, (__val)); \
+  SET_FIFO(*_regGroupFifoPtr++, (__val)); \
   GR_INC_SIZE(sizeof(FxU32)); \
 } while(0)
 
@@ -2304,12 +2582,12 @@ do { \
   REG_GROUP_ASSERT_WAX(__regAddr, __val, FXFALSE); \
   FXUNUSED(__regBase); \
   GDBG_INFO(220, "fifoReadPtr(HW): 0x%x\n", gc->cRegs->cmdFifo0.readPtrL);\
-  GR_ASSERT(gc->cRegs->cmdFifo0.readPtrL >= gc->cmdTransportInfo.fifoOffset);\
-  GR_ASSERT(gc->cRegs->cmdFifo0.readPtrL < (gc->cmdTransportInfo.fifoOffset + gc->cmdTransportInfo.fifoSize));\
+  GR_ASSERT(GETREG(gc->cRegs->cmdFifo0.readPtrL) >= gc->cmdTransportInfo.fifoOffset);\
+  GR_ASSERT(GETREG(gc->cRegs->cmdFifo0.readPtrL) < (gc->cmdTransportInfo.fifoOffset + gc->cmdTransportInfo.fifoSize));\
   GDBG_INFO(220, "REG_GROUP_SET_WAX:\n");\
   GDBG_INFO(220, "\tFile: %s Line %d\n", __FILE__, __LINE__);\
   GDBG_INFO(220, "\tfifoPtr: 0x%x, Val: 0x%x\n", (FxU32) _regGroupFifoPtr - (FxU32)gc->rawLfb, __val);\
-  SET(*_regGroupFifoPtr++, (__val)); \
+  SET_FIFO(*_regGroupFifoPtr++, (__val)); \
   GR_INC_SIZE(sizeof(FxU32)); \
 } while(0)
 
@@ -2317,7 +2595,7 @@ do { \
 do { \
   REG_GROUP_ASSERT(__regAddr, __val, FXTRUE); \
   FXUNUSED(__regBase); \
-  SETF(*(FxFloat*)_regGroupFifoPtr++, (__val)); \
+  SETF_FIFO(*(FxFloat*)_regGroupFifoPtr++, (__val)); \
   GR_INC_SIZE(sizeof(FxFloat)); \
 } while(0)
 
@@ -2327,7 +2605,7 @@ do { \
   const FxU32 fpClampVal = FP_FLOAT_CLAMP(__val); \
   REG_GROUP_ASSERT(__regAddr, fpClampVal, FXTRUE); \
   FXUNUSED(__regBase); \
-  SETF(*(FxFloat*)_regGroupFifoPtr++, fpClampVal); \
+  SETF_FIFO(*(FxFloat*)_regGroupFifoPtr++, fpClampVal); \
   GR_INC_SIZE(sizeof(FxU32)); \
 } while(0)
 #else
@@ -2366,16 +2644,16 @@ GR_CHECK_SIZE()
 GR_CHECK_COMPATABILITY(FN_NAME, \
                        !gc->open, \
                        "Called before grSstWinOpen()"); \
-GR_CHECK_COMPATABILITY(FN_NAME, \
-                       (gc->cmdTransportInfo.lfbLockCount != 0), \
-                       "Called within grLfbLock/grLfbUnlockPair"); \
+/*GR_CHECK_COMPATABILITY(FN_NAME,*/ \
+                       /*(gc->cmdTransportInfo.lfbLockCount != 0),*/ \
+                       /*"Called within grLfbLock/grLfbUnlockPair");*/ \
 GR_SET_EXPECTED_SIZE(sizeof(FxU32) * kNumTriParam, 1); \
 { \
    FxU32* noTsuFifoPtr = gc->cmdTransportInfo.fifoPtr; \
    volatile FxU32* regBaseAddr = &hw->FvA.x; \
    FIFO_ASSERT(); \
    GR_ASSERT(__floatP); \
-   SET(*noTsuFifoPtr++, ((kNumTriParam << SSTCP_PKT1_NWORDS_SHIFT) | /* size (32bit words) */ \
+   SET_FIFO(*noTsuFifoPtr++, ((kNumTriParam << SSTCP_PKT1_NWORDS_SHIFT) | /* size (32bit words) */ \
                          SSTCP_INC |                                 /* sequential writes */ \
                          FIFO_REG(BROADCAST_ID, FvA.x) |               /* chip[14:10] num[9:3] */ \
                          SSTCP_PKT1));                               /* type (1) */ \
@@ -2386,7 +2664,7 @@ GR_SET_EXPECTED_SIZE(sizeof(FxU32) * kNumTriParam, 1); \
 do { \
    const FxU32 hwWriteAddr = (FxU32)(__addr); \
    ASSERT(hwWriteAddr == (FxU32)regBaseAddr); \
-   SET(*noTsuFifoPtr++, (__val)); \
+   SET_FIFO(*noTsuFifoPtr++, (__val)); \
    GR_INC_SIZE(sizeof(FxU32)); \
    regBaseAddr++; \
 } while(0)
@@ -2399,7 +2677,7 @@ do { \
    GDBG_INFO(gc->myLevel + 200, FN_NAME": FloatVal 0x%X : (0x%X : %g)\n", \
              ((FxU32)hwWriteAddr - (FxU32)hw) >> 2, \
              *(const FxU32*)&hwFloatVal, hwFloatVal); \
-   SETF(*noTsuFifoPtr++, hwFloatVal); \
+   SETF_FIFO(*noTsuFifoPtr++, hwFloatVal); \
    GR_INC_SIZE(sizeof(FxU32)); \
    regBaseAddr++; \
 } while(0)
@@ -2414,140 +2692,152 @@ do { \
 
 #define STORE_FIFO(__chipId, __base, __field, __val) \
 do { \
-   FxU32* curFifoPtr = gc->cmdTransportInfo.fifoPtr; \
-   FXUNUSED(__base); \
-   GR_ASSERT(((FxU32)(curFifoPtr) & FIFO_ALIGN_MASK) == 0);    /* alignment */ \
-   GR_CHECK_COMPATABILITY(FN_NAME, \
-                          !gc->open, \
-                          "Called before grSstWinOpen()"); \
-   GR_CHECK_COMPATABILITY(FN_NAME, \
-                          (gc->cmdTransportInfo.lfbLockCount != 0), \
-                          "Called within grLfbLock/grLfbUnlockPair"); \
-   DEBUGFIFOWRITE(&((SstRegs*)(__base))->__field, __val, curFifoPtr); \
-   SET(*curFifoPtr++, ((0x01 << SSTCP_PKT1_NWORDS_SHIFT) |    /* size (32bit words) */ \
-                       FIFO_REG(__chipId, __field) |          /* chip[14:10] num[9:3] */ \
-                       SSTCP_PKT1));                          /* type (1) */ \
-   SET(*curFifoPtr++, __val); \
-   gc->cmdTransportInfo.fifoPtr += 2; \
-   gc->cmdTransportInfo.fifoRoom -= (sizeof(FxU32) << 1); \
-   FIFO_ASSERT(); \
-   GR_INC_SIZE(sizeof(FxU32));  /* Size of actual write not including header */ \
+  if (gc->contextP) { \
+    FxU32* curFifoPtr = gc->cmdTransportInfo.fifoPtr; \
+    FXUNUSED(__base); \
+    GR_ASSERT(((FxU32)(curFifoPtr) & FIFO_ALIGN_MASK) == 0);    /* alignment */ \
+    GR_CHECK_COMPATABILITY(FN_NAME, \
+                           !gc->open, \
+                           "Called before grSstWinOpen()"); \
+    /*GR_CHECK_COMPATABILITY(FN_NAME,*/ \
+                           /*(gc->cmdTransportInfo.lfbLockCount != 0),*/ \
+                           /*"Called within grLfbLock/grLfbUnlockPair");*/ \
+    DEBUGFIFOWRITE(&((SstRegs*)(__base))->__field, __val, curFifoPtr); \
+    SET_FIFO(*curFifoPtr++, ((0x01 << SSTCP_PKT1_NWORDS_SHIFT) |    /* size (32bit words) */ \
+                             FIFO_REG(__chipId, __field) |          /* chip[14:10] num[9:3] */ \
+                             SSTCP_PKT1));                          /* type (1) */ \
+    SET_FIFO(*curFifoPtr++, __val); \
+    gc->cmdTransportInfo.fifoPtr += 2; \
+    gc->cmdTransportInfo.fifoRoom -= (sizeof(FxU32) << 1); \
+    FIFO_ASSERT(); \
+    GR_INC_SIZE(sizeof(FxU32));  /* Size of actual write not including header */ \
+  } \
 } while(0)
 
 #define STORE_FIFO_WAX(__chipId, __base, __field, __val) \
 do { \
-   FxU32* curFifoPtr = gc->cmdTransportInfo.fifoPtr; \
-   FXUNUSED(__base); \
-   GR_ASSERT(((FxU32)(curFifoPtr) & FIFO_ALIGN_MASK) == 0);    /* alignment */ \
-   GR_CHECK_COMPATABILITY(FN_NAME, \
-                          !gc->open, \
-                          "Called before grSstWinOpen()"); \
-   GR_CHECK_COMPATABILITY(FN_NAME, \
-                          (gc->cmdTransportInfo.lfbLockCount != 0), \
-                          "Called within grLfbLock/grLfbUnlockPair"); \
-   DEBUGFIFOWRITE(&((SstGRegs*)(__base))->__field, __val, curFifoPtr); \
-   SET(*curFifoPtr++,\
-     ((0x01 << SSTCP_PKT1_NWORDS_SHIFT) |    /* size (32bit words) */ \
-       FIFO_REG_WAX(__field) | /* chip[14:10] num[9:3] */ \
-       SSTCP_PKT1 | FXBIT(14)));                          /* type (1) */ \
-   SET(*curFifoPtr++, __val); \
-   gc->cmdTransportInfo.fifoPtr += 2; \
-   gc->cmdTransportInfo.fifoRoom -= (sizeof(FxU32) << 1); \
-   FIFO_ASSERT(); \
-   GR_INC_SIZE(sizeof(FxU32));  /* Size of actual write not including header */ \
+  if (gc->contextP) { \
+    FxU32* curFifoPtr = gc->cmdTransportInfo.fifoPtr; \
+    FXUNUSED(__base); \
+    GR_ASSERT(((FxU32)(curFifoPtr) & FIFO_ALIGN_MASK) == 0);    /* alignment */ \
+    GR_CHECK_COMPATABILITY(FN_NAME, \
+                           !gc->open, \
+                           "Called before grSstWinOpen()"); \
+    /*GR_CHECK_COMPATABILITY(FN_NAME,*/ \
+                           /*(gc->cmdTransportInfo.lfbLockCount != 0),*/ \
+                           /*"Called within grLfbLock/grLfbUnlockPair");*/ \
+    DEBUGFIFOWRITE(&((SstGRegs*)(__base))->__field, __val, curFifoPtr); \
+    SET_FIFO(*curFifoPtr++,\
+             ((0x01 << SSTCP_PKT1_NWORDS_SHIFT) |    /* size (32bit words) */ \
+              FIFO_REG_WAX(__field) | /* chip[14:10] num[9:3] */ \
+              SSTCP_PKT1 | FXBIT(14)));                          /* type (1) */ \
+    SET_FIFO(*curFifoPtr++, __val); \
+    gc->cmdTransportInfo.fifoPtr += 2; \
+    gc->cmdTransportInfo.fifoRoom -= (sizeof(FxU32) << 1); \
+    FIFO_ASSERT(); \
+    GR_INC_SIZE(sizeof(FxU32));  /* Size of actual write not including header */ \
+  } \
 } while(0)
 
 
 #define STORE_FIFO_INDEX(__chipId, __base, __regIndex, __val) \
 do { \
-   FxU32* curFifoPtr = gc->cmdTransportInfo.fifoPtr; \
-   FXUNUSED(__base); \
-   GR_ASSERT(((FxU32)(curFifoPtr) & FIFO_ALIGN_MASK) == 0);    /* alignment */ \
-   GR_CHECK_COMPATABILITY(FN_NAME, \
-                          !gc->open, \
-                          "Called before grSstWinOpen()"); \
-   GR_CHECK_COMPATABILITY(FN_NAME, \
-                          (gc->cmdTransportInfo.lfbLockCount != 0), \
-                          "Called within grLfbLock/grLfbUnlockPair"); \
-   DEBUGFIFOWRITE(&((FxU32*)(__base))[__regIndex], __val, curFifoPtr); \
-   SET(*curFifoPtr++, ((0x01 << SSTCP_PKT1_NWORDS_SHIFT) |    /* size (32bit words) */ \
-                       ((__chipId) << kChipFieldShift) |      /* chip[14:10] */ \
-                       ((__regIndex) << 3) |                    /* Reg Num[9:3] */ \
-                       SSTCP_PKT1));                          /* type (1) */ \
-   SET(*curFifoPtr++, __val); \
-   gc->cmdTransportInfo.fifoPtr += 2; \
-   gc->cmdTransportInfo.fifoRoom -= (sizeof(FxU32) << 1); \
-   FIFO_ASSERT(); \
-   GR_INC_SIZE(sizeof(FxU32));  /* Size of actual write not including header */ \
+  if (gc->contextP) { \
+    FxU32* curFifoPtr = gc->cmdTransportInfo.fifoPtr; \
+    FXUNUSED(__base); \
+    GR_ASSERT(((FxU32)(curFifoPtr) & FIFO_ALIGN_MASK) == 0);    /* alignment */ \
+    GR_CHECK_COMPATABILITY(FN_NAME, \
+                           !gc->open, \
+                           "Called before grSstWinOpen()"); \
+    /*GR_CHECK_COMPATABILITY(FN_NAME,*/ \
+                           /*(gc->cmdTransportInfo.lfbLockCount != 0),*/ \
+                           /*"Called within grLfbLock/grLfbUnlockPair");*/ \
+    DEBUGFIFOWRITE(&((FxU32*)(__base))[__regIndex], __val, curFifoPtr); \
+    SET_FIFO(*curFifoPtr++, ((0x01 << SSTCP_PKT1_NWORDS_SHIFT) |    /* size (32bit words) */ \
+                             ((__chipId) << kChipFieldShift) |      /* chip[14:10] */ \
+                             ((__regIndex) << 3) |                    /* Reg Num[9:3] */ \
+                             SSTCP_PKT1));                          /* type (1) */ \
+    SET_FIFO(*curFifoPtr++, __val); \
+    gc->cmdTransportInfo.fifoPtr += 2; \
+    gc->cmdTransportInfo.fifoRoom -= (sizeof(FxU32) << 1); \
+    FIFO_ASSERT(); \
+    GR_INC_SIZE(sizeof(FxU32));  /* Size of actual write not including header */ \
+  } \
 } while(0)
 
 #define STOREF_FIFO_INDEX(__chipId, __base, __regIndex, __val) \
 do { \
-   FxU32* curFifoPtr = gc->cmdTransportInfo.fifoPtr; \
-   FXUNUSED(__base); \
-   GR_ASSERT(((FxU32)(curFifoPtr) & FIFO_ALIGN_MASK) == 0);    /* alignment */ \
-   GR_CHECK_COMPATABILITY(FN_NAME, \
-                          !gc->open, \
-                          "Called before grSstWinOpen()"); \
-   GR_CHECK_COMPATABILITY(FN_NAME, \
-                          (gc->cmdTransportInfo.lfbLockCount != 0), \
-                          "Called within grLfbLock/grLfbUnlockPair"); \
-   DEBUGFIFOFWRITE(&((FxU32*)(__base))[__regIndex], __val, curFifoPtr); \
-   SET(*curFifoPtr++, ((0x01 << SSTCP_PKT1_NWORDS_SHIFT) |    /* size (32bit words) */ \
-                       ((__chipId) << kChipFieldShift) |      /* chip[14:10] */ \
-                       ((__regIndex) << 3) |                    /* Reg Num[9:3] */ \
-                       SSTCP_PKT1));                          /* type (1) */ \
-   SETF(*curFifoPtr++, __val); \
-   gc->cmdTransportInfo.fifoPtr += 2; \
-   gc->cmdTransportInfo.fifoRoom -= (sizeof(FxU32) << 1); \
-   FIFO_ASSERT(); \
-   GR_INC_SIZE(sizeof(FxU32));  /* Size of actual write not including header */ \
+  if (gc->contextP) { \
+    FxU32* curFifoPtr = gc->cmdTransportInfo.fifoPtr; \
+    FXUNUSED(__base); \
+    GR_ASSERT(((FxU32)(curFifoPtr) & FIFO_ALIGN_MASK) == 0);    /* alignment */ \
+    GR_CHECK_COMPATABILITY(FN_NAME, \
+                           !gc->open, \
+                           "Called before grSstWinOpen()"); \
+    /*GR_CHECK_COMPATABILITY(FN_NAME,*/ \
+                           /*(gc->cmdTransportInfo.lfbLockCount != 0),*/ \
+                           /*"Called within grLfbLock/grLfbUnlockPair");*/ \
+    DEBUGFIFOFWRITE(&((FxU32*)(__base))[__regIndex], __val, curFifoPtr); \
+    SET_FIFO(*curFifoPtr++, ((0x01 << SSTCP_PKT1_NWORDS_SHIFT) |    /* size (32bit words) */ \
+                             ((__chipId) << kChipFieldShift) |      /* chip[14:10] */ \
+                             ((__regIndex) << 3) |                    /* Reg Num[9:3] */ \
+                             SSTCP_PKT1));                          /* type (1) */ \
+    SETF_FIFO(*curFifoPtr++, __val); \
+    gc->cmdTransportInfo.fifoPtr += 2; \
+    gc->cmdTransportInfo.fifoRoom -= (sizeof(FxU32) << 1); \
+    FIFO_ASSERT(); \
+    GR_INC_SIZE(sizeof(FxU32));  /* Size of actual write not including header */ \
+  } \
 } while(0)
 
 #define STORE16_FIFO(__chipId, __base, __field, __val) \
 do { \
-   FxU32* curFifoPtr = gc->cmdTransportInfo.fifoPtr; \
-   const FxU32 temp32 = (((FxU32)(__val)) & 0x0000FFFF); \
-   FXUNUSED(__base); \
-   ASSERT(((FxU32)(curFifoPtr) & FIFO_ALIGN_MASK) == 0);    /* alignment */ \
-   GR_CHECK_COMPATABILITY(FN_NAME, \
-                          !gc->open, \
-                          "Called before grSstWinOpen()"); \
-   GR_CHECK_COMPATABILITY(FN_NAME, \
-                          (gc->cmdTransportInfo.lfbLockCount != 0), \
-                          "Called within grLfbLock/grLfbUnlockPair"); \
-   DEBUGFIFOWRITE(&((SstRegs*)(__base))->__field, __val, curFifoPtr); \
-   SET(*curFifoPtr++, ((0x01 << SSTCP_PKT1_NWORDS_SHIFT) |       /* size (32bit words) */ \
-                       FIFO_REG(__chipId, __field) |             /* chip[14:10] num[9:3] */ \
-                       SSTCP_PKT1));                             /* type (1) */ \
-   SET(*curFifoPtr++, temp32); \
-   gc->cmdTransportInfo.fifoPtr += 2; \
-   gc->cmdTransportInfo.fifoRoom -= (sizeof(FxU32) << 1); \
-   FIFO_ASSERT(); \
-   GR_INC_SIZE(sizeof(FxU32)); /* Size of actual write not including header */ \
+  if (gc->contextP) { \
+    FxU32* curFifoPtr = gc->cmdTransportInfo.fifoPtr; \
+    const FxU32 temp32 = (((FxU32)(__val)) & 0x0000FFFF); \
+    FXUNUSED(__base); \
+    ASSERT(((FxU32)(curFifoPtr) & FIFO_ALIGN_MASK) == 0);    /* alignment */ \
+    GR_CHECK_COMPATABILITY(FN_NAME, \
+                           !gc->open, \
+                           "Called before grSstWinOpen()"); \
+    /*GR_CHECK_COMPATABILITY(FN_NAME,*/ \
+                           /*(gc->cmdTransportInfo.lfbLockCount != 0),*/ \
+                           /*"Called within grLfbLock/grLfbUnlockPair");*/ \
+    DEBUGFIFOWRITE(&((SstRegs*)(__base))->__field, __val, curFifoPtr); \
+    SET_FIFO(*curFifoPtr++, ((0x01 << SSTCP_PKT1_NWORDS_SHIFT) |       /* size (32bit words) */ \
+                             FIFO_REG(__chipId, __field) |             /* chip[14:10] num[9:3] */ \
+                             SSTCP_PKT1));                             /* type (1) */ \
+    SET_FIFO(*curFifoPtr++, temp32); \
+    gc->cmdTransportInfo.fifoPtr += 2; \
+    gc->cmdTransportInfo.fifoRoom -= (sizeof(FxU32) << 1); \
+    FIFO_ASSERT(); \
+    GR_INC_SIZE(sizeof(FxU32)); /* Size of actual write not including header */ \
+  } \
 } while(0)
 
 #define STOREF_FIFO(__chipId, __base, __field, __val) \
 do { \
-   FxU32* curFifoPtr = gc->cmdTransportInfo.fifoPtr; \
-   FXUNUSED(__base); \
-   ASSERT(((FxU32)(curFifoPtr) & FIFO_ALIGN_MASK) == 0);    /* alignment */ \
-   GR_CHECK_COMPATABILITY(FN_NAME, \
-                          !gc->open, \
-                          "Called before grSstWinOpen()"); \
-   GR_CHECK_COMPATABILITY(FN_NAME, \
-                          (gc->cmdTransportInfo.lfbLockCount != 0), \
-                          "Called within grLfbLock/grLfbUnlockPair"); \
-   DEBUGFIFOFWRITE(&((SstRegs*)(__base))->__field, __val, curFifoPtr); \
-   SET(*curFifoPtr++, ((0x01 << SSTCP_PKT1_NWORDS_SHIFT) |    /* size (32bit words) */ \
-                       FIFO_REG(__chipId, __field) |          /* chip[14:10] num[9:3] */ \
-                       SSTCP_PKT1));                          /* type (1) */ \
-   SETF(*(FxFloat*)curFifoPtr, __val); \
-   curFifoPtr++; \
-   gc->cmdTransportInfo.fifoPtr += 2; \
-   gc->cmdTransportInfo.fifoRoom -= (sizeof(FxU32) << 1); \
-   FIFO_ASSERT(); \
-   GR_INC_SIZE(sizeof(FxU32)); /* Size of actual write not including header */ \
+  if (gc->contextP) { \
+    FxU32* curFifoPtr = gc->cmdTransportInfo.fifoPtr; \
+    FXUNUSED(__base); \
+    ASSERT(((FxU32)(curFifoPtr) & FIFO_ALIGN_MASK) == 0);    /* alignment */ \
+    GR_CHECK_COMPATABILITY(FN_NAME, \
+                           !gc->open, \
+                           "Called before grSstWinOpen()"); \
+    /*GR_CHECK_COMPATABILITY(FN_NAME,*/ \
+                           /*(gc->cmdTransportInfo.lfbLockCount != 0),*/ \
+                           /*"Called within grLfbLock/grLfbUnlockPair");*/ \
+    DEBUGFIFOFWRITE(&((SstRegs*)(__base))->__field, __val, curFifoPtr); \
+    SET_FIFO(*curFifoPtr++, ((0x01 << SSTCP_PKT1_NWORDS_SHIFT) |    /* size (32bit words) */ \
+                             FIFO_REG(__chipId, __field) |          /* chip[14:10] num[9:3] */ \
+                             SSTCP_PKT1));                          /* type (1) */ \
+    SETF_FIFO(*(FxFloat*)curFifoPtr, __val); \
+    curFifoPtr++; \
+    gc->cmdTransportInfo.fifoPtr += 2; \
+    gc->cmdTransportInfo.fifoRoom -= (sizeof(FxU32) << 1); \
+    FIFO_ASSERT(); \
+    GR_INC_SIZE(sizeof(FxU32)); /* Size of actual write not including header */ \
+  } \
 } while(0)
 
 /* There are now three different flavors of the packet 3 macros for
@@ -2581,7 +2871,7 @@ do { \
  *   cmd:        See TRI_STRIP_BEGIN.
  */
 #define TRI_PACKET_BEGIN(__setupMode, __params, __nVertex, __vertexSize, __cmd) \
-{ \
+if (gc->contextP) { \
   FxU32* tPackPtr = gc->cmdTransportInfo.fifoPtr; \
   const FxU32 packetVal = (((__setupMode) << SSTCP_PKT3_SMODE_SHIFT) |   /* [27:22] */ \
                            (__params) |                                  /* pack[28] params[21:10] */ \
@@ -2589,23 +2879,23 @@ do { \
                            (__cmd) |                                     /* command [5:3] */ \
                            SSTCP_PKT3);                                  /* type [2:0] */ \
   TRI_ASSERT_DECL(__nVertex, __vertexSize, packetVal); \
-  SET(*tPackPtr++, packetVal)
+  SET_FIFO(*tPackPtr++, packetVal)
 
 #define TRI_STRIP_BEGIN(__setupMode, __nVertex, __vertexSize, __cmd) \
-{ \
+if (gc->contextP) { \
   FxU32* tPackPtr = gc->cmdTransportInfo.fifoPtr; \
   const FxU32 packetVal = (((__setupMode) << SSTCP_PKT3_SMODE_SHIFT) |   /* [27:22] */ \
                            ((__nVertex) << SSTCP_PKT3_NUMVERTEX_SHIFT) | /* [9:6] */ \
                            (__cmd) |                                     /* command [5:3] */ \
                            gc->cmdTransportInfo.cullStripHdr); \
   TRI_ASSERT_DECL(__nVertex, __vertexSize, packetVal); \
-  SET(*tPackPtr++, packetVal)
+  SET_FIFO(*tPackPtr++, packetVal)
 
 #define TRI_BEGIN() \
-{ \
+if (gc->contextP) { \
   FxU32* tPackPtr = gc->cmdTransportInfo.fifoPtr; \
   TRI_ASSERT_DECL(3, _GlideRoot.curVertexSize, gc->cmdTransportInfo.triPacketHdr); \
-  SET(*tPackPtr++, gc->cmdTransportInfo.triPacketHdr)
+  SET_FIFO(*tPackPtr++, gc->cmdTransportInfo.triPacketHdr)
 
 #if GDBG_INFO_ON
 extern void
@@ -2623,9 +2913,9 @@ _grH3FifoDump_Linear(const FxU32* const linearPacketAddr);
   GR_CHECK_COMPATABILITY(FN_NAME, \
                          !gc->open, \
                          "Called before grSstWinOpen()"); \
-  GR_CHECK_COMPATABILITY(FN_NAME, \
-                         (gc->cmdTransportInfo.lfbLockCount != 0), \
-                         "Called within grLfbLock/grLfbUnlockPair"); \
+  /*GR_CHECK_COMPATABILITY(FN_NAME,*/ \
+                         /*(gc->cmdTransportInfo.lfbLockCount != 0),*/ \
+                         /*"Called within grLfbLock/grLfbUnlockPair");*/ \
   GR_ASSERT(((FxU32)(tPackPtr) & FIFO_ALIGN_MASK) == 0);   /* alignment */ \
   GR_ASSERT((((__nVerts) * (__vertSize)) + sizeof(FxU32)) <= (FxU32)gc->cmdTransportInfo.fifoRoom); \
   GR_ASSERT((((FxU32)tPackPtr) + ((__nVerts) * (__vertSize)) + sizeof(FxU32)) < \
@@ -2701,7 +2991,7 @@ _grH3FifoDump_Linear(const FxU32* const linearPacketAddr);
 do { \
   const FxU32 floatCastVal = FP_FLOAT_CLAMP(__val); \
   CLAMP_DUMP(__val, floatCastVal); \
-  SET(*tPackPtr++, floatCastVal); \
+  SET_FIFO(*tPackPtr++, floatCastVal); \
   GR_INC_SIZE(sizeof(FxFloat)); \
 } while(0)
 #else
@@ -2712,14 +3002,14 @@ do { \
 #define TRI_SETF(__val) \
 do { \
   SETF_DUMP(__val); \
-  SETF(*tPackPtr++, (__val)); \
+  SETF_FIFO(*tPackPtr++, (__val)); \
   GR_INC_SIZE(sizeof(FxFloat)); \
 } while(0)
 
 #define TRI_SET(__val) \
 do { \
   SET_DUMP(__val); \
-  SET(*tPackPtr++, (__val)); \
+  SET_FIFO(*tPackPtr++, (__val)); \
   GR_INC_SIZE(sizeof(FxU32)); \
 } while(0)
 
@@ -2744,9 +3034,9 @@ do { \
   GR_CHECK_COMPATABILITY(FN_NAME, \
                          !gc->open, \
                          "Called before grSstWinOpen()"); \
-  GR_CHECK_COMPATABILITY(FN_NAME, \
-                         (gc->cmdTransportInfo.lfbLockCount != 0), \
-                         "Called within grLfbLock/grLfbUnlockPair"); \
+  /*GR_CHECK_COMPATABILITY(FN_NAME,*/ \
+                         /*(gc->cmdTransportInfo.lfbLockCount != 0),*/ \
+                         /*"Called within grLfbLock/grLfbUnlockPair");*/ \
   GR_ASSERT(((FxU32)(packetPtr) & FIFO_ALIGN_MASK) == 0);        /* alignment */ \
   GR_ASSERT((__numWords) > 0);                                   /* packet size */ \
   GR_ASSERT((__numWords) < ((0x01 << 19) - 2)); \
@@ -2766,8 +3056,8 @@ do { \
   GDBG_INFO(gc->myLevel + 200, "\twriteSize: 0x%X\n", writeSize); \
   GDBG_INFO(gc->myLevel + 200, "\thdr 1: 0x%X\n", hdr1); \
   GDBG_INFO(gc->myLevel + 200, "\thdr 2: 0x%X\n", hdr2); \
-  SET(*packetPtr++, hdr1); \
-  SET(*packetPtr++, hdr2); \
+  SET_FIFO(*packetPtr++, hdr1); \
+  SET_FIFO(*packetPtr++, hdr2); \
   GR_INC_SIZE(sizeof(FxU32))
 
 #define FIFO_LINEAR_WRITE_SET(__val) \
@@ -2843,7 +3133,9 @@ do { \
   GR_INC_SIZE(4);\
 }
 #    define GR_SET_IO(c, h, f, s) (gc->ioRegs)->f = s
-#  endif                                   
+#  endif
+
+#define GR_BUMP_N_GRIND 
 #endif /* !USE_PACKET_FIFO */
 
 /* Macros to do linear writes to lfb/tex memory. 
@@ -2920,7 +3212,7 @@ do { \
     GR_SET_EXPECTED_SIZE(((__numWords) << 2), (__numWords))
 # define LINEAR_WRITE_SET(__addr, __val) \
 do { \
-   FxU32* tempAddr = (FxU32*)(__addr); \
+   FxU32* tempAddr = (FxU32*)((FxU32)(__addr) + (FxU32)gc->rawLfb); \
    SET(*tempAddr, __val); \
    GR_INC_SIZE(sizeof(FxU32)); \
 } while(0)
@@ -2979,49 +3271,88 @@ GR_SET_EXPECTED_SIZE(sizeof(FxU32) * (__groupNum), 1); \
 REG_GROUP_BEGIN_INTERNAL(__regBase, __groupNum, (0xFFFFFFFF >> (32 - (__groupNum))), FXTRUE)
 
 #define REG_GROUP_BEGIN_INTERNAL(__regBase, __groupNum, __groupMask, __checkP) \
-{ \
+if (gc->contextP) { \
   GR_DCL_GC; \
   REG_GROUP_DCL(__groupMask, __regBase, __groupNum, __checkP); \
   GDBG_INFO(gc->myLevel + 100, "REG_GROUP_BEGIN: (0x%X : 0x%X)\n", \
             (__groupMask), offsetof(SstRegs, __regBase) >> 2)
 
 #define REG_GROUP_BEGIN_INTERNAL_WAX(__regBase, __groupNum, __groupMask, __checkP) \
-{ \
+if (gc->contextP) { \
   GR_DCL_GC; \
+  volatile FxU32* _regGroupFifoPtr = gc->cmdTransportInfo.fifoPtr;        \
+  REG_GROUP_DCL(__groupMask, __regBase, __groupNum, __checkP);            \
+  DBG_CALL( _reg_group_begin_internal( __chipId, offsetof(SstRegs, __regBase), __groupNum,   \
+                                      __groupMask, __pktHdr, __checkP,    \
+                                      _regGroupFifoPtr ) );               \
+  SET_FIFO(*_regGroupFifoPtr++, (__pktHdr));
+/*
   REG_GROUP_DCL_WAX(__groupMask, __regBase, __groupNum, __checkP); \
   GDBG_INFO(220, "REG_GROUP_BEGIN_WAX: (0x%X : 0x%X)\n", \
-            (__groupMask), offsetof(SstGRegs, __regBase) >> 2)
+            (__groupMask), offsetof(SstGRegs, __regBase) >> 2)*/
 
 
 #define REG_GROUP_SET(__regBase, __regAddr, __val) \
+do {                                                                     \
+  REG_GROUP_ASSERT(__regAddr, __val, FXFALSE);                           \
+  FXUNUSED(__regBase);                                                   \
+  GDBG_INFO(120, "\tFile: %s Line %d\n", __FILE__, __LINE__);            \
+  GDBG_INFO(120, "\tfifoPtr: 0x%x, Val: 0x%x\n", (FxU32) _regGroupFifoPtr - (FxU32)gc->rawLfb, __val);\
+  SET_FIFO(*_regGroupFifoPtr++, (__val)); \
+  GR_INC_SIZE(sizeof(FxU32)); \
+} while(0)
+/*
 do { \
   REG_GROUP_ASSERT(__regAddr, __val, FXFALSE); \
   SET(((SstRegs*)(__regBase))->__regAddr, (__val)); \
   GR_INC_SIZE(sizeof(FxU32)); \
-} while(0)
+} while(0)*/
 
 #define REG_GROUP_SET_WAX(__regBase, __regAddr, __val) \
 do { \
-  SET(((SstGRegs*)((FxU32) __regBase + SST_2D_OFFSET))->__regAddr, (__val)); \
+  REG_GROUP_ASSERT_WAX(__regAddr, __val, FXFALSE); \
+  FXUNUSED(__regBase); \
+  GDBG_INFO(220, "REG_GROUP_SET_WAX:\n");\
+  GDBG_INFO(220, "\tFile: %s Line %d\n", __FILE__, __LINE__);\
+  GDBG_INFO(220, "\tfifoPtr: 0x%x, Val: 0x%x\n", (FxU32) _regGroupFifoPtr - (FxU32)gc->rawLfb, __val);\
+  SET_FIFO(*_regGroupFifoPtr++, (__val)); \
   GR_INC_SIZE(sizeof(FxU32)); \
 } while(0)
+/*
+do { \
+  SET(((SstGRegs*)((FxU32) __regBase + SST_2D_OFFSET))->__regAddr, (__val)); \
+  GR_INC_SIZE(sizeof(FxU32)); \
+} while(0)*/
 
 
 #define REG_GROUP_SETF(__regBase, __regAddr, __val) \
 do { \
   REG_GROUP_ASSERT(__regAddr, __val, FXTRUE); \
-  SETF(((SstRegs*)(__regBase))->__regAddr, (__val)); \
+  FXUNUSED(__regBase); \
+  SETF_FIFO(*(FxFloat*)_regGroupFifoPtr++, (__val)); \
   GR_INC_SIZE(sizeof(FxFloat)); \
 } while(0)
+/*do { \
+  REG_GROUP_ASSERT(__regAddr, __val, FXTRUE); \
+  SETF(((SstRegs*)(__regBase))->__regAddr, (__val)); \
+  GR_INC_SIZE(sizeof(FxFloat)); \
+} while(0)*/
 
 #if GLIDE_FP_CLAMP
 #define REG_GROUP_SETF_CLAMP(__regBase, __regAddr, __val) \
 do { \
   const FxU32 fpClampVal = FP_FLOAT_CLAMP(__val); \
   REG_GROUP_ASSERT(__regAddr, fpClampVal, FXTRUE); \
-  SET(((FxU32*)(__regBase))[offsetof(SstRegs, __regAddr) >> 2], fpClampVal); \
+  FXUNUSED(__regBase); \
+  SETF_FIFO(*(FxFloat*)_regGroupFifoPtr++, fpClampVal); \
   GR_INC_SIZE(sizeof(FxU32)); \
 } while(0)
+/*do { \
+  const FxU32 fpClampVal = FP_FLOAT_CLAMP(__val); \
+  REG_GROUP_ASSERT(__regAddr, fpClampVal, FXTRUE); \  
+  SET(((FxU32*)(__regBase))[offsetof(SstRegs, __regAddr) >> 2], fpClampVal); \
+  GR_INC_SIZE(sizeof(FxU32)); \
+} while(0)*/
 #else
 #define REG_GROUP_SETF_CLAMP(__regBase, __regAddr, __val) \
   REG_GROUP_SETF(__regBase, __regAddr, __val)
@@ -3032,9 +3363,18 @@ do { \
 }
 
 #define REG_GROUP_END() \
-  ASSERT(_checkP); \
+ASSERT(_checkP); \
+  ASSERT((((FxU32)_regGroupFifoPtr - (FxU32)gc->cmdTransportInfo.fifoPtr) >> 2) == _groupNum + 1); \
+  gc->cmdTransportInfo.fifoRoom -= ((FxU32)_regGroupFifoPtr - (FxU32)gc->cmdTransportInfo.fifoPtr); \
+  gc->cmdTransportInfo.fifoPtr = (FxU32*)_regGroupFifoPtr; \
+  GDBG_INFO(gc->myLevel + 200, "\tGroupEnd: (0x%X : 0x%X)\n", \
+            gc->cmdTransportInfo.fifoPtr, gc->cmdTransportInfo.fifoRoom); \
+  FIFO_ASSERT(); \
 } \
 GR_CHECK_SIZE()
+/*  ASSERT(_checkP); \
+} \
+GR_CHECK_SIZE()*/
 
 #if !GLIDE_HW_TRI_SETUP || HOOPTI_TRI_SETUP_COMPARE
 /* Send all of the triangle parameters in a single cmd fifo packet to
@@ -3046,9 +3386,9 @@ GR_CHECK_SIZE()
 GR_CHECK_COMPATABILITY(FN_NAME, \
                        !gc->open, \
                        "Called before grSstWinOpen()"); \
-GR_CHECK_COMPATABILITY(FN_NAME, \
-                       (gc->cmdTransportInfo.lfbLockCount != 0), \
-                       "Called within grLfbLock/grLfbUnlockPair"); \
+/*GR_CHECK_COMPATABILITY(FN_NAME,*/ \
+                       /*(gc->cmdTransportInfo.lfbLockCount != 0),*/ \
+                       /*"Called within grLfbLock/grLfbUnlockPair");*/ \
 GR_SET_EXPECTED_SIZE(sizeof(FxU32) * kNumTriParam, 1); \
 { \
    volatile FxU32* regBaseAddr = (volatile FxU32*)((__floatP) \
@@ -3387,5 +3727,20 @@ extern const FxU32 _gr_aspect_index_table[];
 extern const FxU32 _gr_aspect_xlate_table[];
 extern const FxU32 _gr_evenOdd_xlate_table[];
 
+#if 0 /* KoolSmoky - removed */
+GrLOD_t
+_g2LodXlat(const GrLOD_t someLOD, const FxBool tBig);
+#endif
+
+extern void FX_CALL g2LodBiasPerChip(GrChipID_t tmu, FxU32 tLod);
+
+#if 0 /* KoolSmoky - removed */
+extern GrChipID_t FX_CALL MultitextureAndTrilinear(void);
+#endif
+
+#define _grTexFloatLODToFixedLOD(value) \
+  (FxU16)((( int )(( value + .125F ) / .25F)) & 0x003F)
+
 #endif /* __FXGLIDE_H__ */
 
+ 

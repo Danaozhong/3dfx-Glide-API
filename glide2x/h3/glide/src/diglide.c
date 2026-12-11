@@ -268,7 +268,7 @@ GR_DIENTRY(grGlideGetState, void, (GrState *state))
 */
 GR_DIENTRY(grHints, void, (GrHint_t hintType, FxU32 hints))
 {
-  GR_BEGIN_NOFIFOCHECK("grHints",85);
+  GR_BEGIN_NOFIFOCHECK_NORET("grHints",85);
   GDBG_INFO_MORE(gc->myLevel,"(%d,0x%x)\n",hintType,hints);
 
   switch (hintType) {
@@ -309,9 +309,25 @@ GR_DIENTRY(grHints, void, (GrHint_t hintType, FxU32 hints))
 GR_DIENTRY(grGlideInit, void, (void))
 {
   GDBG_INIT();
+
+  /* The default error callback is normally installed later, in
+   * _GlideInitEnvironment(). A failed board detection below would call a
+   * NULL pointer, so make sure there is one. */
+  if (GrErrorCallback == NULL)
+    grErrorSetCallback(_grErrorDefaultCallback);
   
   GDBG_INFO(80,"grGlideInit()\n");
-  _GlideInitEnvironment();                      /* the main init code */
+
+  /* KoolSmoky - let's detect glide devices *before* GETENV is called
+  ** need to know where the devices are first if we want multimonitor
+  ** capabilities.
+  */
+  if ( !_grSstDetectResources() ) {
+#ifdef GLIDE_INIT_HWC
+    GrErrorCallback( hwcGetErrorString(), FXTRUE );
+#endif
+  }
+//  _GlideInitEnvironment();                      /* the main init code */
   FXUNUSED(*glideIdent);
 
 #if GDBG_INFO_ON
@@ -328,6 +344,8 @@ GR_DIENTRY(grGlideInit, void, (void))
     GR_ASSERT(fifoSwapP);
   }
 #endif /* USE_PACKET_FIFO && (WTF_P_COMDEX || WTF_P_COMDEX_RESET) */
+
+  grSstSelect(0);
 
 #if defined(GLIDE3) && defined(GLIDE3_ALPHA)
   _grResetTriStats();

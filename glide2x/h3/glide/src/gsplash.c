@@ -109,7 +109,7 @@
 #include "fxglide.h"
 #include "fxinline.h"
 
-#if defined( DIAG_BUILD ) || defined( __linux__ )
+#if defined( DIAG_BUILD ) || defined( __linux__ ) || defined( __DOS__ )
 
 /*-----------------------------
   Constants
@@ -760,7 +760,7 @@ drawShadow(int frame, int shadow_object_index,
   
 }
 
-#ifdef __linux__
+#if defined( __linux__ ) || defined( __DOS__ )
 FX_ENTRY void FX_CALL
 grSplashCb(float x, float y, float width, float height, FxU32 frame,
 	void (*fn)(int));

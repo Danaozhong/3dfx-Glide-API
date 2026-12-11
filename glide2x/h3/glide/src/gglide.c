@@ -571,6 +571,598 @@ GR_STATE_ENTRY(grAlphaTestReferenceValue, void, (GrAlpha_t value))
 #undef FN_NAME
 } /* grAlphaTestReferenceValue */
 
+/* */
+/* GASP: The dreaded WAX buffer clear. */
+/* */
+#ifndef HAL_CSIM
+static void
+_grBufferClear2D(const FxU32 buffOffset, 
+                 const FxU32 clipLeft, const FxU32 clipTop,
+                 const FxU32 clipRight, const FxU32 clipBottom, 
+                 const FxU32 color, const FxU32 mask, const FxBool tiled,
+                 const FxU32 stride) 
+{
+#define FN_NAME "_grBufferClear2D"
+  FxU32                   /* Registers we use */
+    clip0min, clip0max, dstBaseAddr, dstFormat, colorFore, command;
+  FxU32
+    regMask = 0L;
+  FxU32
+    rop = SSTG_ROP_SRCCOPY ; /* Default to SRCCOPY ROP */
+  FxU32
+    commandEx = 0x00000000; 
+  FxU32 width, height;
+
+  GR_BEGIN_NOFIFOCHECK("_grBufferClear2D", 86);
+
+  if (mask == 0) /* This one is easy! */
+    return ;
+  
+  GR_SET_EXPECTED_SIZE(sizeof(FxU32), 1);
+  GR_SET(BROADCAST_ID, hw, nopCMD, 0x0);
+  GR_CHECK_SIZE();
+
+  /* */
+  /* In 3D land we can only apply a write mask in 32bpp modes */
+  /* so we can be lame and do the same thing here. */
+  /* */
+  if ((gc->grPixelSize == 4) && 
+        (mask != 0xffffffff)) 
+  {
+    int i ;
+
+    rop = 0xCA000000 ;      /* Dst = (Pat & Src) | Dst */
+    commandEx = SSTG_PAT_FORCE_ROW0 ; /* use only row 0 of pat */
+
+    /* Set only row 0 of pat */
+    REG_GROUP_BEGIN_WAX(colorPattern[0], 8, 0xFF) ;
+    for (i = 0 ;
+         i < 8 ;
+         i++)
+      REG_GROUP_SET_WAX(gc->gRegs, colorPattern[i], mask) ;
+    REG_GROUP_END() ;
+  } 
+
+#define ADDWAXMASK(mask, reg, base) mask |= (1 << ((offsetof(SstGRegs, reg) - offsetof(SstGRegs, base)) >> 2))
+
+  ADDWAXMASK(regMask, clip0min, clip0min);
+  ADDWAXMASK(regMask, clip0max, clip0min);
+  ADDWAXMASK(regMask, dstBaseAddr, clip0min);        
+  ADDWAXMASK(regMask, dstFormat, clip0min);
+  ADDWAXMASK(regMask, commandEx, clip0min);
+
+  REG_GROUP_BEGIN_WAX(clip0min, 5, regMask);
+
+  width = clipRight - clipLeft;
+  height = clipBottom - clipTop;
+
+  /* Setup clipping rectangle based on top left origin */
+  if (gc->state.fbi_config.fbzMode & SST_YORIGIN)
+  {
+    FxU32    flippedTop ;
+    FxU32    flippedBottom ;
+
+    flippedTop = (gc->state.screen_height >> (gc->sliCount >> 1))
+                 - height - clipTop ;
+    flippedBottom = flippedTop + height ;
+
+    clip0min = ((flippedTop << 16) | clipLeft);
+    clip0max = ((clipRight) | ((flippedBottom) << 16));
+  }
+   else
+  {
+    clip0min = ((clipTop << 16) | clipLeft);
+    clip0max = ((clipRight) | ((clipBottom) << 16));
+  }
+
+  REG_GROUP_SET_WAX(gc->gRegs, clip0min, clip0min);
+  REG_GROUP_SET_WAX(gc->gRegs, clip0max, clip0max);
+
+  /* Set buffer address and or in the tiled bit */
+  dstBaseAddr = buffOffset | ((stride & SST_BUFFER_MEMORY_TILED) ? SSTG_IS_TILED : 0) ;
+  REG_GROUP_SET_WAX(gc->gRegs, dstBaseAddr, dstBaseAddr);
+  
+  /* Build up dstFormat (Should this be done globally?) */
+  dstFormat = stride & SST_BUFFER_LINEAR_STRIDE ;
+
+  if (gc->grPixelSize == 2)
+    dstFormat |= SSTG_PIXFMT_16BPP ; /* 16bpp */
+  else
+    dstFormat |= SSTG_PIXFMT_32BPP ; /* 32bpp */
+
+  REG_GROUP_SET_WAX(gc->gRegs, dstFormat, dstFormat);
+  
+  /* Setup Command extra */
+  REG_GROUP_SET_WAX(gc->gRegs, commandEx, commandEx);
+        
+  REG_GROUP_END();
+
+
+  regMask = 0L;
+
+  ADDWAXMASK(regMask, colorFore, colorFore);
+  ADDWAXMASK(regMask, dstSize, colorFore);
+  ADDWAXMASK(regMask, dstXY, colorFore);
+  ADDWAXMASK(regMask, command, colorFore);
+
+  REG_GROUP_BEGIN_WAX(colorFore, 4, regMask);
+
+  /* Setup colorFore */
+  colorFore = color;
+  REG_GROUP_SET_WAX(gc->gRegs, colorFore, colorFore);
+
+  /* Setup dstSize - height/width */
+  REG_GROUP_SET_WAX(gc->gRegs, dstSize, (height << 16) | width);
+
+  /* Setup dstXY - starting coordinate */
+  REG_GROUP_SET_WAX(gc->gRegs, dstXY, clip0min);
+
+  /* Setup command */
+  command = SSTG_RECTFILL;    /* rectangle fill */
+  command |= SSTG_GO;         /* Initiate immediately */
+  command |= rop ;            /* ROP */
+
+  REG_GROUP_SET_WAX(gc->gRegs, command, command);
+  REG_GROUP_END();
+
+  /* Force 2D idle */
+  REG_GROUP_BEGIN_WAX(command, 1, command);
+  command = SSTG_GO | SSTG_NOP; /* 2D NOP */
+  REG_GROUP_SET_WAX(gc->gRegs, command, command);
+  REG_GROUP_END();
+
+  GR_SET_EXPECTED_SIZE(sizeof(FxU32), 1);
+  GR_SET(BROADCAST_ID, hw, nopCMD, 0x0);
+  GR_CHECK_SIZE();
+
+#undef FN_NAME
+} /* _grBufferClear2D */
+#endif
+
+/* */
+/* AJB: Stole all this noise from SST2 Glide, but the Non-Reference TRI fill */
+/*      has gotten LOTS of re-write... Also a 2-Tri fill might be better on */
+/*      Napalm, but some experimenting will be required. */
+/* */
+/* The triangle will look like this: */
+/* */
+/* A---B */
+/*  \| |    */
+/*   \-| */
+/*    \| */
+/*     C */
+/*  */
+/* A = (-width,0) */
+/* B = (width+1, 0) */
+/* C = (width+1, height*2) */
+/* */
+#define REFERENCE_TRI_FILL 0
+#ifdef FX_GLIDE_NAPALM
+/* KoolSmoky - testing 2-tri fill with napalm */
+#define TWO_TRI_FILL       0
+#else
+#define TWO_TRI_FILL       0
+#endif
+
+void
+_grTriFill(GrColor_t color, FxU32 depth, GrStencil_t stencil)
+{
+#define FN_NAME "_grTriFill"
+#if REFERENCE_TRI_FILL
+  GrState oldState ;
+  GrDepthBufferMode_t bufferMode ;
+#endif
+
+#if TWO_TRI_FILL
+  struct 
+  {
+    float x, y, depth ;
+  } vertex[6] ;
+#else
+  struct 
+  {
+    float x, y, depth ;
+  } vertex[3] ;
+#endif
+
+  GR_BEGIN_NOFIFOCHECK("_grTriFill", 86);
+
+#if REFERENCE_TRI_FILL
+/* */
+/*warning Reference triangle fill code is not fixing chromakey mode.   */
+/* */
+  /* Note: The following is a "reference" implementation of triangle buffer
+   * clearing based 'mostly' on Glide API calls. */
+  grGlideGetState(&oldState);
+
+  bufferMode = gc->state.fbi_config.fbzMode;
+
+  /* AJB - Flat shaded Tri. */
+  grColorCombine(GR_COMBINE_FUNCTION_LOCAL, GR_COMBINE_FACTOR_NONE, GR_COMBINE_LOCAL_CONSTANT, GR_COMBINE_OTHER_NONE, FXFALSE);
+
+  /* This takes care of color and alpha */
+  grConstantColorValue(color);
+
+  /* Set up to force depth buffer comparison to succeed */
+  grDepthBufferFunction(GR_CMP_ALWAYS);
+
+  /* Figure out which way to set up vertex */
+  /* Doing it this way means that we don't cause a PE cache */
+  /* flush due to changing depth buffer modes */
+  if(bufferMode & SST_ENDEPTHBUFFER) {
+    if(bufferMode & SST_WBUFFER) {        
+      grVertexLayout(GR_PARAM_Z, 0, GR_PARAM_DISABLE);
+      grVertexLayout(GR_PARAM_Q, 8, GR_PARAM_ENABLE);
+    } else { 
+      grVertexLayout(GR_PARAM_Z, 8, GR_PARAM_ENABLE);
+      grVertexLayout(GR_PARAM_Q, 0, GR_PARAM_DISABLE);
+    }
+  }
+
+#ifdef FX_GLIDE_NAPALM
+  /* AJB - 2ppc rendering */
+  _grTex2ppc(GR_TMU0, FXTRUE) ;
+
+  /* Set up stencil stuff */
+  grStencilFunc(GR_CMP_ALWAYS,stencil,0xFF);
+  grStencilOp(GR_STENCILOP_REPLACE,GR_STENCILOP_REPLACE,GR_STENCILOP_REPLACE);
+#endif
+
+  /* Make sure we're doing window coords */
+  grCoordinateSpace(GR_WINDOW_COORDS);
+  
+  /* Finally draw the triangle! */
+
+#if TWO_TRI_FILL
+  vertex[0].x =  gc->state.clipwindowf_xmin ;
+  vertex[0].y =  gc->state.clipwindowf_ymin ;
+  vertex[0].depth = (float)depth ;
+  vertex[1].x =  gc->state.clipwindowf_xmax ;
+  vertex[1].y =  gc->state.clipwindowf_ymin ;
+  vertex[1].depth = (float)depth ;
+  vertex[2].x =  gc->state.clipwindowf_xmax ;
+  vertex[2].y =  gc->state.clipwindowf_ymax ;
+  vertex[2].depth = (float)depth ;
+
+  vertex[3].x =  gc->state.clipwindowf_xmin ;
+  vertex[3].y =  gc->state.clipwindowf_ymin ;
+  vertex[3].depth = (float)depth ;
+  vertex[4].x =  gc->state.clipwindowf_xmax ;
+  vertex[4].y =  gc->state.clipwindowf_ymax ;
+  vertex[4].depth = (float)depth;
+  vertex[5].x =  gc->state.clipwindowf_xmin ;
+  vertex[5].y =  gc->state.clipwindowf_ymax ;
+  vertex[5].depth = (float)depth ;
+
+  grDrawTriangle(&vertex[0],&vertex[1],&vertex[2]); 
+  grDrawTriangle(&vertex[3],&vertex[4],&vertex[5]); 
+#else
+  vertex[0].x = 0.0f -(float)gc->state.screen_width ;
+  vertex[0].y = 0.0f;
+  vertex[0].depth = (float)depth;
+  vertex[1].x = (float)gc->state.screen_width + 1;
+  vertex[1].y = 0.0f;
+  vertex[1].depth = (float)depth;
+  vertex[2].x = (float)gc->state.screen_width + 1;
+  vertex[2].y = (float)gc->state.screen_height * 2;
+  vertex[2].depth = (float)depth;
+
+  grDrawTriangle(&vertex[0],&vertex[1],&vertex[2]); 
+#endif
+
+  /* Restore all touched state */
+  grGlideSetState(&oldState);
+#else
+  /* */
+  /* Here is the 'real' implementation */
+  /* */
+  {
+    /* Save off regs that this function will trash */
+    GrDepthBufferMode_t bufferMode ;
+    FxU32               fbzMode = gc->state.fbi_config.fbzMode ;
+    FxU32               color0 = gc->state.fbi_config.color0 ;
+    FxU32               color1 = gc->state.fbi_config.color1 ;
+    FxU32               fbzColorPath = gc->state.fbi_config.fbzColorPath ;
+    FxU32               alphaMode = gc->state.fbi_config.alphaMode;
+#ifdef FX_GLIDE_NAPALM
+    FxU32               combineMode;
+    //FxU32               stencilMode;
+    //FxU32               stencilOp;
+#endif
+
+    bufferMode = (gc->state.fbi_config.fbzMode & SST_ENDEPTHBUFFER);
+
+    GR_CHECK_FOR_ROOM(256, 0);  /* Probably a little overkill */
+    
+    /* */
+    /* Set up rendering for flat shading */
+    /* */
+    fbzMode &= ~(SST_WBUFFER | SST_ZFUNC | SST_ENCHROMAKEY | SST_ENZBIAS | SST_DEPTH_FLOAT_SEL);
+    fbzMode |= (GR_CMP_ALWAYS << SST_ZFUNC_SHIFT);
+
+    REG_GROUP_BEGIN(BROADCAST_ID, fbzMode, 1, 0x1) ;
+    {
+      REG_GROUP_SET(hw, fbzMode, fbzMode ) ;
+    }
+    REG_GROUP_END();
+
+
+    /* Set the constant color to the given color */
+    REG_GROUP_BEGIN(BROADCAST_ID, c0, 2, 0x03) ;
+    {
+      REG_GROUP_SET(hw, c0, color) ;
+      REG_GROUP_SET(hw, c1, color) ;
+    }
+    REG_GROUP_END() ;
+
+    /* Set the blend mode to only use the constant color */
+    REG_GROUP_BEGIN(BROADCAST_ID, fbzColorPath, 1, 0x1) ;
+    {
+      REG_GROUP_SET(hw, fbzColorPath, (GR_COMBINE_FACTOR_NONE    << SST_CC_MSELECT_SHIFT)  |
+                                      (GR_COMBINE_LOCAL_CONSTANT << SST_LOCALSELECT_SHIFT) |
+                                      (GR_COMBINE_OTHER_NONE     << SST_RGBSELECT_SHIFT)   |
+                                       SST_CC_ZERO_OTHER |
+                                       SST_CC_ADD_CLOCAL) ;
+    }
+    REG_GROUP_END() ;
+
+    /* Make sure alpha blending is disabled  */
+    REG_GROUP_BEGIN(BROADCAST_ID, alphaMode, 1, 0x01) ;
+    {
+      REG_GROUP_SET(hw, alphaMode, 0);
+    }
+    REG_GROUP_END();
+
+#ifdef FX_GLIDE_NAPALM
+#if 0
+    /* if we haven't already, enable 2 pixel/clock rendering */
+    if (!gc->mode2ppc)
+      _grTex2ppc(GR_TMU0, FXTRUE) ;
+#endif
+    combineMode = gc->state.fbi_config.combineMode ;
+    //stencilMode = gc->state.fbi_config.stencilMode ;
+    //stencilOp   = gc->state.fbi_config.stencilOp ;
+
+    /* if we're in 32bpp mode, setup to clear the stencil BUT DON'T CHANGE THE STENCIL MASK! */
+    /*if (gc->grPixelSize == 4)
+    {
+      REG_GROUP_BEGIN(BROADCAST_ID, stencilMode, 2, 0x3) ;
+      {
+        REG_GROUP_SET(hw, stencilMode, (GR_CMP_ALWAYS << SST_STENCIL_FUNC_SHIFT) |
+                                       (stencil       << SST_STENCIL_REF_SHIFT)  |
+                                        stencilMode & (SST_STENCIL_WMASK | SST_STENCIL_MASK) |
+                                        SST_STENCIL_ENABLE) ;
+        REG_GROUP_SET(hw, stencilOp, (GR_STENCILOP_REPLACE << SST_STENCIL_SFAIL_OP_SHIFT) |
+                                     (GR_STENCILOP_REPLACE << SST_STENCIL_ZFAIL_OP_SHIFT) |
+                                     (GR_STENCILOP_REPLACE << SST_STENCIL_ZPASS_OP_SHIFT)) ;
+      }
+      REG_GROUP_END() ;
+    }*/
+
+    /* turn off whatever fancy Napalm combine mode was set & just use the old fashioned fbzColorPath */
+    REG_GROUP_BEGIN(eChipFBI, combineMode, 1, 0x01) ;
+    {
+      REG_GROUP_SET(hw, combineMode, combineMode & ~(SST_CM_USE_COMBINE_MODE)) ;
+    }
+    REG_GROUP_END() ;
+
+    {
+      int tmu;
+      
+      for (tmu = 0 ;
+           tmu < gc->num_tmu ;
+           tmu++)
+      {
+        SstRegs* tmuregs = SST_TMU(hw, tmu);
+        const FifoChipField chipField = (FifoChipField)(0x02UL << tmu);
+        
+        REG_GROUP_BEGIN(chipField, combineMode, 1, 0x01);
+        {
+          REG_GROUP_SET(tmuregs, combineMode, gc->state.tmu_config[tmu].combineMode & ~(SST_CM_USE_COMBINE_MODE));
+        }
+        REG_GROUP_END();
+      }
+    }
+
+#endif
+    /* */
+    /* Draw the triangle already! */
+    /* */
+#if TWO_TRI_FILL
+    vertex[0].x =  (float)gc->state.clipwindowf_xmin ;
+    vertex[0].y =  (float)gc->state.clipwindowf_ymin ;
+    vertex[1].x =  (float)gc->state.clipwindowf_xmax ;
+    vertex[1].y =  (float)gc->state.clipwindowf_ymin ;
+    vertex[2].x =  (float)gc->state.clipwindowf_xmax ;
+    vertex[2].y =  (float)gc->state.clipwindowf_ymax ;
+    
+    vertex[3].x =  (float)gc->state.clipwindowf_xmin ;
+    vertex[3].y =  (float)gc->state.clipwindowf_ymin ;
+    vertex[4].x =  (float)gc->state.clipwindowf_xmax ;
+    vertex[4].y =  (float)gc->state.clipwindowf_ymax ;
+    vertex[5].x =  (float)gc->state.clipwindowf_xmin ;
+    vertex[5].y =  (float)gc->state.clipwindowf_ymax ;
+#else
+    vertex[0].x = 0.0f -(float)gc->state.screen_width ;
+    vertex[0].y = 0.0f ;
+    vertex[1].x = (float)gc->state.screen_width + 1 ;
+    vertex[1].y = 0.0f ;
+    vertex[2].x = (float)gc->state.screen_width + 1 ;
+    vertex[2].y = (float)gc->state.screen_height * 2 ;
+#endif
+
+    /* Here I have assumed that bufferMode will be 0 when there is no */
+    /* depth buffering and odd when z buffering. */
+    if (bufferMode)
+    {       
+#if TWO_TRI_FILL
+      vertex[0].depth = vertex[3].depth = (float)depth ;
+
+      GR_SET_EXPECTED_SIZE(sizeof(float) * 3 * 3, 2) ;
+      TRI_PACKET_BEGIN(kSetupStrip,
+                      SST_SETUP_Z << SSTCP_PKT3_PMASK_SHIFT, 
+                      3, sizeof(float) * 3, SSTCP_PKT3_BDDBDD);
+#else
+      vertex[0].depth = (float)depth ;
+      
+      GR_SET_EXPECTED_SIZE(sizeof(float) * 3 * 3, 1) ;
+      TRI_PACKET_BEGIN(kSetupStrip,
+                      SST_SETUP_Z << SSTCP_PKT3_PMASK_SHIFT, 
+                      3, sizeof(float) * 3, SSTCP_PKT3_BDDBDD);
+#endif
+      {
+        TRI_SETF(vertex[0].x);
+        TRI_SETF(vertex[0].y);
+        TRI_SETF(vertex[0].depth);
+
+        TRI_SETF(vertex[1].x);
+        TRI_SETF(vertex[1].y);
+        TRI_SETF(vertex[0].depth);
+
+        TRI_SETF(vertex[2].x);
+        TRI_SETF(vertex[2].y);
+        TRI_SETF(vertex[0].depth);
+      }
+      TRI_END ;
+#if TWO_TRI_FILL
+      TRI_PACKET_BEGIN(kSetupStrip,
+                       SST_SETUP_Z << SSTCP_PKT3_PMASK_SHIFT, 
+                       3, sizeof(float) * 3, SSTCP_PKT3_BDDBDD);
+      {
+        TRI_SETF(vertex[3].x);
+        TRI_SETF(vertex[3].y);
+        TRI_SETF(vertex[3].depth);
+
+        TRI_SETF(vertex[4].x);
+        TRI_SETF(vertex[4].y);
+        TRI_SETF(vertex[3].depth);
+
+        TRI_SETF(vertex[5].x);
+        TRI_SETF(vertex[5].y);
+        TRI_SETF(vertex[3].depth);
+      }
+      TRI_END ;
+#endif
+      GR_CHECK_SIZE() ;
+    } 
+    else
+    {
+      /* When depth buffering is disabled, don't send a depth component */
+#if TWO_TRI_FILL
+      GR_SET_EXPECTED_SIZE(sizeof(float) * 2 * 3, 2) ;
+      TRI_PACKET_BEGIN(kSetupStrip,
+                      0, 
+                      3, sizeof(float) * 2, SSTCP_PKT3_BDDBDD) ;
+#else
+      GR_SET_EXPECTED_SIZE(sizeof(float) * 2 * 3, 1) ;
+      TRI_PACKET_BEGIN(kSetupStrip,
+                      0, 
+                      3, sizeof(float) * 2, SSTCP_PKT3_BDDBDD) ;
+#endif
+      {
+        TRI_SETF(vertex[0].x);
+        TRI_SETF(vertex[0].y);
+
+        TRI_SETF(vertex[1].x);
+        TRI_SETF(vertex[1].y);
+
+        TRI_SETF(vertex[2].x);
+        TRI_SETF(vertex[2].y);
+      }
+      TRI_END ;
+#if TWO_TRI_FILL
+      TRI_PACKET_BEGIN(kSetupStrip,
+                       0, 
+                       3, sizeof(float) * 2, SSTCP_PKT3_BDDBDD) ;
+      {
+        TRI_SETF(vertex[3].x);
+        TRI_SETF(vertex[3].y);
+        
+        TRI_SETF(vertex[4].x);
+        TRI_SETF(vertex[4].y);
+        
+        TRI_SETF(vertex[5].x);
+        TRI_SETF(vertex[5].y);
+      }
+      TRI_END ;
+#endif
+      GR_CHECK_SIZE() ;
+    }
+
+    /* */
+    /* Restore all the regs we trashed */
+    /* */
+    REG_GROUP_BEGIN(BROADCAST_ID, fbzMode, 1, 0x1) ;
+    {
+      REG_GROUP_SET(hw, fbzMode, gc->state.fbi_config.fbzMode) ;
+    }
+    REG_GROUP_END() ;
+
+
+    REG_GROUP_BEGIN(BROADCAST_ID, c0, 2, 0x03) ;
+    {
+      REG_GROUP_SET(hw, c0, color0) ;
+      REG_GROUP_SET(hw, c1, color1) ;
+    }
+    REG_GROUP_END() ;
+
+    REG_GROUP_BEGIN(BROADCAST_ID, alphaMode, 1, 0x01) ;
+    {
+      REG_GROUP_SET(hw, alphaMode, alphaMode);
+    }
+    REG_GROUP_END();
+
+    REG_GROUP_BEGIN(BROADCAST_ID, fbzColorPath, 1, 0x1) ;
+    {
+      REG_GROUP_SET(hw, fbzColorPath, fbzColorPath) ;
+    }
+    REG_GROUP_END() ;
+
+
+#ifdef FX_GLIDE_NAPALM
+#if 0
+    if (!gc->mode2ppc)
+      _grTex2ppc(GR_TMU0, FXFALSE) ;
+#endif
+    /*if (gc->grPixelSize == 4)
+    {
+      REG_GROUP_BEGIN(BROADCAST_ID, stencilMode, 2, 0x3) ;
+      {
+        REG_GROUP_SET(hw, stencilMode, stencilMode) ;
+        REG_GROUP_SET(hw, stencilOp, stencilOp) ;
+      }
+      REG_GROUP_END() ;
+    }*/
+
+    REG_GROUP_BEGIN(eChipFBI, combineMode, 1, 0x01) ;
+    {
+      REG_GROUP_SET(hw, combineMode, combineMode) ;
+    }
+    REG_GROUP_END() ;
+
+    {
+      int tmu;
+      
+      for (tmu = 0 ;
+           tmu < gc->num_tmu ;
+           tmu++)
+      {
+        SstRegs* tmuregs = SST_TMU(hw, tmu);
+        const FifoChipField chipField = (FifoChipField)(0x02UL << tmu);
+        
+        REG_GROUP_BEGIN(chipField, combineMode, 1, 0x01);
+        {
+          REG_GROUP_SET(tmuregs, combineMode, gc->state.tmu_config[tmu].combineMode);
+        }
+        REG_GROUP_END();
+      }
+    }
+#endif
+
+  }
+#endif
+#undef FN_NAME
+} /* _grTriFill */
 
 /*---------------------------------------------------------------------------
 ** grBufferClear
@@ -582,21 +1174,33 @@ GR_ENTRY(grBufferClear, void, (GrColor_t color, GrAlpha_t alpha, FxU16 depth))
   GR_BEGIN_NOFIFOCHECK("grBufferClear", 86);
   GDBG_INFO_MORE(gc->myLevel, "(0x%x,0x%x,0x%x)\n", color, alpha, depth);
 
+  /* validate the state */
+  //if (gc->state.invalid) _grValidateState();
+
   {
-    const GrColor_t 
-      oldc1 = gc->state.fbi_config.color1;
-    const FxU32 
-      oldzacolor = gc->state.fbi_config.zaColor,
-      fbzMode = gc->state.fbi_config.fbzMode;
-    FxU32 
-      zacolor = oldzacolor;
-    FxBool 
-      doColorP, doAuxP = FXFALSE;
+    const GrColor_t oldc1 = gc->state.fbi_config.color1;
+    const FxU32 oldzacolor = gc->state.fbi_config.zaColor;
+    const FxU32 fbzMode = gc->state.fbi_config.fbzMode;
+    FxU32 zacolor = oldzacolor;
+#if FX_GLIDE_NAPALM
+    FxBool restoreRenderMode = FXFALSE;
+#endif    
+    FxBool doneP = FXFALSE;
+    FxBool doColorP, doAuxP = FXFALSE;
 
     /* validate the state */
     /* Setup source registers */
     doColorP = ((fbzMode & SST_RGBWRMASK) != 0);
-    if (doColorP) _grSwizzleColor(&color);
+    if (doColorP)
+    {
+      _grSwizzleColor(&color) ;
+
+#ifdef FX_GLIDE_NAPALM
+      /* OR in Alpha component */
+      if (gc->grPixelSize == 4)
+        color |= alpha << 24 ; 
+#endif
+    }
 
     if ((fbzMode & SST_ZAWRMASK) != 0) {
       if ((fbzMode & SST_ENALPHABUFFER) != 0) {
@@ -604,9 +1208,13 @@ GR_ENTRY(grBufferClear, void, (GrColor_t color, GrAlpha_t alpha, FxU16 depth))
 
         zacolor &= ~SST_ZACOLOR_ALPHA;
         zacolor |= (((FxU32) alpha) << SST_ZACOLOR_ALPHA_SHIFT);
+        depth = alpha ;
       } else if ((fbzMode & SST_ENDEPTHBUFFER) != 0) {
         doAuxP = FXTRUE;
 
+        if ((fbzMode & SST_WBUFFER) && (gc->grPixelSize == 4))
+          depth = depth << 8 | 0xff ;
+        
         zacolor &= ~SST_ZACOLOR_DEPTH;
         zacolor |= (((FxU32) depth) << SST_ZACOLOR_DEPTH_SHIFT);
       }
@@ -615,141 +1223,322 @@ GR_ENTRY(grBufferClear, void, (GrColor_t color, GrAlpha_t alpha, FxU16 depth))
     /* Why were we called? */
     if (!doColorP && !doAuxP) return;
 
+    /* HACK! FIXME! This routine (or any of the ones it calls) is currently not updating
+     * the register shadows properly.  This could cause things to screw up in
+     * the windowed case, so we make sure that we have enough room in the fifo
+     * to write everything out into one buffer.  %%KCD  */
+    GR_CHECK_FOR_ROOM(512, 0);
+
+    if (!doneP) {
 #ifdef GLIDE_INIT_HWC
-    if (!gc->bInfo->sdRAM) {
-      REG_GROUP_BEGIN(BROADCAST_ID, zaColor, 2, 0x41);
+
+#ifdef FX_GLIDE_NAPALM
+#ifndef HAL_CSIM   /* old school CSIM uses Nair instead of Wax */
+       /* */
+       /* do a hot WAX job on the buffer(s) */
+       /* to get all of their little hairs off */
+       /*   */
+      if (gc->sliCount > 1)      /* This code can only possibly help in Sli */
       {
-        REG_GROUP_SET(hw, zaColor, zacolor);
-        REG_GROUP_SET(hw, c1, color);
-      }
-      REG_GROUP_END();
-          
-      REG_GROUP_BEGIN(BROADCAST_ID, fastfillCMD, 3, 0x209);
-      {
-        /* Execute the FASTFILL command */
-        REG_GROUP_SET(hw, fastfillCMD, 1);
+        /* We don't do bikini lines yet */
+        /* ie, clip window must be on an even chip boundary */
+        /* If we start doing bikini lines, we will need to either send diff't size */
+        /* blts to each chip, or send extra single line blts to certain chips */
+        /* in addition to a blt for the common area of the fill.  */
+        if ((!(gc->state.fbi_config.clipBottomTop & (((gc->sliCount << gc->sliBandHeight) - 1) << SST_CLIPTOP_SHIFT)) &&
+           !(gc->state.fbi_config.clipBottomTop & (((gc->sliCount << gc->sliBandHeight) - 1) << SST_CLIPBOTTOM_SHIFT))) &&
+            _GlideRoot.environment.waxon) // && (gc->state.tbufferMask == 0xf))
+        {
+          FxU32 clipLeft, clipRight, clipTop, clipBottom ;
+          FxU32 mask = 0xFFFFFFFF ;
+
+          clipLeft = gc->state.fbi_config.clipLeftRight ;
+          clipRight = clipLeft & SST_CLIPRIGHT ;
+          clipLeft >>= SST_CLIPLEFT_SHIFT ;
+
+          /* All of this wackiness here divides the the height of the blt by the */
+          /* bandheight * number of chips blting (since WAX doesn't speak Sli, we have to */
+          /* explicitly tell it to do less work). */
+          clipBottom = gc->state.fbi_config.clipBottomTop ;
+          clipTop = (clipBottom & SST_CLIPTOP) ; 
+          clipTop >>= (gc->sliCount >> 1) ;
+          clipBottom >>= (SST_CLIPBOTTOM_SHIFT + (gc->sliCount >> 1)) ;
+
+          if (doColorP)
+          {
+            /* Color has already been swizzled to ARGB */
+            /* now we get to squish it to the proper size */
+            if (gc->grPixelSize == 2)
+              color = ((color & 0xf8) >> 3)    |   /* blue */
+                      ((color & 0xfc00) >> 5)  |   /* green */
+                      ((color & 0xf80000) >> 8) ;  /* red */
+             else
+            {
+              /* Apply color write mask for 32bpp mode */
+              
+              mask = ((gc->state.fbi_config.renderMode & SST_RM_ALPHA_WMASK) ? 0xFF000000 : 0) |
+                     ((gc->state.fbi_config.renderMode & SST_RM_RED_WMASK) ? 0x00FF0000 : 0)   |
+                     ((gc->state.fbi_config.renderMode & SST_RM_GREEN_WMASK) ? 0x0000FF00 : 0) |
+                     ((gc->state.fbi_config.renderMode & SST_RM_BLUE_WMASK) ? 0x000000FF : 0) ;
+            }
+
+            /* call 2D buffer clear */
+            _grBufferClear2D(gc->buffers0[/*gc->windowed ? 0 :*/ gc->curBuffer],
+                             clipLeft, clipBottom, clipRight, clipTop, color,
+                             mask, FXTRUE, gc->strideInTiles | SST_BUFFER_MEMORY_TILED) ;
             
-        /* Restore C1 and ZACOLOR */
-        REG_GROUP_SET(hw, zaColor, oldzacolor);
-        REG_GROUP_SET(hw, c1, oldc1);
+            /* If there is an AA buffer, clear that too. */
+            if (gc->enableSecondaryBuffer)
+              _grBufferClear2D(gc->buffers1[/*gc->windowed ? 0 :*/ gc->curBuffer],
+                               clipLeft, clipBottom, clipRight, clipTop, color,
+                               mask, FXTRUE, gc->strideInTiles | SST_BUFFER_MEMORY_TILED) ;
+          }
+
+          if (doAuxP)
+          {
+            /* How nice. Depth is already in the format we want. */
+            /* Load up the slingshot, let one fly. */
+            /* THIS COULD BE FASTER: If the last 2D blt we did was to the same */
+            /* the clip window, src and dst offsets need not be re-asserted. */
+            
+            
+            _grBufferClear2D(gc->buffers0[gc->grColBuf],
+                             clipLeft, clipBottom, clipRight, clipTop, depth,
+                             mask, FXTRUE, gc->strideInTiles | SST_BUFFER_MEMORY_TILED) ;
+            
+            /* ?Is this wrong? */
+            if (gc->enableSecondaryBuffer)
+              _grBufferClear2D(gc->buffers1[gc->grColBuf],
+                               clipLeft, clipBottom, clipRight, clipTop, depth,
+                               mask, FXTRUE, gc->strideInTiles | SST_BUFFER_MEMORY_TILED) ;
+          }
+        }
+         else
+        {
+          /* */
+          /* Not on an even sli bandheight boundary or range... */
+          /* so use a triangle fill (yuck!) */
+          /* */
+          _grTriFill(color, depth, 0) ;
+        }
       }
-      REG_GROUP_END();
-    } else {
-      const FxU32 colorBufMode = ((fbzMode & ~(SST_ZAWRMASK | SST_ENDEPTHBUFFER)) |
-                                  SST_RGBWRMASK |
-                                  SST_ENRECTCLIP);
+       else
+#endif
+#endif /* end of hot wax session  */
+      {
 
-      /* Turn off writes to the aux buffer */
-      REG_GROUP_BEGIN(BROADCAST_ID, fbzMode, 1, 1);
-      REG_GROUP_SET(hw, fbzMode, colorBufMode);
-      REG_GROUP_END();        
+        if (!gc->bInfo->sdRAM) {// && !gc->windowed) {
+        REG_GROUP_BEGIN(BROADCAST_ID, zaColor, 2, 0x41);
+        {
+          REG_GROUP_SET(hw, zaColor, zacolor);
+          REG_GROUP_SET(hw, c1, color);
+        }
+        REG_GROUP_END();
+          
+        REG_GROUP_BEGIN(BROADCAST_ID, fastfillCMD, 3, 0x209);
+        {
+          /* Execute the FASTFILL command */
+          REG_GROUP_SET(hw, fastfillCMD, 1);
+            
+          /* Restore C1 and ZACOLOR */
+          REG_GROUP_SET(hw, zaColor, oldzacolor);
+          REG_GROUP_SET(hw, c1, oldc1);
+        }
+        REG_GROUP_END();
+      } else {
+        /* Windowed or SDRAM clears */
+        const FxU32 colorBufMode = ((fbzMode & ~(SST_ZAWRMASK | SST_ENDEPTHBUFFER)) |
+                                    SST_RGBWRMASK |
+                                    SST_ENRECTCLIP);
 
-      if (doColorP) {
+        /* Turn off writes to the aux buffer */
+        REG_GROUP_BEGIN(BROADCAST_ID, fbzMode, 1, 1);
+        REG_GROUP_SET(hw, fbzMode, colorBufMode);
+        REG_GROUP_END();        
+
+        if (doColorP) {
         /* Clear Color Buffer */
         REG_GROUP_BEGIN(BROADCAST_ID, c1, 1, 0x1);
         REG_GROUP_SET(hw, c1, color);
         REG_GROUP_END();
             
-          /* Execute the FASTFILL command */
+        /* Execute the FASTFILL command */
         REG_GROUP_BEGIN(BROADCAST_ID, fastfillCMD, 1, 1);
         REG_GROUP_SET(hw, fastfillCMD, 1);
         REG_GROUP_END();
-      }
+        }
 
-      if (doAuxP) {
+    if (doAuxP) {
         FxU32
-          red, green, blue, convertedDepth;
-#define GETRED(a)   ((a >> 11) & 0x1f)
+            red, green, blue, convertedDepth;
+#define GETRED(a) ((a >> 11) & 0x1f)
 #define GETGREEN(a) ((a >> 5) & 0x3f)
 #define GETBLUE(a)  (a & 0x1f)
 
-        /* Convert 16-bit depth to 24-bit, ready for truncation:
-           20        10        0  
-           321098765432109876543210
-           RRRRR000GGGGGG00BBBBB000      
-             
-           So, we get the 565 out of 16-bit depth, then operate
-           like this:
-             
-           RED'   = red << 3
-           GREEN' = green << 2
-           BLUE'  = blue << 3
-             
-           This way, when the fastFill hardware truncates, we
-           still have all the bits we were given.
-             
-           We then simply recombin RED', BLUE', and GREEN' to make
-           a 24-bit color value.
-             
-           capisce?
-             
-        */
-        red = GETRED(depth) << 3;
-        green = GETGREEN(depth) << 2;
-        blue = GETBLUE(depth) << 3;
+#ifdef FX_GLIDE_NAPALM
+        if (gc->grPixelSize == 2)
+        {
+#endif
+            /* Convert 16-bit depth to 24-bit, ready for truncation:
+            20        10        0  
+            321098765432109876543210
+            RRRRR000GGGGGG00BBBBB000      
+               
+            So, we get the 565 out of 16-bit depth, then operate
+            like this:
+               
+            RED'   = red << 3
+            GREEN' = green << 2
+            BLUE'  = blue << 3
+               
+            This way, when the fastFill hardware truncates, we
+            still have all the bits we were given.
+               
+            We then simply recombin RED', BLUE', and GREEN' to make
+            a 24-bit color value.
+               
+            capisce?
+               
+            */
 
-        convertedDepth = ((red << 16) | (green << 8) | blue);
+            red = GETRED(depth) << 3;
+            green = GETGREEN(depth) << 2;
+            blue = GETBLUE(depth) << 3;
+
+            convertedDepth = ((red << 16) | (green << 8) | blue);
+            
+#if FX_GLIDE_NAPALM
+            /* If we are in 15bpp mode, then turn it off so that clears work as expected
+            and we can clear all 16 bits. */
+            if((gc->state.fbi_config.renderMode & SST_RM_3D_MODE) == SST_RM_15BPP) {
+            FxU32 renderMode = gc->state.fbi_config.renderMode;
+            renderMode &= ~SST_RM_15BPP;
+            REG_GROUP_BEGIN(BROADCAST_ID, renderMode, 1, 0x01);
+            REG_GROUP_SET(hw, renderMode, renderMode);
+            REG_GROUP_END();      
+            restoreRenderMode = FXTRUE;
+            }
+#endif            
+#ifdef FX_GLIDE_NAPALM
+        }
+        else
+        {
+            FxU32 renderMode = gc->state.fbi_config.renderMode ;
+
+            /* All of that hoopla is no help at all in 32bpp mode */
+            /* since the depth buffer is 24bpp */
+            convertedDepth = depth ;
+
+            /* Since we are treating the depth buffer as a color buffer, */
+            /* We had best enable color writes. */
+            renderMode |= SST_RM_RED_WMASK | SST_RM_GREEN_WMASK | SST_RM_BLUE_WMASK | SST_RM_ALPHA_WMASK ;
+
+            REG_GROUP_BEGIN(BROADCAST_ID, renderMode, 1, 0x01);
+            REG_GROUP_SET(hw, renderMode, renderMode);
+            REG_GROUP_END();      
+            restoreRenderMode = FXTRUE;
+        }
+#endif
 
         /* Clear Aux Buffer */
         REG_GROUP_BEGIN(BROADCAST_ID, c1, 1, 0x1);
         REG_GROUP_SET(hw, c1, convertedDepth);
         REG_GROUP_END();
           
-        REG_GROUP_BEGIN(BROADCAST_ID, colBufferAddr, 1, 1);
-        REG_GROUP_SET(hw, colBufferAddr,gc->buffers[gc->grColBuf]);
+                /* tbext */
+        REG_GROUP_BEGIN(BROADCAST_ID, colBufferAddr, 1, 0x1);
+        REG_GROUP_SET(hw, colBufferAddr, gc->buffers0[gc->grColBuf] );
         REG_GROUP_END();
-          
+#ifdef FX_GLIDE_NAPALM
+        if (IS_NAPALM(gc->bInfo->pciInfo.deviceID)) 
+        {
+            if (gc->enableSecondaryBuffer)
+            {
+            REG_GROUP_BEGIN(BROADCAST_ID, colBufferAddr, 1, 0x1); 
+            REG_GROUP_SET(hw, colBufferAddr, gc->buffers1[gc->grColBuf] | SST_BUFFER_BASE_SELECT);
+            REG_GROUP_END();
+            }
+        }
+#endif
+
         REG_GROUP_BEGIN(BROADCAST_ID, fbzMode, 2, 0x21);
         {
-          /* Write the depth buffer as if it were a color buffer,
-           * but w/ actual color buffer features
-           * (dithering/chroma/stipple) cleared so that the
-           * converted depth value does not get dorked along the
-           * way down the eerie pathways of banshee.
-           */
-          REG_GROUP_SET(hw, fbzMode, colorBufMode & ~(SST_ENCHROMAKEY |
-                                                      SST_ENSTIPPLE |
-                                                      SST_ENDITHER));
+            /* Write the depth buffer as if it were a color buffer,
+            * but w/ actual color buffer features
+            * (dithering/chroma/stipple) cleared so that the
+            * converted depth value does not get dorked along the
+            * way down the eerie pathways of banshee.
+            */
+            REG_GROUP_SET(hw, fbzMode, colorBufMode & ~(SST_ENCHROMAKEY |
+                                                        SST_ENSTIPPLE |
+                                                        SST_ENDITHER));
 
-          /* Execute the FASTFILL command */
-          REG_GROUP_SET(hw, fastfillCMD, 1);
+            /* Execute the FASTFILL command */
+            REG_GROUP_SET(hw, fastfillCMD, 1);
         }
         REG_GROUP_END();            
+        }
+
+        /* Restore trashed things */
+        REG_GROUP_BEGIN(BROADCAST_ID, c1, 1, 0x1);
+        REG_GROUP_SET(hw, c1, oldc1);
+        REG_GROUP_END();
+
+                /* tbext */
+        REG_GROUP_BEGIN(BROADCAST_ID, colBufferAddr, 1, 0x1);
+        REG_GROUP_SET(hw, colBufferAddr, gc->buffers0[/*gc->windowed ? 0 :*/ gc->curBuffer]);
+        REG_GROUP_END();
+#ifdef FX_GLIDE_NAPALM
+        if (IS_NAPALM(gc->bInfo->pciInfo.deviceID)) {
+            if (gc->enableSecondaryBuffer) {
+            REG_GROUP_BEGIN(BROADCAST_ID, colBufferAddr, 1, 0x1); 
+            REG_GROUP_SET(hw, colBufferAddr, gc->buffers1[gc->curBuffer] | SST_BUFFER_BASE_SELECT);
+            REG_GROUP_END();
+            }
+        }
+#endif
+
+#ifdef FX_GLIDE_NAPALM
+        /* If we did a 32bpp depth clear, restore the color write masks */
+        if (restoreRenderMode)
+        {
+        REG_GROUP_BEGIN(BROADCAST_ID, renderMode, 1, 0x01);
+        REG_GROUP_SET(hw, renderMode, gc->state.fbi_config.renderMode);
+        REG_GROUP_END();      
+        }
+#endif
+
+        REG_GROUP_BEGIN(BROADCAST_ID, fbzMode, 1, 1);
+        REG_GROUP_SET(hw, fbzMode, fbzMode);
+        REG_GROUP_END();
+
       }
-
-      /* Restore trashed things */
-      REG_GROUP_BEGIN(BROADCAST_ID, c1, 1, 0x1);
-      REG_GROUP_SET(hw, c1, oldc1);
-      REG_GROUP_END();
-
-      REG_GROUP_BEGIN(BROADCAST_ID, colBufferAddr, 1, 0x1);
-      REG_GROUP_SET(hw, colBufferAddr,gc->buffers[gc->curBuffer]);
-      REG_GROUP_END();
-
-      REG_GROUP_BEGIN(BROADCAST_ID, fbzMode, 1, 1);
-      REG_GROUP_SET(hw, fbzMode, fbzMode);
-      REG_GROUP_END();
-    }
+      }
 #else /* !GLIDE_INIT_HWC */
-    REG_GROUP_BEGIN(BROADCAST_ID, zaColor, 2, 0x41);
-    {
-      REG_GROUP_SET(hw, zaColor, zacolor);
-      REG_GROUP_SET(hw, c1, color);
-    }
-    REG_GROUP_END();
+       /* */
+       /* Life was simple in the days of DOS Glide */
+       /* */
+      REG_GROUP_BEGIN(BROADCAST_ID, zaColor, 2, 0x41);
+      {
+        REG_GROUP_SET(hw, zaColor, zacolor);
+        REG_GROUP_SET(hw, c1, color);
+      }
+      REG_GROUP_END();
       
-    REG_GROUP_BEGIN(BROADCAST_ID, fastfillCMD, 3, 0x209);
-    {
-      /* Execute the FASTFILL command */
-      REG_GROUP_SET(hw, fastfillCMD, 1);
+      REG_GROUP_BEGIN(BROADCAST_ID, fastfillCMD, 3, 0x209);
+      {
+        /* Execute the FASTFILL command */
+        REG_GROUP_SET(hw, fastfillCMD, 1);
         
         /* Restore C1 and ZACOLOR */
-      REG_GROUP_SET(hw, zaColor, oldzacolor);
-      REG_GROUP_SET(hw, c1, oldc1);
-    }
-    REG_GROUP_END();
+        REG_GROUP_SET(hw, zaColor, oldzacolor);
+        REG_GROUP_SET(hw, c1, oldc1);
+      }
+      REG_GROUP_END();
 #endif /* !GLIDE_INIT_HWC */
+    }
   }
+
 #undef FN_NAME
 } /* grBufferClear */
 
@@ -768,9 +1557,107 @@ GR_ENTRY(grBufferSwap, void, (int swapInterval))
   GR_BEGIN_NOFIFOCHECK(FN_NAME,86);
   GDBG_INFO_MORE(gc->myLevel,"(%d)\n",swapInterval);
 
+#ifdef FX_GLIDE_NAPALM
+  if (IS_NAPALM(gc->bInfo->pciInfo.deviceID)) {
+    _grChipMask( SST_CHIP_MASK_ALL_CHIPS );
+  }
+#endif
+
 #ifdef GLIDE_PLUG
   /* optionally display the 3Dfx powerfield logo overlay */
   if (_GlideRoot.environment.shamelessPlug) _grShamelessPlug();
+#endif
+
+#if (GLIDE_PLATFORM & GLIDE_OS_WIN32)
+  if (_GlideRoot.environment.aaToggleKey) {
+    if(gc->grPixelSample > 1) {
+      FxU16 keyState = GetAsyncKeyState(_GlideRoot.environment.aaToggleKey);
+      if((keyState & 0x8001) == 0x8001) {
+        static FxU32 aaEnabled = 1;
+        
+        aaEnabled ^= 1;
+        if(aaEnabled) {
+          _grAAOffsetValue(_GlideRoot.environment.aaXOffset[gc->sampleOffsetIndex],
+                           _GlideRoot.environment.aaYOffset[gc->sampleOffsetIndex],
+                           0,
+                           gc->chipCount - 1,
+                           FXTRUE,
+                           gc->enableSecondaryBuffer);
+        } else {
+          _grAAOffsetValue(_GlideRoot.environment.aaXOffset[0],
+                           _GlideRoot.environment.aaYOffset[0],
+                           0,
+                           gc->chipCount - 1,
+                           FXTRUE,
+                           gc->enableSecondaryBuffer);
+        }
+      }  
+    }  
+  }  
+  if(_GlideRoot.environment.aaScreenshotKey) {
+    FxU16 keyState = GetAsyncKeyState(_GlideRoot.environment.aaScreenshotKey);
+    if((keyState & 0x8001) == 0x8001) {
+      grSstIdle();
+      hwcAAScreenShot(gc->bInfo, gc->curBuffer, FXFALSE);
+    }
+  }  
+#elif (GLIDE_PLATFORM & GLIDE_OS_MACOS)
+  if (_GlideRoot.environment.aaToggleKey || _GlideRoot.environment.aaScreenshotKey) {
+    static KeyMapByteArray key_map[2];
+    static int current_key_map = 0;
+    
+	current_key_map = (current_key_map + 1) & 1;
+	GetKeys((FxU32*) key_map[current_key_map]);
+    
+    if (_GlideRoot.environment.aaToggleKey) {
+      if(gc->grPixelSample > 1) {
+        FxU32 key = _GlideRoot.environment.aaToggleKey;
+        key = (key & keyCodeMask) >> 8;
+        
+        /* If current state is down and previous state is not down, then toggle. */
+        if(  (key_map[current_key_map][key >> 3] & (1L << (key & 0x7))) &&
+            !(key_map[current_key_map^1][key >> 3] & (1L << (key & 0x7)))) {
+          static FxU32 aaEnabled = 1;
+          
+          aaEnabled ^= 1;
+          if(aaEnabled) {
+            _grAAOffsetValue(_GlideRoot.environment.aaXOffset[gc->sampleOffsetIndex],
+                             _GlideRoot.environment.aaYOffset[gc->sampleOffsetIndex],
+                             0,
+                             gc->chipCount - 1,
+                             FXTRUE,
+                             gc->enableSecondaryBuffer);
+          } else {
+            _grAAOffsetValue(_GlideRoot.environment.aaXOffset[0],
+                             _GlideRoot.environment.aaYOffset[0],
+                             0,
+                             gc->chipCount - 1,
+                             FXTRUE,
+                             gc->enableSecondaryBuffer);
+          }
+        }  
+      }  
+    }  
+    if(_GlideRoot.environment.aaScreenshotKey) {
+      FxU32 key = _GlideRoot.environment.aaScreenshotKey;
+      key = (key & keyCodeMask) >> 8;
+       /* If current state is down and previous state is not down, then toggle. */
+      if(  (key_map[current_key_map][key >> 3] & (1L << (key & 0x7))) &&
+          !(key_map[current_key_map^1][key >> 3] & (1L << (key & 0x7)))) {
+        grSstIdle();
+        hwcAAScreenShot(gc->bInfo, gc->curBuffer);
+      }
+    }  
+  }
+#endif
+
+#if A0_AA_SWAP_WORKAROUND
+  /* EFFAGE... AA seems to require swap intervals > 0 */
+  /* However, if the user decides to use the environment */
+  /* variable, then well let buffer swaps happen whenever. */
+  /* Check with Scott to see if this is the desired behaviour. */
+  if(gc->grPixelSample > 1 && swapInterval == 0)
+    swapInterval = 1;
 #endif
 
   /* check for environmental override */
@@ -783,11 +1670,12 @@ GR_ENTRY(grBufferSwap, void, (int swapInterval))
       swapInterval = ((swapInterval - 1) << 1) | 1; /* Format for hw */
   }
   
-  while(grBufferNumPending() > 3);
-
+  while(grBufferNumPending() > _GlideRoot.environment.swapPendingCount);
+  
+#ifndef HAL_CSIM
   /* Cycle the buffer indices */
   {
-    const FxU32 numBufs = gc->grColBuf;
+    const FxU32 numBufs = gc->grColBuf;/*gc->state.num_buffers;*/
     FxU32* bufPtrs[3];
     FxU32 i;
 
@@ -801,7 +1689,7 @@ GR_ENTRY(grBufferSwap, void, (int swapInterval))
       *bufPtrs[i] = curBufIndex;
     }
   }
-  
+
 #if USE_PACKET_FIFO
   {
     int i, j = -1;
@@ -820,42 +1708,53 @@ GR_ENTRY(grBufferSwap, void, (int swapInterval))
 
   }
 #endif
+
+  REG_GROUP_BEGIN(BROADCAST_ID, leftOverlayBuf, 1, 0x1);
+  REG_GROUP_SET(hw, leftOverlayBuf, gc->buffers0[gc->frontBuffer]);
+  REG_GROUP_END();
+
+  if (gc->enableSecondaryBuffer)
+  {
+    REG_GROUP_BEGIN(BROADCAST_ID, leftDesktopBuf, 1, 0x1);
+    REG_GROUP_SET(hw, leftDesktopBuf, gc->buffers1[gc->frontBuffer]);
+    REG_GROUP_END();
+
+    swapInterval |= SST_SWAP_DESKTOP_EN;
+  }
   
-  /* Overlay Hack: */
-  if (!gc->desktopOverlay)
-  {
-    REG_GROUP_BEGIN(BROADCAST_ID, leftOverlayBuf, 1, 0x1);
-    REG_GROUP_SET(hw, leftOverlayBuf, gc->buffers[gc->frontBuffer]);
-    REG_GROUP_END();
-
-    /* Just 0x1 for mask is OK here since we're writing one register */
-    REG_GROUP_BEGIN(BROADCAST_ID, swapbufferCMD, 1, 0x1); 
-    REG_GROUP_SET(hw, swapbufferCMD, swapInterval);
-    REG_GROUP_END();
-  }
-  else
-  {
-    /* buffer swap code, needs to idle since I can't 
-     * switch the vidDesktopStartAddr to the backbuffer using the FIFO */
-    /* Just 0x1 for mask is OK here since we're writing one register */
-    REG_GROUP_BEGIN(BROADCAST_ID, swapbufferCMD, 1, 0x1); 
-    REG_GROUP_SET(hw, swapbufferCMD, swapInterval);
-    REG_GROUP_END();
-
-    /* Wait for the swapBufferCMD to go through before switching the overlay */
-    while (grBufferNumPending() >= 1);
-    GR_SET_IO (BROADCAST_ID, hw, vidDesktopStartAddr, 
-	       gc->buffers[gc->frontBuffer]);
-  }
-
+  /* Just 0x1 for mask is OK here since we're writing one register */
+  REG_GROUP_BEGIN(BROADCAST_ID, swapbufferCMD, 1, 0x1); 
+  REG_GROUP_SET(hw, swapbufferCMD, swapInterval);
+  REG_GROUP_END();
+  
+#else
+#if USE_PACKET_FIFO
+  REG_GROUP_BEGIN(BROADCAST_ID, swapbufferCMD, 1, 0x1); 
+  REG_GROUP_SET(hw, swapbufferCMD, swapInterval);
+  REG_GROUP_END();
+#else
+  GR_SET_EXPECTED_SIZE(sizeof(FxU32), 1);
+  GR_SET_DIRECT(BROADCAST_ID, hw, swapbufferCMD, 0x1);
+  GR_CHECK_SIZE();
+#endif
+#endif
 
 #if defined( TACO_MEMORY_FIFO_HACK )
   _FifoFlush();
 #endif
 
   REG_GROUP_BEGIN(BROADCAST_ID, colBufferAddr, 1, 0x1); 
-  REG_GROUP_SET(hw, colBufferAddr, gc->buffers[gc->curBuffer]);
+  REG_GROUP_SET(hw, colBufferAddr, gc->buffers0[gc->curBuffer]);
   REG_GROUP_END();
+#ifdef FX_GLIDE_NAPALM
+  if (IS_NAPALM(gc->bInfo->pciInfo.deviceID)) {
+    if (gc->enableSecondaryBuffer) {
+      REG_GROUP_BEGIN(BROADCAST_ID, colBufferAddr, 1, 0x1); 
+      REG_GROUP_SET(hw, colBufferAddr, gc->buffers1[gc->curBuffer] | SST_BUFFER_BASE_SELECT);
+      REG_GROUP_END();
+    }
+  }
+#endif
 
 #ifdef GLIDE_DEBUG
   {
@@ -885,10 +1784,46 @@ GR_ENTRY(grBufferSwap, void, (int swapInterval))
   }
 #endif /* GLIDE_DEBUG */
 
+#ifdef FX_GLIDE_NAPALM
+  if (IS_NAPALM(gc->bInfo->pciInfo.deviceID)) {
+    _grChipMask( gc->chipmask );
+  }
+#endif
+
   _GlideRoot.stats.bufferSwaps++;
   
+  /* Hey, guess what: If we don't put this freaky NOP/Flush here
+   * things turn up missing (the initial help screen in test25,
+   * par example) on voodoo5 agp cards.
+   */
+#ifdef FX_GLIDE_NAPALM
+  REG_GROUP_BEGIN(BROADCAST_ID, nopCMD, 1, 0x1); 
+  REG_GROUP_SET(hw, nopCMD, 0) ;
+  REG_GROUP_END();
+#endif
+
+  P6FENCE ;
+
+  /* Bump & Grind if called for */
+  if (!gc->cmdTransportInfo.autoBump)
+    GR_BUMP_N_GRIND;
+
+#if defined(__DOS__)
+  /* Some programs (Carmageddon) grLfbLock(WRITE_ONLY, BACKBUFFER) once and
+   * keep writing through the returned pointer without unlocking, expecting
+   * it to always address the current back buffer. The 3D LFB window writes
+   * go to the buffer selected by colBufferAddr, but that register is only
+   * updated by the FIFO packet queued above, behind swapbufferCMD (which may
+   * wait for vsync). Until it has executed, direct writes land in the old
+   * back buffer = the buffer that is now visible (flickering 2D overlays).
+   * So wait for it while a write lock is held. [gtxe] */
+  if (gc->lockPtrs[GR_LFB_WRITE_ONLY] != (FxU32)-1) {
+    grSstIdle();
+  }
+#endif
+
   GR_END();
-#undef FN_NAME  
+#undef FN_NAME
 } /* grBufferSwap */
 
 /*---------------------------------------------------------------------------
@@ -917,18 +1852,18 @@ GR_ENTRY(grBufferNumPending, int, (void))
 
   /* HACK HACK HACK */
   do {
-    readPtr0 = GET(gc->cRegs->cmdFifo0.readPtrL) - gc->cmdTransportInfo.fifoOffset;
-    dummy = GET(gc->ioRegs->status);
-    readPtr1 = GET(gc->cRegs->cmdFifo0.readPtrL) - gc->cmdTransportInfo.fifoOffset;
+    readPtr0 = GET(gc->cRegs->cmdFifo0.readPtrL) ;
+    dummy = grSstStatus();/*GET(gc->ioRegs->status);*/
+    readPtr1 = GET(gc->cRegs->cmdFifo0.readPtrL) ; 
   } while (readPtr0 != readPtr1);
 
-  readPtr = readPtr1;
+  readPtr = readPtr1 - gc->cmdTransportInfo.fifoOffset;
 
   if (readPtr == gc->lastSwapCheck) {
     do {
       depth0 = GET(gc->cRegs->cmdFifo0.depth);
       depth1 = GET(gc->cRegs->cmdFifo0.depth);
-    } while (readPtr0 != readPtr1);
+    } while (depth0 != depth1);
 
     if (depth0 == 0) {
       for (i = 0; i < MAX_BUFF_PENDING; i++)
@@ -1063,6 +1998,7 @@ _grClipNormalizeAndGenerateRegValues(FxU32 minx, FxU32 miny, FxU32 maxx,
 {
 #define FN_NAME "_grClipNormalizeAndGenerateRegValues"
   GR_DCL_GC;
+  FxU32 tmp;
 
   GDBG_INFO(85, "%s:  minx = %d, maxx = %d, miny = %d, maxy = %d\n",
             FN_NAME, minx, maxx, miny, maxy);
@@ -1074,17 +2010,48 @@ _grClipNormalizeAndGenerateRegValues(FxU32 minx, FxU32 miny, FxU32 maxx,
                          ((minx > LONG_MAX) || (miny > LONG_MAX)),
                          "Negative min clip coordinate");
 
+  /* Sort the Maxes and Mins These are the same no matter what */
+  if (minx > maxx) {
+    tmp = maxx;
+    minx = maxx;
+    maxx = tmp;
+  }
+  if (miny > maxy) {
+    tmp = maxy;
+    miny = maxy;
+    maxy = tmp;
+  }
+
+  if(_GlideRoot.environment.aaClip == FXTRUE) {
+    if((gc->grPixelSample > 1) && (_GlideRoot.windowsInit == FXTRUE)) {
+      if(minx == 0) minx = 1;
+      if(miny == 0) miny = 1;
+    }
+  }
+
   /* don't allow bogus clip coords!!! */
   if (maxx > gc->state.screen_width) maxx = gc->state.screen_width;
   if (maxy > gc->state.screen_height) maxy = gc->state.screen_height;
-  if (minx > maxx) minx = maxx;
-  if (miny > maxy) miny = maxy;
+  //if (minx > maxx) minx = maxx;
+  //if (miny > maxy) miny = maxy;
 
   GDBG_INFO(85, "%s: normalized  minx = %d, maxx = %d, miny = %d, maxy = %d\n",
             FN_NAME, minx, maxx, miny, maxy);
 
   *clipLeftRight = (minx << SST_CLIPLEFT_SHIFT) | (maxx << SST_CLIPRIGHT_SHIFT); 
   *clipBottomTop = (miny << SST_CLIPBOTTOM_SHIFT) | (maxy << SST_CLIPTOP_SHIFT);
+
+  if (minx & 0x00000001) minx--;
+  if (miny & 0x00000001) miny--;
+  if (maxx & 0x00000001) maxx++;
+  if (maxy & 0x00000001) maxy++;
+
+#ifdef FX_GLIDE_NAPALM
+  gc->state.fbi_config.clipLeftRight1 = (minx << SST_CLIPLEFT_SHIFT) |
+    (maxx << SST_CLIPRIGHT_SHIFT);
+  gc->state.fbi_config.clipBottomTop1 = (miny << SST_CLIPTOP_SHIFT) |
+    (maxy << SST_CLIPTOP_SHIFT);
+#endif
 
   GDBG_INFO(85, "%s:  clipLeftRight = 0x%x, clipBottomTop = 0x%x\n",
             FN_NAME, clipLeftRight, clipBottomTop);
@@ -1116,6 +2083,16 @@ GR_STATE_ENTRY(grClipWindow, void, (FxU32 minx, FxU32 miny,
     REG_GROUP_SET(hw, clipBottomTop, clipBottomTop);
   }
   REG_GROUP_END();
+#ifdef FX_GLIDE_NAPALM
+  if (_GlideRoot.environment.guardbandclipping) {
+    REG_GROUP_BEGIN(BROADCAST_ID, clipLeftRight1, 2, 0x03);
+    {
+      REG_GROUP_SET(hw, clipLeftRight1, gc->state.fbi_config.clipLeftRight1);
+      REG_GROUP_SET(hw, clipBottomTop1, gc->state.fbi_config.clipBottomTop1);
+    }
+    REG_GROUP_END();
+  }
+#endif
 #endif /* !GLIDE3 */
 
   gc->state.fbi_config.clipLeftRight = clipLeftRight;
@@ -1305,7 +2282,7 @@ GR_STATE_ENTRY(grColorMask, void, (FxBool rgb, FxBool alpha))
 
   /* GMT: BUG leave SST_ENALPHABUFFER on if dest. alpha being used */
   /* Don't do anything if depth buffering on */
-  if (!(fbzMode & SST_ENDEPTHBUFFER) && (gc->state.num_buffers != 3)) {
+  if (!(fbzMode & SST_ENDEPTHBUFFER) && (gc->grColBuf/*gc->state.num_buffers*/ != 3) && (gc->grPixelSize == 2)) {
     if (alpha)
       fbzMode |= SST_ENALPHABUFFER | SST_ZAWRMASK;
     else
@@ -1414,6 +2391,9 @@ GR_STATE_ENTRY(grDepthBiasLevel, void, (FxI16 level))
   GR_BEGIN_NOFIFOCHECK("grDepthBiasLevel", 85);
   GDBG_INFO_MORE(gc->myLevel,"(%d)\n",level);
 
+  if ((gc->state.fbi_config.fbzMode & SST_WBUFFER) && (gc->grPixelSize == 4))
+    level = (level << 8 | 0xff);
+  
   zacolor = gc->state.fbi_config.zaColor;
   zacolor = (zacolor & ~SST_ZACOLOR_DEPTH) | (level & SST_ZACOLOR_DEPTH);
 
@@ -1590,21 +2570,25 @@ GR_STATE_ENTRY(grDitherMode, void, (GrDitherMode_t mode))
   GDBG_INFO_MORE(gc->myLevel, "(%d)\n", mode);
 
   fbzMode = gc->state.fbi_config.fbzMode;
-  if (_GlideRoot.environment.disableDitherSub == FXTRUE) 
-    fbzMode &= ~(SST_ENDITHER | SST_DITHER2x2);
-  else
-    fbzMode &= ~(SST_ENDITHER | SST_DITHER2x2 | SST_ENDITHERSUBTRACT);
-
+  /****************************************************************** 
+   * 4/30/99 gregk
+   * Forcing dither rendering matrix to 2x2
+   * Check to see if user selected dither subtraction
+   *    Default selection: disable dither sub
+   * (see also _GlideInitEnvironment() in gpci.c )
+   ******************************************************************/
+  fbzMode &= ~(SST_ENDITHER | SST_DITHER2x2 | SST_ENDITHERSUBTRACT);
+  
   switch (mode) {
-  case GR_DITHER_DISABLE:
-    break;
-        
-  case GR_DITHER_2x2:
-    fbzMode |= (SST_ENDITHER | SST_DITHER2x2);
-    break;
-
-  case GR_DITHER_4x4:
-    fbzMode |= (SST_ENDITHER | SST_ENDITHERSUBTRACT);
+  case GR_DITHER_DISABLE:      
+    break;            /* Assure dither subtraction stays disabled */
+                      /* when dithering is diabled                */
+  case GR_DITHER_2x2: /* Never a question of which dither matrix is used */
+  case GR_DITHER_4x4: /* To ditherSub or not to ditherSub,that is the question */
+    fbzMode |= (SST_ENDITHER | SST_DITHER2x2 | SST_ENDITHERSUBTRACT);
+    
+    if (_GlideRoot.environment.disableDitherSub == FXTRUE) 
+        fbzMode &= ~(SST_ENDITHERSUBTRACT);  
     break;
   }
 
@@ -1661,18 +2645,137 @@ GR_STATE_ENTRY(grFogMode, void, (GrFogMode_t mode))
    */
   fogmode |= (SST_FOG_DITHER | SST_FOG_ZONES);
 
+#ifdef FX_GLIDE_NAPALM
+  /*
+  ** piggyback the alpha ops in grFogMode
+  */ 
+  if (IS_NAPALM(gc->bInfo->pciInfo.deviceID)) {
+    FxU32 fogmode = gc->state.fbi_config.fogMode;
+    fogmode &= ~( SST_RGB_BLEND_REVERSE |
+                  SST_RGB_BLEND_SUB |
+                  SST_A_BLEND_REVERSE |
+                  SST_A_BLEND_SUB );
+
+    /* Now do this in validate state code, since we can't
+     * just store one meaningful shadow fogMode value anyway. */
+    /*
+     * Select dither matrix for AA modes
+     * XXX Memo to Myself XXX
+     * complete the ugly 4 sample code
+     * this may mean re-writing the fogMode state management
+     */
+    switch (gc->grPixelSample)
+    {
+      case 2:
+      case 4:
+        fogmode &= ~(SST_DITHER_ROTATE | SST_DITHER_ROTATE_BLEND) ;
+        fogmode |= (2 << SST_DITHER_ROTATE_AA_SHIFT)
+                | (2 << SST_DITHER_ROTATE_BLEND_AA_SHIFT) ;
+        break ;
+      default:
+        fogmode &= ~(SST_DITHER_ROTATE | SST_DITHER_ROTATE_BLEND |
+                     SST_DITHER_ROTATE_AA | SST_DITHER_ROTATE_BLEND_AA) ;
+    }
+    
+  }
+#endif
+
   /*
   ** Update the hardware and Glide state
   */
   gc->state.fbi_config.fogMode = fogmode;
 
-#if !GLIDE3
-  GR_SET_EXPECTED_SIZE(sizeof(FxU32), 1);
-  GR_SET(BROADCAST_ID, hw, fogMode,  fogmode);
-  GR_CHECK_SIZE();
+  /*REG_GROUP_BEGIN(eChipFBI, fogMode, 1, 0x01);
+  REG_GROUP_SET(hw, fogMode, fogmode);
+  REG_GROUP_END();*/
+  
+  if(gc->grPixelSample == 2) {
+    if(gc->grSamplesPerChip == 2) {
+      /* All chips get the same fogMode value */
+      FxU32 fogMode = gc->state.fbi_config.fogMode;
+      fogMode &= ~(SST_DITHER_ROTATE | SST_DITHER_ROTATE_BLEND | 
+                   SST_DITHER_ROTATE_AA | SST_DITHER_ROTATE_BLEND_AA) ;
+      fogMode |= (2 << SST_DITHER_ROTATE_AA_SHIFT) |
+                 (2 << SST_DITHER_ROTATE_BLEND_AA_SHIFT) ;
+      REG_GROUP_BEGIN(eChipFBI, fogMode, 1, 0x01);
+      REG_GROUP_SET(hw, fogMode, fogMode);
+      REG_GROUP_END();
+    } else {
+      /* Even chips use one rotation, odd chips use the other one */
+      FxU32 chipIndex, fogMode;
+      fogMode = gc->state.fbi_config.fogMode;
+      for(chipIndex = 0; chipIndex < gc->chipCount; chipIndex++) {
+        if(chipIndex & 1) { /* Sample 1 */
+          fogMode &= ~(SST_DITHER_ROTATE | SST_DITHER_ROTATE_BLEND | 
+                       SST_DITHER_ROTATE_AA | SST_DITHER_ROTATE_BLEND_AA) ;
+          fogMode |= (2 << SST_DITHER_ROTATE_SHIFT) |
+                     (2 << SST_DITHER_ROTATE_BLEND_SHIFT) |                
+                     (2 << SST_DITHER_ROTATE_AA_SHIFT) |
+                     (2 << SST_DITHER_ROTATE_BLEND_AA_SHIFT) ;
+        } else { /* Sample 0 */
+          fogMode &= ~(SST_DITHER_ROTATE | SST_DITHER_ROTATE_BLEND | 
+                       SST_DITHER_ROTATE_AA | SST_DITHER_ROTATE_BLEND_AA) ;
+          fogMode |= (0 << SST_DITHER_ROTATE_SHIFT) |
+                     (0 << SST_DITHER_ROTATE_BLEND_SHIFT) |                
+                     (0 << SST_DITHER_ROTATE_AA_SHIFT) |
+                     (0 << SST_DITHER_ROTATE_BLEND_AA_SHIFT) ;
+        }    
+        _grChipMask( 1L << chipIndex );
+        REG_GROUP_BEGIN(eChipFBI, fogMode, 1, 0x01);
+        REG_GROUP_SET(hw, fogMode, fogMode);
+        REG_GROUP_END();      
+      }      
+      _grChipMask( SST_CHIP_MASK_ALL_CHIPS );        
+    }  
+  } else if(gc->grPixelSample >= 4) {
+    FxU32 chipIndex, fogMode;
+    fogMode = gc->state.fbi_config.fogMode;
+    for(chipIndex = 0; chipIndex < gc->chipCount; chipIndex++) {
+      if(gc->grSamplesPerChip == 2) {
+        if(chipIndex & 1) { /* Samples 2 and 3 */
+          fogMode &= ~(SST_DITHER_ROTATE | SST_DITHER_ROTATE_BLEND | 
+                       SST_DITHER_ROTATE_AA | SST_DITHER_ROTATE_BLEND_AA) ;
+          fogMode |= (2 << SST_DITHER_ROTATE_SHIFT) |
+                     (2 << SST_DITHER_ROTATE_BLEND_SHIFT) |                
+                     (3 << SST_DITHER_ROTATE_AA_SHIFT) |
+                     (3 << SST_DITHER_ROTATE_BLEND_AA_SHIFT) ;
+        } else { /* Samples 0 and 1 */
+          fogMode &= ~(SST_DITHER_ROTATE | SST_DITHER_ROTATE_BLEND | 
+                       SST_DITHER_ROTATE_AA | SST_DITHER_ROTATE_BLEND_AA) ;
+          fogMode |= (0 << SST_DITHER_ROTATE_SHIFT) |
+                     (0 << SST_DITHER_ROTATE_BLEND_SHIFT) |                
+                     (1 << SST_DITHER_ROTATE_AA_SHIFT) |
+                     (1 << SST_DITHER_ROTATE_BLEND_AA_SHIFT) ;
+        }
+      } else {
+        int rotNum = chipIndex & 3;
+        
+        fogMode &= ~(SST_DITHER_ROTATE | SST_DITHER_ROTATE_BLEND | 
+                     SST_DITHER_ROTATE_AA | SST_DITHER_ROTATE_BLEND_AA) ;
+
+        fogMode |= (rotNum << SST_DITHER_ROTATE_SHIFT) |
+                   (rotNum << SST_DITHER_ROTATE_BLEND_SHIFT);
+      }
+        
+      _grChipMask( 1L << chipIndex );
+      REG_GROUP_BEGIN(eChipFBI, fogMode, 1, 0x01);
+      REG_GROUP_SET(hw, fogMode, fogMode);
+      REG_GROUP_END();      
+    }      
+    _grChipMask( SST_CHIP_MASK_ALL_CHIPS );
+  } else {
+    FxU32 chipIndex, fogMode;
+    fogMode = gc->state.fbi_config.fogMode;
+    for(chipIndex = 0; chipIndex < gc->chipCount; chipIndex++) {
+      _grChipMask( 1L << chipIndex );
+      REG_GROUP_BEGIN(eChipFBI, fogMode, 1, 0x01);
+      REG_GROUP_SET(hw, fogMode, fogMode);
+      REG_GROUP_END();
+    }
+    _grChipMask( SST_CHIP_MASK_ALL_CHIPS );
+  }        
 
   _grUpdateParamIndex();
-#endif /* !GLIDE3 */
 #undef FN_NAME
 } /* grFogMode */
 
@@ -1766,21 +2869,24 @@ GR_ENTRY(grFogTable, void, (const GrFog_t fogtable[]))
 
 GR_ENTRY(grGlideShutdown, void, (void))
 {
-  _GlideRoot.windowsInit = FXFALSE;
 
   if (!_GlideRoot.initialized) return;  /* never made it thru startup */
   { /* GMT: reset the counter so we can proceed without assertions */
     GR_DCL_GC;
-    gc->counter = gc->expected_counter = 0;
+    if(gc != NULL) gc->counter = gc->expected_counter = 0;
   }
   {
     int i;
     GR_DCL_GC;
 
-    for(i = 0; i < _GlideRoot.hwConfig.num_sst; i++) {
-      grSstSelect(i);
-      grSstWinClose();
+    if(gc->open) {
+      for(i = 0; i < _GlideRoot.hwConfig.num_sst; i++) {
+        grSstSelect(i);
+        grSstWinClose();
+      }
     }
+
+    _GlideRoot.windowsInit = FXFALSE;
 
 #if GLIDE_INIT_HAL
     fxHalShutdownAll();
@@ -1795,9 +2901,9 @@ GR_ENTRY(grGlideShutdown, void, (void))
     }
 #endif /* !GLIDE_INIT_HAL */
 
-    _grDisplayStats();
-    gc->grSstRez = GR_RESOLUTION_NONE;
-    gc->grSstRefresh = GR_REFRESH_NONE;
+    //_grDisplayStats();
+    //gc->grSstRez = GR_RESOLUTION_NONE;
+    //gc->grSstRefresh = GR_REFRESH_NONE;
   }
 } /* grGlideShutdown */
 
@@ -1818,9 +2924,9 @@ _grFlushCommonStateRegs()
 {
 #define FN_NAME "_grFlushCommonStateRegs"
 #if defined(GLIDE3) && defined(GLIDE3_ALPHA)
-  GR_BEGIN("_grFlushCommonStateRegs", 97, 14 * sizeof(FxU32), 2);
+  GR_BEGIN("_grFlushCommonStateRegs", 97, 18 * sizeof(FxU32), 3);
 #else
-  GR_BEGIN("_grFlushCommonStateRegs", 97, 13 * sizeof(FxU32), 2);
+  GR_BEGIN("_grFlushCommonStateRegs", 97, 17 * sizeof(FxU32), 3);
 #endif
 
   /* NB: This logical write must be split into two writes since the
@@ -1861,6 +2967,29 @@ _grFlushCommonStateRegs()
   }
   REG_GROUP_NO_CHECK_END();
 
+#ifdef FX_GLIDE_NAPALM
+  /*
+  ** flush napalm specific state
+  */
+  if (IS_NAPALM(gc->bInfo->pciInfo.deviceID)) {
+    REG_GROUP_BEGIN(BROADCAST_ID, renderMode, 4, 0x701);
+    REG_GROUP_SET(hw, renderMode, gc->state.fbi_config.renderMode);
+    //REG_GROUP_SET(hw, stencilMode, gc->state.fbi_config.stencilMode);
+    //REG_GROUP_SET(hw, stencilOp, gc->state.fbi_config.stencilOp);
+    //REG_GROUP_SET(hw, fbiStencilFail, gc->state.fbi_config.fbiStenciltestFail);
+    REG_GROUP_SET(hw, clipLeftRight1, gc->state.fbi_config.clipLeftRight1);
+    REG_GROUP_SET(hw, clipBottomTop1, gc->state.fbi_config.clipBottomTop1);
+    REG_GROUP_SET(hw, combineMode, gc->state.fbi_config.combineMode);
+    //gc->state.mode2ppc = (gc->state.fbi_config.combineMode & SST_CM_ENABLE_TWO_PIXELS_PER_CLOCK) ? FXTRUE : FXFALSE;
+
+#if 0 /* remaining states need to be restored. */
+    REG_GROUP_SET(hw, sliCtrl, gc->state.fbi_config.sliCtrl);
+    REG_GROUP_SET(hw, aaCtrl, gc->state.fbi_config.aaCtrl);
+    REG_GROUP_SET(hw, chipMask, gc->state.fbi_config.chipMask);
+#endif
+    REG_GROUP_END();
+  }
+#endif /* FX_GLIDE_NAPALM */
 
 #if GLIDE3
   gc->state.invalid = 0;  
@@ -1871,16 +3000,28 @@ _grFlushCommonStateRegs()
 #undef FN_NAME
 } /* _grFlushCommonStateRegs */
 
+
 /*---------------------------------------------------------------------------
 ** grGlideSetState
 */
 GR_ENTRY(grGlideSetState, void, (const GrState *state))
 {
 #define FN_NAME "grGlideSetState"
+#ifdef FX_GLIDE_NAPALM
+  FxU32 renderMode;
+#endif
+  FxU32 fbzMode, fogMode;
   GR_BEGIN_NOFIFOCHECK(FN_NAME, 87);
   GDBG_INFO_MORE(gc->myLevel,"(0x%x)\n",state);
 
   GR_ASSERT(state != NULL);
+
+#ifdef FX_GLIDE_NAPALM
+  if (IS_NAPALM(gc->bInfo->pciInfo.deviceID)) {
+    _grChipMask( gc->chipmask );
+    _grTex2ppc(FXFALSE);
+  }
+#endif
   
   /* if texture mapping changed then we need to issue a NOP command*/
   {
@@ -1899,9 +3040,10 @@ GR_ENTRY(grGlideSetState, void, (const GrState *state))
   /* Update the hardware state from the saved state. */
   _grFlushCommonStateRegs();
   
-  GR_SET_EXPECTED_SIZE((7 * sizeof(FxU32)) * gc->num_tmu, gc->num_tmu);
+  //GR_SET_EXPECTED_SIZE((7 * sizeof(FxU32)) * gc->num_tmu, gc->num_tmu);
   {
     int tmu;
+    //GrChipID_t tmus;
     
     for (tmu = 0; tmu < gc->num_tmu; tmu++) {
       SstRegs* tmuregs = SST_TMU(hw, tmu);
@@ -1919,15 +3061,153 @@ GR_ENTRY(grGlideSetState, void, (const GrState *state))
         REG_GROUP_SET(tmuregs, texBaseAddr38, gc->state.tmu_config[tmu].texBaseAddr_3_8);
       }
       REG_GROUP_NO_CHECK_END();
+
+      if(gc->state.tmu_config[tmu].texSubLodDither)
+        g2LodBiasPerChip(tmu, gc->state.tmu_config[tmu].tLOD);
+
+      /*REG_GROUP_BEGIN(chipField, chromaKey, 2, 0x03);
+      {
+        REG_GROUP_SET(tmuregs, chromaKey, gc->state.tmu_config[tmu].texchromaKey);
+        REG_GROUP_SET(tmuregs, chromaRange, gc->state.tmu_config[tmu].texchromaRange);
+      }
+      REG_GROUP_END();*/
+
+#ifdef FX_GLIDE_NAPALM
+      if (IS_NAPALM(gc->bInfo->pciInfo.deviceID)) {
+        REG_GROUP_BEGIN(chipField, combineMode, 1, 0x01);
+        {
+          REG_GROUP_SET(tmuregs, combineMode, gc->state.tmu_config[tmu].combineMode);
+        }
+        REG_GROUP_END();
+      }
+#endif
+
+      /*tmus = MultitextureAndTrilinear();
+      if(tmus & tmu)  g2LodBiasPerChip(tmu);*/
+      
     }
   }
-  GR_CHECK_SIZE();
+  //GR_CHECK_SIZE();
 
   /* NOTE: since glide state includes things like hints and all cached
    * variables like paramIndex we needn't recompute these, BUT: we do
    * need to rebuild stuff that depends on them!!! 
    */
   _grUpdateParamIndex();
+
+#ifdef FX_GLIDE_NAPALM
+  renderMode = gc->state.fbi_config.renderMode;
+#endif
+  fbzMode = gc->state.fbi_config.fbzMode;
+  fogMode = gc->state.fbi_config.fogMode;
+  
+   /*
+   * AJB HACK CRAP
+   * YORIGIN swapping w/ SLI isn't integrated
+   * into the state monster... for now, force
+   * a call to grSstOrigin
+   */
+  grSstOrigin((gc->state.fbi_config.fbzMode & SST_YORIGIN) ?
+                               GR_ORIGIN_LOWER_LEFT : GR_ORIGIN_UPPER_LEFT);
+
+  /* sstorigin srews shadow registers so restore */
+#ifdef FX_GLIDE_NAPALM
+  gc->state.fbi_config.renderMode = renderMode;
+#endif
+  gc->state.fbi_config.fbzMode = fbzMode;
+  gc->state.fbi_config.fogMode = fogMode;
+
+  /*REG_GROUP_BEGIN(BROADCAST_ID, renderMode, 1, 0x01);
+  REG_GROUP_SET(hw, renderMode, renderMode);
+  REG_GROUP_END();
+  
+  REG_GROUP_BEGIN(BROADCAST_ID, fbzMode, 1, 0x1) ;
+  REG_GROUP_SET(hw, fbzMode, fbzMode ) ;
+  REG_GROUP_END();
+
+  REG_GROUP_BEGIN(eChipFBI, fogMode, 1, 0x01);
+  REG_GROUP_SET(hw, fogMode, fogMode);
+  REG_GROUP_END();*/
+  
+  if(gc->grPixelSample == 2) {
+    if(gc->grSamplesPerChip == 2) {
+      /* All chips get the same fogMode value */
+      FxU32 fogMode = gc->state.fbi_config.fogMode;
+      fogMode &= ~(SST_DITHER_ROTATE | SST_DITHER_ROTATE_BLEND | 
+                   SST_DITHER_ROTATE_AA | SST_DITHER_ROTATE_BLEND_AA) ;
+      fogMode |= (2 << SST_DITHER_ROTATE_AA_SHIFT) |
+                 (2 << SST_DITHER_ROTATE_BLEND_AA_SHIFT) ;
+      REG_GROUP_BEGIN(eChipFBI, fogMode, 1, 0x01);
+      REG_GROUP_SET(hw, fogMode, fogMode);
+      REG_GROUP_END();
+    } else {
+      /* Even chips use one rotation, odd chips use the other one */
+      FxU32 chipIndex, fogMode;
+      fogMode = gc->state.fbi_config.fogMode;
+      for(chipIndex = 0; chipIndex < gc->chipCount; chipIndex++) {
+        if(chipIndex & 1) { /* Sample 1 */
+          fogMode &= ~(SST_DITHER_ROTATE | SST_DITHER_ROTATE_BLEND | 
+                       SST_DITHER_ROTATE_AA | SST_DITHER_ROTATE_BLEND_AA) ;
+          fogMode |= (2 << SST_DITHER_ROTATE_SHIFT) |
+                     (2 << SST_DITHER_ROTATE_BLEND_SHIFT) |                
+                     (2 << SST_DITHER_ROTATE_AA_SHIFT) |
+                     (2 << SST_DITHER_ROTATE_BLEND_AA_SHIFT) ;
+        } else { /* Sample 0 */
+          fogMode &= ~(SST_DITHER_ROTATE | SST_DITHER_ROTATE_BLEND | 
+                       SST_DITHER_ROTATE_AA | SST_DITHER_ROTATE_BLEND_AA) ;
+          fogMode |= (0 << SST_DITHER_ROTATE_SHIFT) |
+                     (0 << SST_DITHER_ROTATE_BLEND_SHIFT) |                
+                     (0 << SST_DITHER_ROTATE_AA_SHIFT) |
+                     (0 << SST_DITHER_ROTATE_BLEND_AA_SHIFT) ;
+        }    
+        _grChipMask( 1L << chipIndex );
+        REG_GROUP_BEGIN(eChipFBI, fogMode, 1, 0x01);
+        REG_GROUP_SET(hw, fogMode, fogMode);
+        REG_GROUP_END();      
+      }      
+      _grChipMask( SST_CHIP_MASK_ALL_CHIPS );        
+    }  
+  } else if(gc->grPixelSample >= 4) {
+    FxU32 chipIndex, fogMode;
+    fogMode = gc->state.fbi_config.fogMode;
+    for(chipIndex = 0; chipIndex < gc->chipCount; chipIndex++) {
+      if(gc->grSamplesPerChip == 2) {
+        if(chipIndex & 1) { /* Samples 2 and 3 */
+          fogMode &= ~(SST_DITHER_ROTATE | SST_DITHER_ROTATE_BLEND | 
+                       SST_DITHER_ROTATE_AA | SST_DITHER_ROTATE_BLEND_AA) ;
+          fogMode |= (2 << SST_DITHER_ROTATE_SHIFT) |
+                     (2 << SST_DITHER_ROTATE_BLEND_SHIFT) |                
+                     (3 << SST_DITHER_ROTATE_AA_SHIFT) |
+                     (3 << SST_DITHER_ROTATE_BLEND_AA_SHIFT) ;
+        } else { /* Samples 0 and 1 */
+          fogMode &= ~(SST_DITHER_ROTATE | SST_DITHER_ROTATE_BLEND | 
+                       SST_DITHER_ROTATE_AA | SST_DITHER_ROTATE_BLEND_AA) ;
+          fogMode |= (0 << SST_DITHER_ROTATE_SHIFT) |
+                     (0 << SST_DITHER_ROTATE_BLEND_SHIFT) |                
+                     (1 << SST_DITHER_ROTATE_AA_SHIFT) |
+                     (1 << SST_DITHER_ROTATE_BLEND_AA_SHIFT) ;
+        }
+      } else {
+        int rotNum = chipIndex & 3;
+        
+        fogMode &= ~(SST_DITHER_ROTATE | SST_DITHER_ROTATE_BLEND | 
+                     SST_DITHER_ROTATE_AA | SST_DITHER_ROTATE_BLEND_AA) ;
+
+        fogMode |= (rotNum << SST_DITHER_ROTATE_SHIFT) |
+                   (rotNum << SST_DITHER_ROTATE_BLEND_SHIFT);
+      }
+        
+      _grChipMask( 1L << chipIndex );
+      REG_GROUP_BEGIN(eChipFBI, fogMode, 1, 0x01);
+      REG_GROUP_SET(hw, fogMode, fogMode);
+      REG_GROUP_END();      
+    }      
+    _grChipMask( SST_CHIP_MASK_ALL_CHIPS );
+  } else {
+    REG_GROUP_BEGIN(eChipFBI, fogMode, 1, 0x01);
+    REG_GROUP_SET(hw, fogMode, gc->state.fbi_config.fogMode);
+    REG_GROUP_END();      
+  }        
 
   GR_END();
 #undef FN_NAME
@@ -2027,8 +3307,17 @@ GR_STATE_ENTRY(grRenderBuffer, void, (GrBuffer_t buffer))
                      : gc->backBuffer);
     if (oldBuffer != gc->curBuffer) {
       REG_GROUP_BEGIN(BROADCAST_ID, colBufferAddr, 1, 0x1); 
-      REG_GROUP_SET(hw, colBufferAddr, gc->buffers[gc->curBuffer]);
+      REG_GROUP_SET(hw, colBufferAddr, gc->buffers0[gc->curBuffer]);
       REG_GROUP_END();
+#ifdef FX_GLIDE_NAPALM
+      if (IS_NAPALM(gc->bInfo->pciInfo.deviceID)) {
+        if (gc->enableSecondaryBuffer) {
+          REG_GROUP_BEGIN(BROADCAST_ID, colBufferAddr, 1, 0x1); 
+          REG_GROUP_SET(hw, colBufferAddr, gc->buffers1[gc->curBuffer] | SST_BUFFER_BASE_SELECT);
+          REG_GROUP_END();
+        }
+      }
+#endif/*FX_GLIDE_NAPALM*/
     }
   }
 #ifdef CHRIS_DENIS_ANTHONY_HACK
@@ -2113,6 +3402,11 @@ GR_DDFUNC(_grUpdateParamIndex, void, (void))
   if (fbzMode & SST_ENDEPTHBUFFER) {
     if (fbzMode & SST_WBUFFER) {
       paramIndex |= STATE_REQUIRES_OOW_FBI;
+      /*
+      ** enable z iterator if we are using fog coordinate and w buffering
+      */
+      if (fogMode & SST_ENFOGGING)
+        paramIndex |= STATE_REQUIRES_OOZ;
     } else {
       paramIndex |= STATE_REQUIRES_OOZ;
     }

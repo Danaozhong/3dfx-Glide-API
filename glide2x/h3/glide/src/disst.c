@@ -143,42 +143,55 @@ GR_DIENTRY(grSstQueryHardware, FxBool, ( GrHwConfiguration *hwc ))
 */
 GR_DIENTRY(grSstSelect, void, ( int which ))
 {
+  static int oldwhich = -1;
+  
   if ( which >= _GlideRoot.hwConfig.num_sst )
     GrErrorCallback( "grSstSelect:  non-existent SST", FXTRUE );
 
-  _GlideRoot.current_sst = which;
-  _GlideRoot.curGC = &_GlideRoot.GCs[which];
+  if(oldwhich != which) {
+    _GlideRoot.initialized = FXFALSE;
+    _GlideInitEnvironment(which); /* the main init code */
+  }
+
+  if(_GlideRoot.initialized &&
+     oldwhich != which) {
+    _GlideRoot.current_sst = which;
+    _GlideRoot.curGC = &_GlideRoot.GCs[which];
 #ifdef GLIDE_MULTIPLATFORM
-  _GlideRoot.curGCFuncs = _GlideRoot.curGC->gcFuncs;
+    _GlideRoot.curGCFuncs = _GlideRoot.curGC->gcFuncs;
 #endif
 
-  /* now begin a normal Glide routine's flow */
-  {
-    GR_BEGIN_NOFIFOCHECK("grSstSelect",80);
-    GDBG_INFO_MORE(gc->myLevel,"(%d)\n",which);
+    /* now begin a normal Glide routine's flow */
+    {
+      //GR_BEGIN_NOFIFOCHECK("grSstSelect",80);
+      GR_BEGIN_NOFIFOCHECK_NORET("grSstSelect",80);
+      GDBG_INFO_MORE(gc->myLevel,"(%d)\n",which);
 
-    _GlideRoot.packerFixAddress  = ( FxU32 ) gc->tex_ptr;
-    _GlideRoot.packerFixAddress += ( ( ( FxU32 ) 3 ) << 21 );
-    _GlideRoot.packerFixAddress += ( ( ( FxU32 ) 1 ) << 17 );
+      _GlideRoot.packerFixAddress  = ( FxU32 ) gc->tex_ptr;
+      _GlideRoot.packerFixAddress += ( ( ( FxU32 ) 3 ) << 21 );
+      _GlideRoot.packerFixAddress += ( ( ( FxU32 ) 1 ) << 17 );
 
-    /* Now that we have selected a board, we can build the offests and register
-       lists for the  optimized triangle setup code */
-    _grRebuildDataList();
+      /* Now that we have selected a board, we can build the offests and register
+         lists for the  optimized triangle setup code */
+      _grRebuildDataList();
 
-    /* dpc - 22 may 1997 - FixMe!
-     * We don't need to move around the driver init
-     * functions since we're using the hal crap.
-     * Is there anything else that we need to do?
-     */
+      /* dpc - 22 may 1997 - FixMe!
+       * We don't need to move around the driver init
+       * functions since we're using the hal crap.
+       * Is there anything else that we need to do?
+       */
 #if GLIDE_INIT_HAL
 
 #else /* !GLIDE_INIT_HAL */
-    /* dpc - 5 sep 1997 - FixMe!
-     * initDeviceSelect( which );
-     */
+      /* dpc - 5 sep 1997 - FixMe!
+       * initDeviceSelect( which );
+       */
 #endif /* !GLIDE_INIT_HAL */
 
-    GR_END();
+      GR_END();
+    }
+
+    oldwhich = which;
   }
 } /* grSstSelect */
 

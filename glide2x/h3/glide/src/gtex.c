@@ -141,6 +141,7 @@
 #include <glide.h>
 #include "fxglide.h"
 
+#if GLIDE_CHECK_TRILINEAR
 /* Make sure that the trilinear blending bits are set in a
  * consistent manner across the tmu's.  This only really matters if
  * we have multiple tmu's, but this state is really setup across
@@ -283,29 +284,193 @@ _grTexCheckTriLinear(GrChipID_t tmu)
   GR_END();
 #undef FN_NAME
 }
+#endif /* GLIDE_CHECK_TRILINEAR */
+
+void
+_grTex2ppc(FxBool enable)
+{
+#define FN_NAME "_grTex2ppc"
+#ifdef FX_GLIDE_NAPALM
+  /*
+  ** enable combineMode[29]
+  ** control the band in renderMode[24:22]
+  ** make tmu 1 state the same as tmu0
+  */
+  FxU32 renderMode;
+  FxU32 combineMode;
+  FxU32 tmu0cMode;
+  FxU32 tmu1cMode;
+  //FxU32 tmu0cMode_tmuShadow;
+  //FxU32 tmu1cMode_tmuShadow;
+  FxBool oldstate;
+
+  GR_BEGIN_NOFIFOCHECK("_grTex2ppc",88);
+
+  renderMode = gc->state.fbi_config.renderMode;
+  combineMode = gc->state.fbi_config.combineMode;
+  oldstate = (combineMode & SST_CM_ENABLE_TWO_PIXELS_PER_CLOCK) ? FXTRUE : FXFALSE;
+    
+  if (enable == oldstate) return;
+  
+  GDBG_INFO(gc->myLevel, FN_NAME ": changing 2ppc mode to: %s\n", enable ? "FXTRUE" : "FXFALSE");
+  //gc->state.mode2ppc = enable;
+
+  if(enable) {
+    tmu0cMode = gc->state.tmu_config[0].combineMode;
+    tmu1cMode = gc->state.tmu_config[1].combineMode;
+    //tmu0cMode_tmuShadow = gc->state.tmuShadow[0].combineMode;
+    //tmu1cMode_tmuShadow = gc->state.tmuShadow[1].combineMode;
+
+    renderMode |= (_GlideRoot.environment.band2ppc << SST_RM_TWO_PIXELS_PER_CLOCK_BAND_SELECTION_SHIFT);
+    combineMode |= SST_CM_ENABLE_TWO_PIXELS_PER_CLOCK;
+    tmu0cMode |= SST_CM_ENABLE_TWO_PIXELS_PER_CLOCK;
+    tmu1cMode |= SST_CM_ENABLE_TWO_PIXELS_PER_CLOCK;
+    //tmu0cMode_tmuShadow |= SST_CM_ENABLE_TWO_PIXELS_PER_CLOCK;
+    //tmu1cMode_tmuShadow |= SST_CM_ENABLE_TWO_PIXELS_PER_CLOCK;
+    REG_GROUP_BEGIN(((FifoChipField)(0x02UL << GR_TMUMASK_TMU0)), textureMode, 7, 0x7F);
+    {
+      REG_GROUP_SET(SST_TMU(hw, GR_TMUMASK_TMU0), textureMode, gc->state.tmu_config[GR_TMUMASK_TMU0].textureMode);
+      REG_GROUP_SET(SST_TMU(hw, GR_TMUMASK_TMU0), tLOD, gc->state.tmu_config[GR_TMUMASK_TMU0].tLOD);
+      REG_GROUP_SET(SST_TMU(hw, GR_TMUMASK_TMU0), tDetail, gc->state.tmu_config[GR_TMUMASK_TMU0].tDetail);
+      REG_GROUP_SET(SST_TMU(hw, GR_TMUMASK_TMU0), texBaseAddr, gc->state.tmu_config[GR_TMUMASK_TMU0].texBaseAddr);
+      REG_GROUP_SET(SST_TMU(hw, GR_TMUMASK_TMU0), texBaseAddr1, gc->state.tmu_config[GR_TMUMASK_TMU0].texBaseAddr_1);
+      REG_GROUP_SET(SST_TMU(hw, GR_TMUMASK_TMU0), texBaseAddr2, gc->state.tmu_config[GR_TMUMASK_TMU0].texBaseAddr_2);
+      REG_GROUP_SET(SST_TMU(hw, GR_TMUMASK_TMU0), texBaseAddr38, gc->state.tmu_config[GR_TMUMASK_TMU0].texBaseAddr_3_8);
+    }
+    REG_GROUP_END();
+  } else {
+    /* Make sure that all TMU registers are restored if 2PPC mode is being switched off. */
+    REG_GROUP_BEGIN(((FifoChipField)(0x02UL << GR_TMUMASK_TMU1)), textureMode, 7, 0x7F);
+    {
+      REG_GROUP_SET(SST_TMU(hw, GR_TMUMASK_TMU1), textureMode, gc->state.tmu_config[GR_TMUMASK_TMU1].textureMode);
+      REG_GROUP_SET(SST_TMU(hw, GR_TMUMASK_TMU1), tLOD, gc->state.tmu_config[GR_TMUMASK_TMU1].tLOD);
+      REG_GROUP_SET(SST_TMU(hw, GR_TMUMASK_TMU1), tDetail, gc->state.tmu_config[GR_TMUMASK_TMU1].tDetail);
+      REG_GROUP_SET(SST_TMU(hw, GR_TMUMASK_TMU1), texBaseAddr, gc->state.tmu_config[GR_TMUMASK_TMU1].texBaseAddr);
+      REG_GROUP_SET(SST_TMU(hw, GR_TMUMASK_TMU1), texBaseAddr1, gc->state.tmu_config[GR_TMUMASK_TMU1].texBaseAddr_1);
+      REG_GROUP_SET(SST_TMU(hw, GR_TMUMASK_TMU1), texBaseAddr2, gc->state.tmu_config[GR_TMUMASK_TMU1].texBaseAddr_2);
+      REG_GROUP_SET(SST_TMU(hw, GR_TMUMASK_TMU1), texBaseAddr38, gc->state.tmu_config[GR_TMUMASK_TMU1].texBaseAddr_3_8);
+    }
+    REG_GROUP_END();
+    
+    tmu0cMode = gc->state.tmu_config[0].combineMode;
+    tmu1cMode = gc->state.tmu_config[1].combineMode;
+    //tmu0cMode_tmuShadow = gc->state.tmuShadow[0].combineMode;
+    //tmu1cMode_tmuShadow = gc->state.tmuShadow[1].combineMode;
+
+    renderMode &= ~(SST_RM_TWO_PIXELS_PER_CLOCK_BAND_SELECTION);
+    combineMode &= ~(SST_CM_ENABLE_TWO_PIXELS_PER_CLOCK);
+    tmu0cMode &= ~(SST_CM_ENABLE_TWO_PIXELS_PER_CLOCK);
+    tmu1cMode &= ~(SST_CM_ENABLE_TWO_PIXELS_PER_CLOCK);
+    //tmu0cMode_tmuShadow &= ~(SST_CM_ENABLE_TWO_PIXELS_PER_CLOCK);
+    //tmu1cMode_tmuShadow &= ~(SST_CM_ENABLE_TWO_PIXELS_PER_CLOCK);
+    {
+      /*
+      ** Need to flush the tmu pipeline going from 2ppc to 1ppc
+      ** by sending 12 nopCMD
+      */
+      FxU32 i;
+      GR_SET_EXPECTED_SIZE(sizeof(FxU32)*12, 12);
+      for (i = 0; i < 12; i++) {
+        GR_SET(eChipTMU0 | eChipTMU1, hw, nopCMD,  0);
+      }
+      GR_CHECK_SIZE();
+    }
+  }
+
+  /* set combine mode */
+  REG_GROUP_BEGIN(BROADCAST_ID, renderMode, 2, 0x0401);
+  {
+    REG_GROUP_SET(hw, renderMode, renderMode);
+    REG_GROUP_SET(hw, combineMode, combineMode);
+#if DEBUG_2PPC
+    GDBG_PRINTF("FBI  combineMode: %08lx\n",combineMode);
+#endif
+  }
+  REG_GROUP_END();
+
+  REG_GROUP_BEGIN(eChipTMU0, combineMode, 1, 0x1);
+  {
+    REG_GROUP_SET(SST_TMU(hw, 0), combineMode, tmu0cMode);
+#if DEBUG_2PPC
+    GDBG_PRINTF("TMU0 combineMode: %08lx  2ppc=%d\n",tmu0cMode,enable);
+#endif    
+  }
+  REG_GROUP_END();
+  REG_GROUP_BEGIN(eChipTMU1, combineMode, 1, 0x1);
+  {
+    REG_GROUP_SET(SST_TMU(hw, 1), combineMode, tmu1cMode);
+#if DEBUG_2PPC
+    GDBG_PRINTF("TMU1 combineMode: %08lx  2ppc=%d\n",tmu1cMode,enable);
+#endif
+  }
+  REG_GROUP_END();
+
+  gc->state.fbi_config.renderMode = renderMode;
+  gc->state.fbi_config.combineMode = combineMode;
+  gc->state.tmu_config[0].combineMode = tmu0cMode;
+  gc->state.tmu_config[1].combineMode = tmu1cMode;
+  //gc->state.tmuShadow[0].combineMode = tmu0cMode_tmuShadow;
+  //gc->state.tmuShadow[1].combineMode = tmu1cMode_tmuShadow;
+
+  GR_END();
+  
+#endif
+#undef FN_NAME
+} /* _grTex2ppc */
 
 /*---------------------------------------------------------------------------
 ** grTexClampMode
 */
 GR_ENTRY(grTexClampMode, void, 
-         (GrChipID_t tmu, GrTextureClampMode_t s_clamp_mode, GrTextureClampMode_t t_clamp_mode))
+          (GrChipID_t tmu, GrTextureClampMode_t s_clamp_mode, GrTextureClampMode_t t_clamp_mode))
 {
 #define FN_NAME "grTexClampMode"
-  FxU32 texturemode;
-  FxU32 clampMode =((s_clamp_mode == GR_TEXTURECLAMP_CLAMP ? SST_TCLAMPS : 0) |
-                    (t_clamp_mode == GR_TEXTURECLAMP_CLAMP ? SST_TCLAMPT : 0));
+  FxU32 
+    texturemode,
+    /*tLod,*/
+    clampMode =(((s_clamp_mode == GR_TEXTURECLAMP_CLAMP) ? SST_TCLAMPS : 0) |
+                ((t_clamp_mode == GR_TEXTURECLAMP_CLAMP) ? SST_TCLAMPT : 0));//,
+    //mirrorMode =(((s_clamp_mode == GR_TEXTURECLAMP_MIRROR_EXT) ? SST_TMIRRORS : 0) |
+    //             ((t_clamp_mode == GR_TEXTURECLAMP_MIRROR_EXT) ? SST_TMIRRORT : 0));
+  //GrChipID_t tmus;
 
-  GR_BEGIN("grTexClampMode",88,4, 1);
+  GR_BEGIN_NOFIFOCHECK("grTexClampMode",88);
   GDBG_INFO_MORE(gc->myLevel,"(%d, %d,%d)\n",tmu,s_clamp_mode,t_clamp_mode);
   GR_CHECK_TMU(FN_NAME, tmu);
-  
+
+  /*
+  ** Assuming Banshee family has max tmu size of 2
+  */
   texturemode  = gc->state.tmu_config[tmu].textureMode;
   texturemode &= ~(SST_TCLAMPS | SST_TCLAMPT);
   texturemode |=  clampMode;
 
-  GR_SET((0x02UL << tmu), SST_TMU(hw, tmu), textureMode, texturemode);
+  //tLod = gc->state.tmu_config[tmu].tLOD;
+  //tLod &= ~(SST_TMIRRORS | SST_TMIRRORT);        /* disable mirror */
+  //if (mirrorMode) tLod |= mirrorMode;
+
   gc->state.tmu_config[tmu].textureMode = texturemode;
+  //gc->state.tmu_config[tmu].tLOD        = tLod;
+
+  /* Update real shadows and update hardware immediately if we can. */
+  if(!gc->do2ppc/*gc->state.mode2ppc*/) {
+    //if (IS_NAPALM(gc->bInfo->pciInfo.deviceID)) _grChipMask( SST_CHIP_MASK_ALL_CHIPS );
+    REG_GROUP_BEGIN((0x02 << tmu), textureMode, 1, 0x1);
+    {
+      REG_GROUP_SET(SST_TMU(hw, tmu), textureMode, texturemode);
+      //REG_GROUP_SET(tmuHw, tLOD, gc->state.tmu_config[tmu].tLOD);
+    }
+    REG_GROUP_END();
+    //if (IS_NAPALM(gc->bInfo->pciInfo.deviceID)) _grChipMask(gc->chipmask);
+    if(gc->state.tmu_config[tmu].texSubLodDither)
+      g2LodBiasPerChip(tmu, gc->state.tmu_config[tmu].tLOD);
+  }
+  
+  /*tmus = MultitextureAndTrilinear();
+  if(tmus & tmu) g2LodBiasPerChip(tmu);*/
+  
   GR_END();
+
 #undef FN_NAME
 } /* grTexClampMode */
 
@@ -325,59 +490,109 @@ GR_ENTRY(grTexCombine, void,
   FxBool localColorP = FXFALSE;
   FxBool localAlphaP = FXFALSE;
 
-  GR_BEGIN_NOFIFOCHECK("grTexCombine", 88);
+  GR_BEGIN_NOFIFOCHECK("grTexCombine",88);
   GDBG_INFO_MORE(gc->myLevel,"(%d, %d,%d, %d,%d, %d,%d)\n",
                  tmu, rgb_function, rgb_factor, 
                  alpha_function, alpha_factor,
                  rgb_invert, alpha_invert);
   GR_CHECK_TMU(FN_NAME, tmu);
   GR_CHECK_W(FN_NAME,
-             rgb_function < GR_COMBINE_FUNCTION_ZERO ||
-             rgb_function > GR_COMBINE_FUNCTION_SCALE_MINUS_LOCAL_ADD_LOCAL_ALPHA,
-             "unsupported texture color combine function");
+               rgb_function < GR_COMBINE_FUNCTION_ZERO ||
+               rgb_function > GR_COMBINE_FUNCTION_SCALE_MINUS_LOCAL_ADD_LOCAL_ALPHA,
+               "unsupported texture color combine function");
   GR_CHECK_W(FN_NAME,
-             alpha_function < GR_COMBINE_FUNCTION_ZERO ||
-             alpha_function > GR_COMBINE_FUNCTION_SCALE_MINUS_LOCAL_ADD_LOCAL_ALPHA,
-             "unsupported texture alpha combine function");
+               alpha_function < GR_COMBINE_FUNCTION_ZERO ||
+               alpha_function > GR_COMBINE_FUNCTION_SCALE_MINUS_LOCAL_ADD_LOCAL_ALPHA,
+               "unsupported texture alpha combine function");
   GR_CHECK_W(FN_NAME,
-             (rgb_factor & 0x7) < GR_COMBINE_FACTOR_ZERO ||
-             (rgb_factor & 0x7) > GR_COMBINE_FACTOR_LOD_FRACTION ||
-             rgb_factor > GR_COMBINE_FACTOR_ONE_MINUS_LOD_FRACTION,
-             "unsupported texture color combine scale factor");
+               (rgb_factor & 0x7) < GR_COMBINE_FACTOR_ZERO ||
+               (rgb_factor & 0x7) > GR_COMBINE_FACTOR_LOD_FRACTION ||
+               rgb_factor > GR_COMBINE_FACTOR_ONE_MINUS_LOD_FRACTION,
+               "unsupported texture color combine scale factor");
   GR_CHECK_W(FN_NAME,
-             (alpha_factor & 0x7) < GR_COMBINE_FACTOR_ZERO ||
-             (alpha_factor & 0x7) > GR_COMBINE_FACTOR_LOD_FRACTION ||
-             alpha_factor > GR_COMBINE_FACTOR_ONE_MINUS_LOD_FRACTION,
-             "unsupported texture alpha combine scale factor");
+               (alpha_factor & 0x7) < GR_COMBINE_FACTOR_ZERO ||
+               (alpha_factor & 0x7) > GR_COMBINE_FACTOR_LOD_FRACTION ||
+               alpha_factor > GR_COMBINE_FACTOR_ONE_MINUS_LOD_FRACTION,
+               "unsupported texture alpha combine scale factor");
 
-  GR_CHECK_COMPATABILITY(FN_NAME,
-                         (rgb_factor != alpha_factor) &&
-                         (((rgb_factor & 0x07UL) == GR_COMBINE_FACTOR_DETAIL_FACTOR) ||
-                          ((rgb_factor & 0x07UL) == GR_COMBINE_FACTOR_LOD_FRACTION)) &&
-                         (((alpha_factor & 0x07UL) == GR_COMBINE_FACTOR_DETAIL_FACTOR) ||
-                          ((alpha_factor & 0x07UL) == GR_COMBINE_FACTOR_LOD_FRACTION)),
-                         "Incompatible texture combine factors (rgb vs alpha) based on lod");
-  
+#if DEBUG_2PPC
+  GDBG_PRINTF("grTexCombine(tmu=%d,rgbfunc=%x,rgbfact=%x,afunc=%x,afact=%x,ri=%d,ai=%d)\n",
+    tmu,rgb_function,rgb_factor,alpha_function,alpha_factor,rgb_invert,alpha_invert);
+#endif
+    
+#ifdef FX_GLIDE_NAPALM
+  {
+    /*
+    ** turn off combine mode if necessary
+    */
+    FxU32 combineMode = gc->state.tmu_config[tmu].combineMode;
+    FxU32 isCombineExt = (combineMode & SST_CM_USE_COMBINE_MODE);
+    if (isCombineExt) {
+      SstRegs* tmuHw = SST_TMU(hw, tmu);
+      /* It appears that some of the combineMode bits still take effect */
+      /* even if SST_CM_USE_COMBINE_MODE is cleared.  Thus, to make sure */
+      /* that things work right with old style combine modes, we clear   */
+      /* all of the combine mode bits to zero. */
+      combineMode &= ~(
+                       SST_CM_USE_COMBINE_MODE |
+                       SST_CM_TC_OTHERSELECT   |
+                       SST_CM_TC_LOCALSELECT   |
+                       SST_CM_TC_MSELECT_7     |
+                       SST_CM_TC_INVERT_OTHER  |
+                       SST_CM_TC_INVERT_LOCAL  |
+                       SST_CM_TC_INVERT_ADD_LOCAL |
+                       SST_CM_TC_OUTSHIFT      |
+                       SST_CM_TCA_OTHERSELECT  |
+                       SST_CM_TCA_LOCALSELECT  |
+                       SST_CM_TCA_INVERT_OTHER |
+                       SST_CM_TCA_INVERT_LOCAL |
+                       SST_CM_TCA_INVERT_ADD_LOCAL |
+                       SST_CM_TCA_OUTSHIFT |
+                       SST_CM_DISABLE_CHROMA_SUBSTITUTION
+                      );
+      GR_SET_EXPECTED_SIZE(sizeof(FxU32)*1, 1);
+      GR_SET((0x02UL << tmu), SST_TMU(hw, tmu), combineMode, combineMode);
+      gc->state.tmu_config[tmu].combineMode = combineMode;
+    }
+  }
+#endif
+  /* tmuMask tells grColorCombineFunction what to turn off an on if 
+     the ccFunc requires texture mapping */
   texturemode = gc->state.tmu_config[tmu].textureMode;
   texturemode &= ~(SST_TCOMBINE | SST_TACOMBINE);
   tLod = gc->state.tmu_config[tmu].tLOD;
   tLod &= ~(SST_LOD_ODD);
 
-  /* tmuMask tells grColorCombineFunction what to turn off an on if
-   * the ccFunc requires texture mapping 
-   */
+  //gc->state.tcc_requires_constant_color[tmu] = FXFALSE;
+  //gc->state.tac_requires_constant_color[tmu] = FXFALSE;
+
+  //gc->state.combineExtsInUse &= ~(STATE_USING_TCC|STATE_USING_TAC);
+
   tmuMask = GR_TMUMASK_TMU0 << tmu;
   gc->state.tmuMask &= ~tmuMask;
+  //gc->state.tmuColorPassthrough &= ~tmuMask;
+  //gc->state.tmuAlphaPassthrough &= ~tmuMask;
+
+  /* Check for obvious passthrough case */
+  /*if((rgb_function == GR_COMBINE_FUNCTION_SCALE_OTHER) &&
+     (rgb_factor == GR_COMBINE_FACTOR_ONE) &&
+     (alpha_function == GR_COMBINE_FUNCTION_SCALE_OTHER) &&
+     (alpha_factor == GR_COMBINE_FACTOR_ONE)) {
+    gc->state.tmuColorPassthrough |= tmuMask;
+    gc->state.tmuAlphaPassthrough |= tmuMask;
+  }*/
 
   /* setup scale factor bits */
   texturemode |= (rgb_factor & 0x7) << SST_TC_MSELECT_SHIFT;
   if (!(rgb_factor & 0x8)) texturemode |= SST_TC_REVERSE_BLEND;
+
   if (((rgb_factor & 0x7) == GR_COMBINE_FACTOR_LOCAL) ||
        ((rgb_factor & 0x7) == GR_COMBINE_FACTOR_LOCAL_ALPHA))
     gc->state.tmuMask |= tmuMask;
 
   texturemode |= (alpha_factor & 0x7) << SST_TCA_MSELECT_SHIFT;
   if (!(alpha_factor & 0x8)) texturemode |= SST_TCA_REVERSE_BLEND;
+
   if (((alpha_factor & 0x7) == GR_COMBINE_FACTOR_LOCAL) ||
        ((alpha_factor & 0x7) == GR_COMBINE_FACTOR_LOCAL_ALPHA))
     gc->state.tmuMask |= tmuMask;
@@ -395,6 +610,7 @@ GR_ENTRY(grTexCombine, void,
 
   case GR_COMBINE_FUNCTION_LOCAL:
     texturemode |= SST_TC_ZERO_OTHER | SST_TC_ADD_CLOCAL;
+    
     gc->state.tmuMask |= tmuMask;
     localColorP = FXTRUE;
     break;
@@ -505,6 +721,9 @@ GR_ENTRY(grTexCombine, void,
     break;
   }
   
+  //gc->state.tcc_requires_prev_texture[tmu] = !localColorP;
+  //gc->state.tac_requires_prev_texture[tmu] = !localAlphaP;
+  
   /* Hack to enable TWO-PASS Trilinear */
   if (texturemode & SST_TRILINEAR) {
     if ((texturemode & SST_TC_ZERO_OTHER) &&
@@ -513,15 +732,26 @@ GR_ENTRY(grTexCombine, void,
       tLod |= SST_LOD_ODD;
     }
   }
+
+  /* Hack to use single pass trilinear in UMA state */
+  if((texturemode & SST_TRILINEAR) &&
+     (_GlideRoot.environment.enUma == FXTRUE) &&
+     (gc->state.tmu_config[tmu].evenOdd == GR_MIPMAPLEVELMASK_BOTH) &&
+     (tmu == GR_TMU1)) {
+    tLod |= SST_LOD_ODD;
+  }
+  
   tLod |= _gr_evenOdd_xlate_table[gc->state.tmu_config[tmu].evenOdd];
 
   /* Update shadows */
+  GR_SET_EXPECTED_SIZE(sizeof(FxU32)*1, 1);
+  GR_SET((0x02UL << tmu), SST_TMU(hw, tmu), textureMode, texturemode);
   gc->state.tmu_config[tmu].textureMode = texturemode;
-  gc->state.tmu_config[tmu].tLOD = tLod;
+  gc->state.tmu_config[tmu].tLOD        = tLod;
 
 #if 1
   /* If the state of a tmu changes from active then make sure that it
-   * is addressing some valid tiny texture so taht it does not spend
+   * is addressing some valid tiny texture so that it does not spend
    * time thrashing on a large texture access.
    *
    * NB: We don't update the shadow here so the other bits in the
@@ -542,6 +772,10 @@ GR_ENTRY(grTexCombine, void,
         
         GDBG_INFO(gc->myLevel, FN_NAME": Disabling tmu(%ld) : (0x%X : 0x%X)\n", 
                   upstreamTmu, rgb_function, alpha_function);
+
+        if(IS_NAPALM(gc->bInfo->pciInfo.deviceID) && (gc->do2ppc))
+          _grTex2ppc(FXTRUE);
+        
       } else if (gc->tmuLodDisable[upstreamTmu]) {
         SstRegs* tmuHw = SST_TMU(hw, upstreamTmu);
         
@@ -550,7 +784,14 @@ GR_ENTRY(grTexCombine, void,
         GR_CHECK_SIZE();
         
         gc->tmuLodDisable[upstreamTmu] = FXFALSE;
+
+        if(IS_NAPALM(gc->bInfo->pciInfo.deviceID) && (gc->do2ppc))
+          _grTex2ppc(FXFALSE);
+        
       }
+    } else {
+      if(IS_NAPALM(gc->bInfo->pciInfo.deviceID) && (gc->do2ppc))
+          _grTex2ppc(FXFALSE);
     }
     /* If this tmu is inactive then also do the reset for the register
      * write, but not in the shadow so that the remaining bits are
@@ -561,7 +802,7 @@ GR_ENTRY(grTexCombine, void,
     }
   }
 #endif
-
+  
   /* update register */
   {
     SstRegs* tmuHw = SST_TMU(hw, tmu);
@@ -574,6 +815,7 @@ GR_ENTRY(grTexCombine, void,
     REG_GROUP_END();
   }
 
+#if GLIDE_CHECK_TRILINEAR
   /* Make sure that the trilinear blending bits are set in a
    * consistent manner across the tmu's.  This only really matters if
    * we have multiple tmu's, but this state is really setup across
@@ -585,9 +827,16 @@ GR_ENTRY(grTexCombine, void,
    * to determine the current state of trilinearness.
    */
   if (gc->num_tmu > 1) _grTexCheckTriLinear(tmu);
+#endif /* GLIDE_CHECK_TRILINEAR */
 
-  /* update paramIndex */
+#if !GLIDE3
+  /* gc->state.tmuMask may have changed above. Which texture parameters
+   * (ST0/W0) are sent per vertex depends on it, so the parameter index has
+   * to be recomputed here. Without this, a program that calls
+   * grColorCombine()/grAlphaCombine() *before* grTexCombine() (tlib's
+   * console does) draws textured triangles without S/T coordinates. [gtxe] */
   _grUpdateParamIndex();
+#endif
 
   GR_END();
 #undef FN_NAME
@@ -599,12 +848,18 @@ GR_ENTRY(grTexCombine, void,
 GR_DDFUNC(_grTexDetailControl, void, (GrChipID_t tmu, FxU32 detail))
 {
 #define FN_NAME "_grTexDetailControl"
-  GR_BEGIN(FN_NAME,88,4, 1);
+  GR_BEGIN_NOFIFOCHECK(FN_NAME,88);
   GDBG_INFO_MORE(gc->myLevel, "(%d, 0x%X)\n", tmu, detail);
   GR_CHECK_TMU(FN_NAME, tmu);
 
-  GR_SET((0x02UL << tmu), SST_TMU(hw, tmu), tDetail, detail);
   gc->state.tmu_config[tmu].tDetail = detail;
+  
+  if(!gc->do2ppc/*gc->state.mode2ppc*/) {
+    //if(IS_NAPALM(gc->bInfo->pciInfo.deviceID)) _grChipMask( SST_CHIP_MASK_ALL_CHIPS );
+    GR_SET_EXPECTED_SIZE(sizeof(FxU32)*1, 1);
+    GR_SET((0x02UL << tmu), SST_TMU(hw, tmu), tDetail, detail);
+    //if(IS_NAPALM(gc->bInfo->pciInfo.deviceID)) _grChipMask( gc->chipmask );
+  }
 
   GR_END();
 #undef FN_NAME
@@ -620,7 +875,7 @@ GR_ENTRY(grTexFilterMode, void,
 #define FN_NAME "grTexFilterMode"
   FxU32 texMode;
 
-  GR_BEGIN("grTexFilterMode",99,4, 1);
+  GR_BEGIN_NOFIFOCHECK("grTexFilterMode",99);
   GDBG_INFO_MORE(gc->myLevel,"(%d,%d,%d)\n",tmu,minfilter,magfilter);
   GR_CHECK_TMU(FN_NAME, tmu);
 
@@ -629,8 +884,19 @@ GR_ENTRY(grTexFilterMode, void,
   texMode |= (minfilter == GR_TEXTUREFILTER_BILINEAR ? SST_TMINFILTER : 0) |
              (magfilter == GR_TEXTUREFILTER_BILINEAR ? SST_TMAGFILTER : 0);
 
-  GR_SET((0x02UL << tmu), SST_TMU(hw, tmu), textureMode, texMode);
   gc->state.tmu_config[tmu].textureMode = texMode;
+  if(gc->do2ppc/*gc->state.mode2ppc*/) gc->state.tmu_config[1-tmu].textureMode = texMode;
+  
+  /* Update real shadows and update hardware immediately if we can. */
+  if(!gc->do2ppc/*gc->state.mode2ppc*/) {
+    //if(IS_NAPALM(gc->bInfo->pciInfo.deviceID)) _grChipMask( SST_CHIP_MASK_ALL_CHIPS );
+    REG_GROUP_BEGIN((0x02 << tmu), textureMode, 1, 0x1);
+    {
+      REG_GROUP_SET(SST_TMU(hw, tmu), textureMode, texMode);
+    }
+    REG_GROUP_END();
+    //if(IS_NAPALM(gc->bInfo->pciInfo.deviceID)) _grChipMask( gc->chipmask );
+  }
 
   GR_END();
 #undef FN_NAME
@@ -645,18 +911,43 @@ GR_ENTRY(grTexLodBiasValue, void,
 {
 #define FN_NAME "grTexLodBiasValue"
   FxU32 tLod;
-  
-  GR_BEGIN("grTexLodBiasValue",88,4, 1);
+  FxI32 lodBias;
+  //GrChipID_t tmus;
+
+  GR_BEGIN_NOFIFOCHECK("grTexLodBiasValue",88);
   GDBG_INFO_MORE(gc->myLevel,"(%d,%g)\n",tmu,fvalue);
   GR_CHECK_TMU(FN_NAME, tmu);
   
   tLod = gc->state.tmu_config[tmu].tLOD;
   tLod &= ~(SST_LODBIAS);
-  tLod |= _grTexFloatLODToFixedLOD(fvalue) << SST_LODBIAS_SHIFT;
-
-  GR_SET((0x02 << tmu), SST_TMU(hw, tmu), tLOD, tLod);
+  lodBias = _grTexFloatLODToFixedLOD(fvalue);
+  /* Sign extend it. */
+  lodBias = ((lodBias << (32-6)) >> (32-6));
+  lodBias += _GlideRoot.environment.lodBias;
+  if(lodBias > 0x1f) lodBias = 0x1f;
+  else if(lodBias < -0x20) lodBias = -0x20;
+  /* Mask it back off. */
+  lodBias &= 0x3f;
+  tLod |= lodBias << SST_LODBIAS_SHIFT;
+  
   gc->state.tmu_config[tmu].tLOD = tLod;
+  
+  /* Update real shadows and update hardware immediately if we can. */
+  if(!gc->do2ppc/*gc->state.mode2ppc*/) {
+    //if(IS_NAPALM(gc->bInfo->pciInfo.deviceID)) _grChipMask( SST_CHIP_MASK_ALL_CHIPS );
+    REG_GROUP_BEGIN((0x02 << tmu), tLOD, 1, 0x1);
+    {
+      REG_GROUP_SET(SST_TMU(hw, tmu), tLOD, tLod);
+    }
+    REG_GROUP_END();
+    //if(IS_NAPALM(gc->bInfo->pciInfo.deviceID)) _grChipMask( gc->chipmask );
+    if(gc->state.tmu_config[tmu].texSubLodDither)
+      g2LodBiasPerChip(tmu, gc->state.tmu_config[tmu].tLOD);
+  }
 
+  /*tmus = MultitextureAndTrilinear();
+  if(tmus & tmu) g2LodBiasPerChip(tmu);*/
+  
   GR_END();
 #undef FN_NAME
 } /* grTexLodBiasValue */
@@ -691,6 +982,8 @@ GR_ENTRY(grTexMipMapMode, void,
   FxU32
     tLod,
     texMode;
+  FxBool tBig = FXFALSE;
+  //GrChipID_t tmus;
 
   GR_BEGIN_NOFIFOCHECK("grTexMipMapMode",88);
   GDBG_INFO_MORE(gc->myLevel,"(%d,%d,%d)\n",tmu,mmMode,lodBlend);
@@ -701,6 +994,15 @@ GR_ENTRY(grTexMipMapMode, void,
     --------------------------------------------------------------*/
   tLod  = gc->state.tmu_config[tmu].tLOD;
   texMode = gc->state.tmu_config[tmu].textureMode;
+
+  /*--------------------------------------------------------------
+    Do we want big (>256) textures or not?
+    --------------------------------------------------------------*/
+/*#ifdef FX_GLIDE_NAPALM
+  if ((IS_NAPALM(gc->bInfo->pciInfo.deviceID)) && (tLod & SST_TBIG)) {
+    tBig = FXTRUE;
+  }
+#endif*/
 
   /*--------------------------------------------------------------
     Clear LODMIN, LODMAX and LODDITHER
@@ -732,12 +1034,15 @@ GR_ENTRY(grTexMipMapMode, void,
       ----------------------------------------------------------*/
     tLod |= SST_TLOD_MINMAX_INT(gc->state.tmu_config[tmu].largeLod,
                                 gc->state.tmu_config[tmu].smallLod);
+    if(_GlideRoot.environment.texSubLodDither && !lodBlend)
+      gc->state.tmu_config[tmu].texSubLodDither = FXTRUE;
     break;
 
   default:
     GrErrorCallback("grTexMipMapMode:  invalid mode passed", FXFALSE);
     break;
   }
+  
   gc->state.tmu_config[tmu].mmMode = mmMode;
 
   /* Force LOD dithering if the user asked for it.
@@ -772,17 +1077,29 @@ GR_ENTRY(grTexMipMapMode, void,
   /*--------------------------------------------------------------
     Write State To Hardware and Update Glide Shadow State
     --------------------------------------------------------------*/
-  hw = SST_TMU(hw, tmu);
-  REG_GROUP_BEGIN((0x02UL << tmu), textureMode, 2, 0x03);
-  {
-    REG_GROUP_SET(hw, textureMode , texMode);
-    REG_GROUP_SET(hw, tLOD , tLod);
-  }
-  REG_GROUP_END();
-
   gc->state.tmu_config[tmu].tLOD        = tLod;
   gc->state.tmu_config[tmu].textureMode = texMode;
 
+  if(gc->do2ppc/*gc->state.mode2ppc*/) {
+    gc->state.tmu_config[1-tmu].textureMode = texMode;
+    gc->state.tmu_config[1-tmu].tLOD = tLod;
+  }
+
+  /* Update real shadows and update hardware immediately if we can. */
+  if(!gc->do2ppc/*gc->state.mode2ppc*/) {
+    //if(IS_NAPALM(gc->bInfo->pciInfo.deviceID)) _grChipMask( SST_CHIP_MASK_ALL_CHIPS );
+    REG_GROUP_BEGIN((0x02 << tmu), textureMode, 2, 0x3);
+    {
+      REG_GROUP_SET(SST_TMU(hw, tmu), textureMode, gc->state.tmu_config[tmu].textureMode);
+      REG_GROUP_SET(SST_TMU(hw, tmu), tLOD, gc->state.tmu_config[tmu].tLOD);
+    }
+    REG_GROUP_END();
+    //if(IS_NAPALM(gc->bInfo->pciInfo.deviceID)) _grChipMask( gc->chipmask );
+    if(gc->state.tmu_config[tmu].texSubLodDither)
+      g2LodBiasPerChip(tmu, gc->state.tmu_config[tmu].tLOD);
+  }
+
+#if GLIDE_CHECK_TRILINEAR
   /* Make sure that the trilinear blending bits are set in a
    * consistent manner across the tmu's.  This only really matters if
    * we have multiple tmu's, but this state is really setup across
@@ -794,6 +1111,10 @@ GR_ENTRY(grTexMipMapMode, void,
    * to determine the current state of trilinearness.
    */
   if (gc->num_tmu > 1) _grTexCheckTriLinear(tmu);
+#endif /* GLIDE_CHECK_TRILINEAR */
+
+  /*tmus = MultitextureAndTrilinear();
+  if(tmus & tmu) g2LodBiasPerChip(tmu);*/
 
   GR_END();
 #undef FN_NAME
@@ -894,8 +1215,12 @@ GR_ENTRY(grTexNCCTable, void,
   else 
     texMode &= ~(SST_TNCCSELECT);
 
-  GR_SET((0x02UL << tmu), SST_TMU(hw, tmu), textureMode, texMode);
-  gc->state.tmu_config[tmu].textureMode = texMode;
+  if(!gc->do2ppc/*gc->state.mode2ppc*/) {
+    //if(IS_NAPALM(gc->bInfo->pciInfo.deviceID)) _grChipMask( SST_CHIP_MASK_ALL_CHIPS );
+    GR_SET((0x02UL << tmu), SST_TMU(hw, tmu), textureMode, texMode);
+    gc->state.tmu_config[tmu].textureMode = texMode;
+    //if(IS_NAPALM(gc->bInfo->pciInfo.deviceID)) _grChipMask( gc->chipmask );
+  }
 
   GR_END();
 #undef FN_NAME
@@ -930,75 +1255,240 @@ GR_ENTRY(grTexSource, void,
 {
 #define FN_NAME "grTexSource"
   FxU32 baseAddress, texMode, tLod;
+  FxBool tBig = FXFALSE, doNOP = FXFALSE;
+  //GrChipID_t tmus;
 
-  GR_BEGIN_NOFIFOCHECK("grTexSource",88);
-  GDBG_INFO_MORE(gc->myLevel,"(%d,0x%x,%d,0x%x)\n",tmu,startAddress,evenOdd,info);
+  GR_BEGIN_NOFIFOCHECK("grTexSource", 88);
+  GDBG_INFO_MORE(gc->myLevel, 
+                 "(%d, 0x%X, 0x%X, [%d:%d %d %d 0x%X])\n",
+                 tmu, startAddress, evenOdd, 
+                 info->smallLod, info->largeLod,
+                 info->aspectRatio,
+                 info->format,
+                 info->data);
 
   GR_CHECK_TMU(FN_NAME, tmu);
   GR_CHECK_COMPATABILITY(FN_NAME, 
                          startAddress >= gc->tmu_state[tmu].total_mem, 
                          "invalid startAddress");
+
   GR_CHECK_COMPATABILITY(FN_NAME,
-                         (startAddress + grTexTextureMemRequired(evenOdd, info) >= 
-                          gc->tmu_state[tmu].total_mem),
+                         /*(gc->windowed ? FXFALSE :*/
+                          (startAddress +
+                           grTexTextureMemRequired(evenOdd, info)
+                           >= gc->tmu_state[tmu].total_mem)/*)*/,
                          "insufficient texture ram at startAddress");
   GR_CHECK_F(FN_NAME, evenOdd > 0x3 || evenOdd == 0, "evenOdd mask invalid");
-  GR_CHECK_F(FN_NAME, !info, "invalid info pointer");
-  GR_ASSERT((startAddress & SST_TEXTURE_ALIGN_MASK) == 0x00UL);
-  
+
+#ifdef FX_GLIDE_NAPALM
+
+  /*--------------------------------------------------------------
+    Do we want big (>256) textures or not?
+    --------------------------------------------------------------*/
+  /*if ((IS_NAPALM(gc->bInfo->pciInfo.deviceID))
+      && (info->largeLod > GR_LOD_256)) {
+    tBig = FXTRUE;
+  }*/
+#endif
+
   /*-------------------------------------------------------------
     Update Texture Unit State
     -------------------------------------------------------------*/
-  gc->state.tmu_config[tmu].smallLod = info->smallLod;
-  gc->state.tmu_config[tmu].largeLod = info->largeLod;
-  gc->state.tmu_config[tmu].evenOdd  = evenOdd; 
+  gc->state.tmu_config[tmu].smallLod = info->smallLod;//_g2LodXlat(info->smallLod, tBig);
+  gc->state.tmu_config[tmu].largeLod = info->largeLod;//_g2LodXlat(info->largeLod, tBig);
+  gc->state.tmu_config[tmu].evenOdd  = evenOdd;
   
-  /*-------------------------------------------------------------
-    Calculate Base Address
-    -------------------------------------------------------------*/
-  baseAddress = _grTexCalcBaseAddress(startAddress,
-                                      info->largeLod,
-                                      info->aspectRatio,
-                                      info->format,
-                                      evenOdd);
-  baseAddress += gc->tramOffset[tmu];
-  baseAddress &= SST_TEXTURE_ADDRESS;
+  /* Calculate Base Address
+   * texBaseAddr gets the address of the largest mipmap level that the
+   * hw is capable of handling (256 in the current sst1 core
+   * derivatives) even if some of the larger levels don't exist.  Now,
+   * we'll basically calculate the offset (from the beginning) of the
+   * largest mipmap level, and subtract that from start_address to
+   * calculate the baseAdress.
+   *
+   * Capiche?  
+   */
+  //{
+    /*const struct GrTmuMemInfo*
+      memInfo = gc->tmuMemInfo + tmu;
+
+    if (memInfo->texTiled) {
+      const FxI32 
+        baseAddressAdj = _grTexCalcBaseAddressTiled(tmu, startAddress,
+                                                    info->aspectRatio,
+                                                    info->largeLod, 
+                                                    info->format,                                                     
+                                                    evenOdd);
+      baseAddress = memInfo->tramOffset + baseAddressAdj;
+      baseAddress = SST_TEXTURE_MUNGE_ADDRESS(baseAddress);
+
+      baseAddress |= SST_TEXTURE_IS_TILED;
+      baseAddress |= (memInfo->texStrideTiles << SST_TEXTURE_TILESTRIDE_SHIFT);
+      
+      GR_CHECK_F(FN_NAME, (gc->windowed && (startAddress != 0)),
+                 "Surface extension only supports startAddress 0\n");
+    }  else {*/
+      baseAddress = (FxI32)_grTexCalcBaseAddress(startAddress,
+                                                 info->largeLod,
+                                                 info->aspectRatio,
+                                                 info->format,
+                                                 evenOdd);
+      baseAddress += gc->tramOffset[tmu];
+      baseAddress &= SST_TEXTURE_ADDRESS;
+    /*}*/
+  //}
   
   /*-------------------------------------------------------------
     Update Texture Mode
     -------------------------------------------------------------*/
+#if 0
+  {
+    GrTextureFormat_t format = info->format;
+    FxU32 oldTexMode;
+    oldTexMode = texMode = gc->state.tmu_config[tmu].textureMode;
+    texMode &= ~SST_TFORMAT;
+
+#ifdef FX_GLIDE_NAPALM
+    texMode &= ~SST_COMPRESSED_TEXTURES;
+#endif
+
+#if 0    
+    if ((format == GR_TEXFMT_P_8) ||
+        (format == GR_TEXFMT_YIQ_422) ||
+        (format == GR_TEXFMT_AYIQ_8422) ||
+        (format == GR_TEXFMT_AP_88)) {
+      gc->state.palletizedTexture[tmu] = FXTRUE;
+    } else {
+      gc->state.palletizedTexture[tmu] = FXFALSE;
+    }      
+#endif
+    
+    /* Adjust texture format to match the current texture table type */
+#ifdef FX_GLIDE_NAPALM
+    /* Glide uses a different value than the HW's textureMode reg */
+    switch(format) {
+    case GR_TEXFMT_P_8:
+      format = ((gc->state.tex_table == GR_TEXTABLE_PALETTE_6666_EXT)
+                ? GR_TEXFMT_P_8_RGBA
+                : GR_TEXFMT_P_8);
+      break;
+    case GR_TEXFMT_ARGB_8888:
+      format = (SST_ARGB8888 >> SST_TFORMAT_SHIFT);
+      break;
+    case GR_TEXFMT_ARGB_CMP_FXT1:
+      format = (SST_3DFX_COMPRESSED >> SST_TFORMAT_SHIFT);
+      texMode |= SST_COMPRESSED_TEXTURES;
+      break;
+    case GR_TEXFMT_ARGB_CMP_DXT1:
+      format = (SST_DXT1 >> SST_TFORMAT_SHIFT);
+      texMode |= SST_COMPRESSED_TEXTURES;
+      break;
+    case GR_TEXFMT_ARGB_CMP_DXT2:
+      format = (SST_DXT2 >> SST_TFORMAT_SHIFT);
+      texMode |= SST_COMPRESSED_TEXTURES;
+      break;
+    case GR_TEXFMT_ARGB_CMP_DXT3:
+      format = (SST_DXT3 >> SST_TFORMAT_SHIFT);
+      texMode |= SST_COMPRESSED_TEXTURES;
+      break;
+    case GR_TEXFMT_ARGB_CMP_DXT4:
+      format = (SST_DXT4 >> SST_TFORMAT_SHIFT);
+      texMode |= SST_COMPRESSED_TEXTURES;
+      break;
+    case GR_TEXFMT_ARGB_CMP_DXT5:
+      format = (SST_DXT5 >> SST_TFORMAT_SHIFT);
+      texMode |= SST_COMPRESSED_TEXTURES;
+      break;
+    }
+#else
+    if (format == GR_TEXFMT_P_8) {
+      format = ((gc->state.tex_table == GR_TEXTABLE_PALETTE_6666_EXT)
+                ? GR_TEXFMT_P_8_RGBA
+                : GR_TEXFMT_P_8);
+    }
+#endif
+
+    /* There seems to be a minor hardware bug when switching from a
+     * non-compressed texture to a compressed one.  We have to idle
+     * the TMUs when this transition happens. */
+    if((texMode ^ oldTexMode) & SST_COMPRESSED_TEXTURES & texMode) {
+      doNOP = FXTRUE;
+    }
+
+    texMode |= (SST_TPERSP_ST | 
+                SST_TCLAMPW |
+                (format << SST_TFORMAT_SHIFT));
+  }
+#endif
   texMode = gc->state.tmu_config[tmu].textureMode;
   texMode &= ~SST_TFORMAT;
   texMode |= (info->format << SST_TFORMAT_SHIFT) | SST_TPERSP_ST | SST_TCLAMPW;
-  
   /*-------------------------------------------------------------
-    Compute TLOD (keep LODBIAS in tact)
+    Compute TLOD (keep LODBIAS intact)
     -------------------------------------------------------------*/
-  tLod = gc->state.tmu_config[tmu].tLOD;
-  tLod &= ~(SST_LODMIN | SST_LODMAX | SST_LOD_ASPECT |
-            SST_LOD_TSPLIT | SST_LOD_ODD | SST_LOD_S_IS_WIDER);
-  tLod |= SST_TLOD_MINMAX_INT(info->largeLod,
-                              gc->state.tmu_config[tmu].mmMode==GR_MIPMAP_DISABLE 
-                              ? info->largeLod 
-                              : info->smallLod);
-  tLod |= _gr_evenOdd_xlate_table[evenOdd];
-  tLod |= _gr_aspect_xlate_table[info->aspectRatio];
-
-  /* Write relevant registers out to hardware */
-  hw = SST_TMU(hw, tmu);
-  REG_GROUP_BEGIN((0x02UL << tmu), textureMode, 3, 0x0B);
   {
-    REG_GROUP_SET(hw, textureMode , texMode);
-    REG_GROUP_SET(hw, tLOD , tLod);
-    REG_GROUP_SET(hw, texBaseAddr , baseAddress);
-  }
-  REG_GROUP_END();  
-  
-  /* update shadows */
-  gc->state.tmu_config[tmu].texBaseAddr = baseAddress; 
-  gc->state.tmu_config[tmu].textureMode = texMode; 
-  gc->state.tmu_config[tmu].tLOD        = tLod; 
+    const FxU32 
+      smallLOD    = info->smallLod,//_g2LodXlat(info->smallLod, tBig),
+      largeLOD    = info->largeLod,//_g2LodXlat(info->largeLod, tBig),
+      aspectRatio = info->aspectRatio;
+    
+    tLod = gc->state.tmu_config[tmu].tLOD;
+    tLod &= ~(SST_LODMIN | SST_LODMAX | SST_LOD_ASPECT |
+      SST_LOD_TSPLIT | SST_LOD_ODD | SST_LOD_S_IS_WIDER);
 
+/*#ifdef FX_GLIDE_NAPALM
+    if (tBig) {
+      tLod |= SST_TBIG;
+    } else {
+      tLod &= ~SST_TBIG;
+    }
+#endif*/
+
+    if (gc->state.tmu_config[tmu].mmMode == GR_MIPMAP_DISABLE )
+      tLod |= SST_TLOD_MINMAX_INT(largeLOD, largeLOD);
+    else
+      tLod |= SST_TLOD_MINMAX_INT(largeLOD, smallLOD);
+
+    tLod |= _gr_evenOdd_xlate_table[evenOdd];
+    tLod |= _gr_aspect_xlate_table[aspectRatio];
+  }
+
+  /* update shadows */
+  gc->state.tmu_config[tmu].textureMode = texMode;
+  gc->state.tmu_config[tmu].tLOD = tLod;
+  gc->state.tmu_config[tmu].texBaseAddr = baseAddress;
+  /* If in 2PPC, then update both "real" TMU register shadows. */
+  if(gc->do2ppc/*gc->state.mode2ppc*/) {
+    gc->state.tmu_config[1-tmu].textureMode = texMode;
+    gc->state.tmu_config[1-tmu].tLOD = tLod;
+    gc->state.tmu_config[1-tmu].texBaseAddr = baseAddress;
+  }    
+
+  /* Update real shadows and update hardware immediately if we can. */
+  /*if(doNOP) {
+      GR_SET_EXPECTED_SIZE(sizeof(FxU32)*1, 1);
+      GR_SET(eChipTMU0 | eChipTMU1, hw, nopCMD,  0);
+      GR_CHECK_SIZE();
+    }    */
+  if(!gc->do2ppc/*gc->state.mode2ppc*/) {
+    //if(IS_NAPALM(gc->bInfo->pciInfo.deviceID)) _grChipMask( SST_CHIP_MASK_ALL_CHIPS );
+    REG_GROUP_BEGIN((0x02UL << tmu), textureMode, 3, 0x0B);
+    {
+      REG_GROUP_SET(SST_TMU(hw, tmu), textureMode, texMode);
+      REG_GROUP_SET(SST_TMU(hw, tmu), tLOD, tLod);
+      REG_GROUP_SET(SST_TMU(hw, tmu), texBaseAddr, baseAddress);
+    }
+    REG_GROUP_END();
+    //if(IS_NAPALM(gc->bInfo->pciInfo.deviceID)) _grChipMask( gc->chipmask );
+    if(gc->state.tmu_config[tmu].texSubLodDither)
+      g2LodBiasPerChip(tmu, gc->state.tmu_config[tmu].tLOD);
+  }
+
+  /* Synch flush data w/ new state */
+  //gc->tmuMemInfo[tmu].postPacket[1] = ~baseAddress;
+  //gc->tmuMemInfo[tmu].postPacket[5] = baseAddress;
+
+#if GLIDE_CHECK_TRILINEAR
   /* Make sure that the trilinear blending bits are set in a
    * consistent manner across the tmu's.  This only really matters if
    * we have multiple tmu's, but this state is really setup across
@@ -1010,7 +1500,46 @@ GR_ENTRY(grTexSource, void,
    * to determine the current state of trilinearness.
    */
   if (gc->num_tmu > 1) _grTexCheckTriLinear(tmu);
-  
+#endif /* GLIDE_CHECK_TRILINEAR */
+
+  /*
+  ** Update s and t scale for clip coordinates
+  */
+  /*switch (info->aspectRatio) {
+  case GR_ASPECT_8x1:
+    gc->state.tmu_config[tmu].s_scale = 256.f;
+    gc->state.tmu_config[tmu].t_scale = 32.f;
+    break;
+  case GR_ASPECT_4x1:
+    gc->state.tmu_config[tmu].s_scale = 256.f;
+    gc->state.tmu_config[tmu].t_scale = 64.f;
+    break;
+  case GR_ASPECT_2x1:
+    gc->state.tmu_config[tmu].s_scale = 256.f;
+    gc->state.tmu_config[tmu].t_scale = 128.f;
+    break;
+  case GR_ASPECT_1x1:
+    gc->state.tmu_config[tmu].s_scale = 256.f;
+    gc->state.tmu_config[tmu].t_scale = 256.f;
+    break;
+  case GR_ASPECT_1x2:
+    gc->state.tmu_config[tmu].s_scale = 128.f;
+    gc->state.tmu_config[tmu].t_scale = 256.f;
+    break;
+  case GR_ASPECT_1x4:
+    gc->state.tmu_config[tmu].s_scale = 64.f;
+    gc->state.tmu_config[tmu].t_scale = 256.f;
+    break;
+  case GR_ASPECT_1x8:
+    gc->state.tmu_config[tmu].s_scale = 32.f;
+    gc->state.tmu_config[tmu].t_scale = 256.f;
+    break;
+  }*/
+
+
+  /*tmus = MultitextureAndTrilinear();
+  if(tmus & tmu) g2LodBiasPerChip(tmu);*/
+
   GR_END();
 #undef FN_NAME
 } /* grTexSource */
@@ -1035,8 +1564,9 @@ GR_ENTRY(grTexMultibase, void,
 {
 #define FN_NAME "grTexMultibase"
   FxU32 tLod;
+  //GrChipID_t tmus;
     
-  GR_BEGIN("grTexMultibase",88,4,1);
+  GR_BEGIN_NOFIFOCHECK("grTexMultibase",88);
   GDBG_INFO_MORE(gc->myLevel,"(%d,%d)\n",tmu,enable);
   GR_CHECK_TMU(FN_NAME,tmu);
   
@@ -1048,8 +1578,24 @@ GR_ENTRY(grTexMultibase, void,
   /*--------------------------------------------------------------
     Write State To Hardware and Update Glide Shadow State
     --------------------------------------------------------------*/
-  GR_SET((0x02UL << tmu), SST_TMU(hw, tmu), tLOD, tLod);
   gc->state.tmu_config[tmu].tLOD = tLod;
+
+  /* Update real shadows and update hardware immediately if we can. */
+  if(!gc->do2ppc/*gc->state.mode2ppc*/) {
+    //if(IS_NAPALM(gc->bInfo->pciInfo.deviceID)) _grChipMask( SST_CHIP_MASK_ALL_CHIPS );
+    REG_GROUP_BEGIN((0x02 << tmu), tLOD, 1, 0x1);
+    {
+      REG_GROUP_SET(SST_TMU(hw, tmu), tLOD, gc->state.tmu_config[tmu].tLOD);
+    }
+    REG_GROUP_END();
+    //if(IS_NAPALM(gc->bInfo->pciInfo.deviceID)) _grChipMask( gc->chipmask );
+    if(gc->state.tmu_config[tmu].texSubLodDither)
+      g2LodBiasPerChip(tmu, gc->state.tmu_config[tmu].tLOD);
+  }
+
+
+  /*tmus = MultitextureAndTrilinear();
+  if(tmus & tmu)  g2LodBiasPerChip(tmu);*/
 
   GR_END();
 #undef FN_NAME
@@ -1066,6 +1612,10 @@ GR_ENTRY(grTexMultibase, void,
     tmu    - which tmu
     range  - range of lods that are based at this starting address
              One of:
+             GR_TEXBASE_2048     \  These are not valid
+             GR_TEXBASE_1024      \ for Banshee or     
+             GR_TEXBASE_512       / Voodoo3. They are  
+             GR_TEXBASE_256_TO_1 /  valid for Napalm.  
              GR_TEXBASE_256
              GR_TEXBASE_128
              GR_TEXBASE_64
@@ -1079,54 +1629,72 @@ GR_ENTRY(grTexMultibase, void,
   -------------------------------------------------------------------*/
 
 GR_ENTRY(grTexMultibaseAddress, void, 
-         (GrChipID_t tmu, GrTexBaseRange_t range, FxU32 startAddress, FxU32 evenOdd, GrTexInfo *info))
+         (GrChipID_t tmu, GrTexBaseRange_t range, FxU32 startAddress,
+          FxU32 evenOdd, GrTexInfo *info))
 {
 #define FN_NAME "grTexMultibaseAddress"
+  GrTexBaseRange_t
+    maxPossibleLodRange = GR_TEXBASE_256; /* But see below for Napalm */
 
-  GR_BEGIN("grTexMultibaseAddress", 88, sizeof(FxU32), 1);
+  GR_BEGIN_NOFIFOCHECK("grTexMultibaseAddress", 88);
   GDBG_INFO_MORE(gc->myLevel,"(%d, 0x%X, 0x%X)\n", tmu, range, startAddress);
 
   GR_CHECK_TMU(FN_NAME, tmu);
-  GR_CHECK_F(FN_NAME, range > GR_TEXBASE_32_TO_1, "invalid range");
-  GR_CHECK_F(FN_NAME, startAddress >= gc->tmu_state[tmu].total_mem, "invalid startAddress");
+  if (IS_NAPALM(gc->bInfo->pciInfo.deviceID)) {
+    maxPossibleLodRange = GR_TEXBASE_2048;
+  }
+  GR_CHECK_F(FN_NAME, range > maxPossibleLodRange, "invalid range");
+  GR_CHECK_F(FN_NAME, startAddress >= gc->tmu_state[tmu].total_mem,
+             "invalid startAddress");
   GR_CHECK_F(FN_NAME, evenOdd > 0x3, "evenOdd mask invalid");
-  GR_CHECK_F(FN_NAME, info == NULL, "invalid info pointer");  
+  GR_CHECK_F(FN_NAME, info == NULL, "invalid info pointer");
 
   /* Write relevant registers out to hardware and shadows */
   {
     GrLOD_t
-      largeLevelLod = 0;
+      largeLevelLod;
     FxU32
-      baseAddrRegIndex = 0,
-      *addrRegShadow = 0;
+      baseAddrRegIndex,
+      *addrRegShadow,
+      *addrRegShadowHW, *addrRegShadowHWAlt;
 
     switch (range) {
     case GR_TEXBASE_256:
       largeLevelLod = GR_LOD_256;
       baseAddrRegIndex = (offsetof(SstRegs, texBaseAddr) >> 2UL);
       addrRegShadow = &gc->state.tmu_config[tmu].texBaseAddr;
+      addrRegShadowHW = &gc->state.tmu_config[tmu].texBaseAddr;
+      addrRegShadowHWAlt = &gc->state.tmu_config[1-tmu].texBaseAddr;
       break;
       
     case GR_TEXBASE_128:
       largeLevelLod = GR_LOD_128;
       baseAddrRegIndex = (offsetof(SstRegs, texBaseAddr1) >> 2UL);
       addrRegShadow = &gc->state.tmu_config[tmu].texBaseAddr_1;
+      addrRegShadowHW = &gc->state.tmu_config[tmu].texBaseAddr_1;
+      addrRegShadowHWAlt = &gc->state.tmu_config[1-tmu].texBaseAddr_1;
       break;
       
     case GR_TEXBASE_64:
       largeLevelLod = GR_LOD_64;
       baseAddrRegIndex = (offsetof(SstRegs, texBaseAddr2) >> 2UL);
       addrRegShadow = &gc->state.tmu_config[tmu].texBaseAddr_2;
+      addrRegShadowHW = &gc->state.tmu_config[tmu].texBaseAddr_2;
+      addrRegShadowHWAlt = &gc->state.tmu_config[1-tmu].texBaseAddr_2;
       break;
       
     case GR_TEXBASE_32_TO_1:
       largeLevelLod = GR_LOD_32;
       baseAddrRegIndex = (offsetof(SstRegs, texBaseAddr38) >> 2UL);
       addrRegShadow = &gc->state.tmu_config[tmu].texBaseAddr_3_8;
+      addrRegShadowHW = &gc->state.tmu_config[tmu].texBaseAddr_3_8;
+      addrRegShadowHWAlt = &gc->state.tmu_config[1-tmu].texBaseAddr_3_8;
       break;
     }
     
     {
+      //const struct GrTmuMemInfo*
+      //  memInfo = gc->tmuMemInfo + tmu;
       const FifoChipField 
         tmuChip = (FifoChipField)(0x02UL << tmu);
       const FxU32
@@ -1137,10 +1705,22 @@ GR_ENTRY(grTexMultibaseAddress, void,
                                              info->format,
                                              evenOdd)) & SST_TEXTURE_ADDRESS;
       
-      hw = SST_TMU(hw,tmu);
-      
-      GR_SET_INDEX(tmuChip, hw, baseAddrRegIndex, baseAddress);
       *addrRegShadow = baseAddress;
+      
+      /* Update real shadows and update hardware immediately if we can. */
+      if(!gc->do2ppc/*gc->state.mode2ppc*/) {
+        //if(IS_NAPALM(gc->bInfo->pciInfo.deviceID)) _grChipMask( SST_CHIP_MASK_ALL_CHIPS );
+        GR_SET_EXPECTED_SIZE(sizeof(FxU32), 1);
+        GR_SET_INDEX(tmuChip, SST_TMU(hw, tmu), baseAddrRegIndex, baseAddress);
+        GR_CHECK_SIZE();
+        //if(IS_NAPALM(gc->bInfo->pciInfo.deviceID)) _grChipMask( gc->chipmask );
+      }
+      
+      /* Synch flush data w/ new state */
+      /*if (addrRegShadow == &gc->state.tmu_config[tmu].texBaseAddr) {
+        gc->tmuMemInfo[tmu].postPacket[1] = ~baseAddress;
+        gc->tmuMemInfo[tmu].postPacket[5] = baseAddress;
+      }*/
     }
   }
   
@@ -1193,19 +1773,257 @@ void
 _grTexForceLod(GrChipID_t tmu, int value)
 {
 #define FN_NAME "_grTexForceLod"
-  FxU32 tLod;
-  GR_BEGIN_NOFIFOCHECK( "_grTexForceLod", 88 );
-  GDBG_INFO_MORE(gc->myLevel, "(0x%x)\n", tmu);
-  GDBG_INFO_MORE(gc->myLevel, "(0x%x)\n", value);
+  GR_DCL_GC;
+  GR_DCL_HW;
+  FxU32 tLod = gc->state.tmu_config[tmu].tLOD;
+  FxBool tBig = FXFALSE;
 
-  tLod = gc->state.tmu_config[tmu].tLOD;
+/*#ifdef FX_GLIDE_NAPALM
+  if ((IS_NAPALM(gc->bInfo->pciInfo.deviceID)) && (tLod & SST_TBIG)) {
+    tBig = FXTRUE;
+  }
+#endif*/
+  
+  //value = _g2LodXlat(value, tBig);
 
   tLod &= ~(SST_LODMIN | SST_LODMAX);
   tLod |= SST_TLOD_MINMAX_INT(value,value);
-
-  GR_SET_EXPECTED_SIZE(sizeof(FxU32), 1);
-  GR_SET((0x02UL << tmu), SST_TMU(hw, tmu), tLOD, tLod);
-  GR_CHECK_SIZE();
   gc->state.tmu_config[tmu].tLOD = tLod;
+
+  if(!gc->do2ppc/*gc->state.mode2ppc*/) {
+    //if(IS_NAPALM(gc->bInfo->pciInfo.deviceID)) _grChipMask( SST_CHIP_MASK_ALL_CHIPS );
+    GR_SET_EXPECTED_SIZE(sizeof(FxU32), 1);
+    GR_SET((0x02UL << tmu), SST_TMU(hw, tmu), tLOD, tLod);
+    GR_CHECK_SIZE();
+    //if(IS_NAPALM(gc->bInfo->pciInfo.deviceID)) _grChipMask( gc->chipmask );
+  }
+  
 #undef FN_NAME
 } /* _grTexForceLod */
+
+#if 0 /* KoolSmoky - removed */
+/*-------------------------------------------------------------------
+  Function: _g2LodXlat
+  Date: 1-Jul-99
+  Implementor(s): LEW
+  Description:
+  Translate LOD value between software's sense to hardware's sense.
+
+  Arguments:
+  someLod: A GrLOD_t index to be translated (subtracted from
+    GR_LOD_LOG2_2048 if we're using big textures, or from
+    GR_LOD_LOG2_256 if we're not.)
+  tBig: Boolean telling us whether big textures are to be used.  Use
+    the SST_TBIG bit from the tLOD register for this.
+  
+  NB: SST_TBIG didn't exist before Napalm, so if we are on Banshee or
+  Voodoo3 then we know for sure that tBig is false.
+    
+  Return:
+  The translated LOD index.
+  -------------------------------------------------------------------*/
+GrLOD_t
+_g2LodXlat(const GrLOD_t someLOD, const FxBool tBig)
+{
+#define FN_NAME "_g2LodXlat"
+  if (tBig) {
+    return someLOD - GR_LOD_2048;
+  } else {
+    return someLOD;
+  }
+#undef FN_NAME
+} /* _g2LodXlat */
+#endif
+
+/*-------------------------------------------------------------------
+  Function: 		_g2LodBiasPerChip
+
+  Date: 			14-Nov-2000
+
+  Implementor: 		Jonny Cochrane
+
+  Description: 		Sub sample LOD Dithering. Called if TMU is in
+                        texSubLodDither state.
+
+                        2chip x2fsaa - no sli, 1 sample per chip
+                        2chip x4fsaa - no sli, 2 samples per chip
+                        4chip x2fsaa - 2 way sli, 1 sample per sli unit
+                        4chip x4fsaa - no sli, 1 sample per chip
+                        4chip x8fsaa - no sli, 2 samples per chip
+
+  Arguments:		tmu: TMU to set. tLod: tLOD to modify.
+
+  Return:		None
+  -------------------------------------------------------------------*/
+void FX_CSTYLE g2LodBiasPerChip(GrChipID_t tmu, FxU32 tLod)
+{
+#define FN_NAME "g2LodBiasPerChip"
+  FxU32 newtLod ;
+  FxI32 oldLodBias, newLodBias;
+  unsigned int i;
+  unsigned int idx;
+
+  static FxI32 chipLodBias[2][2][4] =
+    /* 4.2 format for tLod register
+     * 2chip x2fsaa - no sli, 1 sample per chip
+     * 2chip x4fsaa - no sli, 2 samples per chip
+     * 4chip x2fsaa - 2 way sli, 1 sample per sli unit
+     * 0.00, 0.50, 0.00, 0.50 - the last 2 are used only when 4chip
+     * {0x00, 0x02, 0x00, 0x02},
+     * 4chip x4fsaa - no sli, 1 sample per chip
+     * 4chip x8fsaa - no sli, 2 samples per chip
+     * 0.00, 0.25, 0.50, 0.75 - 4 chip
+     * {0x00, 0x01, 0x02, 0x03}
+     * if mipmap dithering is enabled
+     * we will use different tLod registers.
+     */
+  {
+    {
+      {0x00<<SST_LODBIAS_SHIFT, 0x02<<SST_LODBIAS_SHIFT, 0x00<<SST_LODBIAS_SHIFT, 0x02<<SST_LODBIAS_SHIFT},
+      {0x00<<SST_LODBIAS_SHIFT, 0x01<<SST_LODBIAS_SHIFT, 0x02<<SST_LODBIAS_SHIFT, 0x03<<SST_LODBIAS_SHIFT}
+    },
+    {
+      {-0x01<<SST_LODBIAS_SHIFT, 0x02<<SST_LODBIAS_SHIFT, -0x01<<SST_LODBIAS_SHIFT, 0x02<<SST_LODBIAS_SHIFT},
+      {-0x01<<SST_LODBIAS_SHIFT, 0x00<<SST_LODBIAS_SHIFT,  0x01<<SST_LODBIAS_SHIFT, 0x02<<SST_LODBIAS_SHIFT}
+    }
+  };
+  
+  GR_BEGIN_NOFIFOCHECK("g2LodBiasPerChip", 88);
+
+  if( /*(_GlideRoot.environment.texSubLodDither != 1) ||*//* we won't get here if 0 */
+      (gc->sliCount == gc->chipCount) /*||
+      (gc->windowed)*/ )
+    return;
+  
+  /* sign extend it. */
+  oldLodBias = (((tLod & SST_LODBIAS) << (32-6-SST_LODBIAS_SHIFT)) >> (32-6-SST_LODBIAS_SHIFT));
+
+  /* unmask lodbias */
+  tLod &= ~(SST_LODBIAS);
+
+  idx = ((gc->chipCount - gc->sliCount) > 2);
+
+  for (i = 0; i < gc->chipCount; i++)
+  {
+    /* don't need to modify lodbias if 0 */
+    if(chipLodBias[_GlideRoot.environment.texLodDither][idx][i] != 0) {
+      newLodBias = oldLodBias + chipLodBias[_GlideRoot.environment.texLodDither][idx][i];
+      
+      if(newLodBias > (0x1f<<SST_LODBIAS_SHIFT)) newLodBias = (0x1f<<SST_LODBIAS_SHIFT);
+      else if(newLodBias < (-0x20<<SST_LODBIAS_SHIFT)) newLodBias = (-0x20<<SST_LODBIAS_SHIFT);
+      newLodBias &= SST_LODBIAS;
+      newtLod = tLod | newLodBias;
+      
+      {
+        SstRegs* tmuHw = SST_TMU(hw, tmu);
+        _grChipMask( 0x01 << i );
+        REG_GROUP_BEGIN((0x02 << tmu), tLOD, 1, 0x1);
+        {
+          REG_GROUP_SET(tmuHw, tLOD, tLod);
+        }
+        REG_GROUP_END();
+      }
+    }
+  }
+  
+  /* Restore chip mask */
+  _grChipMask( gc->chipmask );
+
+  GR_END();
+#undef FN_NAME
+}
+
+#if 0 /* KoolSmoky - removed */
+/*-------------------------------------------------------------------
+  Function: 		MultitextureAndTrilinear
+
+  Date:                 4-Nov-2000
+
+  Implementor: 		Jonny Cochrane
+
+  Description: 		Determines if we are multitexturing and NOT
+                        trilinear filtering. so that we can do sub
+                        sample lod dithering which gives an almost
+                        trilinear result.
+                        mipmap dithering (lod dithering) is passed
+                        through, see g2LodBiasPerChip
+  					
+  Arguments:		None  
+
+  Return:               tmuMask of the TMUs that can do it
+  -------------------------------------------------------------------*/
+GrChipID_t FX_CSTYLE MultitextureAndTrilinear(void)
+{
+
+#define FN_NAME "MultitextureAndTrilinear"
+  
+  GR_DCL_GC;
+
+  GrChipID_t retval = FXBIT(0x4);
+
+   /* KoolSmoky - we can only do this if we are running in;
+    *   2chip x2fsaa - no sli, 1 sample per chip
+    *   2chip x4fsaa - no sli, 2 samples per chip
+    *   4chip x2fsaa - 2 way sli, 1 sample per sli unit
+    *   4chip x4fsaa - no sli, 1 sample per chip
+    *   4chip x8fsaa - no sli, 2 samples per chip
+    *   ...and with FX_GLIDE_LOD_SUBSAMPLE_DITHER=1
+    */
+  
+  if( (_GlideRoot.environment.texSubLodDither != 1) ||
+      (gc->sliCount == gc->chipCount) /*||
+      (gc->windowed) ||
+      ((gc->state.tmuMask & GR_TMUMASK_TMU0) == 0) ||
+      ((gc->state.tmuMask & GR_TMUMASK_TMU1) == 0)*/ )
+    return retval;
+
+#if 0
+
+#if 0 /* Jonny Cochrane's method */
+  if(_GlideRoot.environment.texLodDither) return 0;
+  
+  if( (gc->state.tmu_config[0].evenOdd == 3) && //both even and odd
+      (gc->state.tmu_config[1].evenOdd == 3) && //both even and odd
+      (gc->state.tmu_config[0].textureMode & (SST_TMINFILTER | SST_TMAGFILTER)) && //and bilinear for mag and min filter
+      (gc->state.tmu_config[1].textureMode & (SST_TMINFILTER | SST_TMAGFILTER)) )  //and bilinear for mag and min filter
+    retval |= (GR_TMUMASK_TMU0 | GR_TMUMASK_TMU1);
+  
+#else /* Colourless's method if bilinear filtering is required */
+  if( (gc->state.tmu_config[0].evenOdd == 3) && //both even and odd
+      (gc->state.tmu_config[0].textureMode & (SST_TMINFILTER | SST_TMAGFILTER)) && //and bilinear for mag and min filter
+      !(gc->state.tmu_config[0].textureMode & (SST_TRILINEAR | SST_TLODDITHER)) ) //and not mipmap dithering or trilinear
+    retval |= GR_TMUMASK_TMU0;
+
+  if( (gc->state.tmu_config[1].evenOdd == 3) && //both even and odd
+      (gc->state.tmu_config[1].textureMode & (SST_TMINFILTER | SST_TMAGFILTER)) && //and bilinear for mag and min filter
+      !(gc->state.tmu_config[1].textureMode & (SST_TRILINEAR | SST_TLODDITHER)) ) //and not mipmap dithering or trilinear
+    retval |= GR_TMUMASK_TMU1;
+#endif
+
+#else
+
+#if 0 /* Colourless's method */
+  if( (gc->state.tmu_config[0].evenOdd == 3) && //both even and odd
+      !(gc->state.tmu_config[0].textureMode & (SST_TRILINEAR | SST_TLODDITHER)) ) //and not trilinear and not dither mode
+    retval |= GR_TMUMASK_TMU0;
+
+  if( (gc->state.tmu_config[1].evenOdd == 3) && //both even and odd
+      !(gc->state.tmu_config[1].textureMode & (SST_TRILINEAR | SST_TLODDITHER)) && //and not trilinear and not dither mode
+      !(gc->state.tmu_config[0].textureMode & SST_TRILINEAR) )
+    retval |= GR_TMUMASK_TMU1;
+  
+#else /* KoolSmoky - we will allow mip dithering. */
+  if( !(gc->state.tmu_config[1].textureMode & SST_TRILINEAR) && 
+      !(gc->state.tmu_config[0].textureMode & SST_TRILINEAR) ) { //not single or two pass trilinear
+    if(gc->state.tmu_config[0].evenOdd == 3) //both even and odd
+      retval |= GR_TMUMASK_TMU0;
+    if(gc->state.tmu_config[1].evenOdd == 3) //both even and odd
+      retval |= GR_TMUMASK_TMU1;
+  }
+#endif
+  
+#endif
+
+  return retval;
+}
+#endif

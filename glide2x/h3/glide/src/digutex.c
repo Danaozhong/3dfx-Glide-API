@@ -92,7 +92,7 @@ GR_DIENTRY(guTexAllocateMemory, GrMipMapId_t, ( GrChipID_t tmu,
     int_lod_bias;
   GrTexInfo info;
 
-  GR_BEGIN_NOFIFOCHECK("guTexAllocateMemory",99);
+  GR_BEGIN_NOFIFOCHECK_RET("guTexAllocateMemory",99);
   GDBG_INFO_MORE(gc->myLevel,"(%d,%d, %d,%d, %d,%d, %d,%d,%d, %d,%d, %d,%d)\n",
                 tmu,odd_even_mask,width,height,format,mipmap_mode,
                 small_lod,large_lod,aspect_ratio,
@@ -288,7 +288,7 @@ GR_DIENTRY(guTexChangeAttributes, FxBool, ( GrMipMapId_t mmid,
 {
   GrMipMapInfo *mminfo;
 
-  GR_BEGIN_NOFIFOCHECK("guTexChangeAttributes",88);
+  GR_BEGIN_NOFIFOCHECK_RET("guTexChangeAttributes",88);
   GDBG_INFO_MORE(gc->myLevel,"(%d, %d,%d, %d,%d, %d,%d,%d, %d,%d, %d,%d)\n",
                 mmid,width,height,fmt,mm_mode,
                 smallest_lod,largest_lod,aspect,
@@ -499,7 +499,7 @@ GR_DIENTRY(guTexDownloadMipMapLevel, void,
                             (void *)*src_base );
 
   /* update src_base to point to next mipmap level */
-  *src_base = (void *) (((FxU32)*src_base) +
+  *src_base = (void *) (((size_t)*src_base) +
                (_grMipMapHostSize[_gr_aspect_index_table[mminfo->aspect_ratio]][lod]
                     << (mminfo->format>=GR_TEXFMT_16BIT)));
 
@@ -510,7 +510,7 @@ GR_DIENTRY(guTexDownloadMipMapLevel, void,
 */
 GR_DIENTRY(guTexGetCurrentMipMap, GrMipMapId_t, ( GrChipID_t tmu ))
 {
-  GR_BEGIN_NOFIFOCHECK("guTexGetCurrentMipMap",99);
+  GR_BEGIN_NOFIFOCHECK_RET("guTexGetCurrentMipMap",99);
   GDBG_INFO_MORE(gc->myLevel,"(%d)\n",tmu);
   GR_CHECK_TMU( myName, tmu );
 
@@ -522,7 +522,7 @@ GR_DIENTRY(guTexGetCurrentMipMap, GrMipMapId_t, ( GrChipID_t tmu ))
 */
 GR_DIENTRY(guTexGetMipMapInfo, GrMipMapInfo *, ( GrMipMapId_t mmid ))
 {
-  GR_BEGIN_NOFIFOCHECK("guTexGetMipMapInfo",99);
+  GR_BEGIN_NOFIFOCHECK_RET("guTexGetMipMapInfo",99);
   GDBG_INFO_MORE(gc->myLevel,"(%d) => 0x%x\n",mmid,&gc->mm_table.data[mmid]);
   return &( gc->mm_table.data[mmid] );
 } /* guTexGetMipMapInfo */
@@ -534,7 +534,7 @@ GR_DIENTRY(guTexGetMipMapInfo, GrMipMapInfo *, ( GrMipMapId_t mmid ))
 */
 GR_DIENTRY(guTexMemQueryAvail, FxU32, ( GrChipID_t tmu ))
 {
-  GR_BEGIN_NOFIFOCHECK("guTexMemQueryAvail",99);
+  GR_BEGIN_NOFIFOCHECK_RET("guTexMemQueryAvail",99);
   GDBG_INFO_MORE(gc->myLevel,"(%d)\n",tmu);
   GR_CHECK_TMU( myName, tmu );
   GR_RETURN(gc->tmu_state[tmu].total_mem - gc->tmu_state[tmu].freemem_base);
