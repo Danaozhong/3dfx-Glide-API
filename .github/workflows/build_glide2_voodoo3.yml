@@ -51,7 +51,7 @@ jobs:
 
     - name: Show PE Headers and Imports of Glide2x DLL (Windows, x64)
       run: |
-        for dll in bin_win_x64/*.dll; do
+        for dll in bin_win_x64/glide2x/*/*.dll; do
           x86_64-w64-mingw32-objdump -p "$dll"
         done
 
@@ -64,7 +64,7 @@ jobs:
 
     - name: Show PE Headers and Imports of Glide2x DLL (Windows, x32)
       run: |
-        for dll in bin_win_x32/*.dll; do
+        for dll in bin_win_x32/glide2x/*/*.dll; do
           i686-w64-mingw32-objdump -p "$dll"
         done
         
