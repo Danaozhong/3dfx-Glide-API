@@ -49,9 +49,19 @@ RUN curl -fsSL -o /tmp/djgpp.tar.bz2 \
     PATH=/opt/djgpp/bin:$PATH i586-pc-msdosdjgpp-gcc --version && \
     PATH=/opt/djgpp/bin:$PATH i586-pc-msdosdjgpp-ar --version
 ENV DJGPP_PREFIX=/opt/djgpp
-ENV PATH=${DJGPP_PREFIX}/bin:${DJGPP_PREFIX}/i586-pc-msdosdjgpp/bin:${PATH}
+# Append DJGPP after system PATH: i586-pc-msdosdjgpp/bin contains unprefixed
+# ld/as/ar for DOS (i386go32) which would shadow /usr/bin/ld for native gcc if
+# placed ahead of /usr/bin.
+ENV PATH=${PATH}:${DJGPP_PREFIX}/bin:${DJGPP_PREFIX}/i586-pc-msdosdjgpp/bin
 # dxe3gen looks for the DJGPP libraries here when it runs as a cross tool
 ENV DXE_LD_LIBRARY_PATH=${DJGPP_PREFIX}/i586-pc-msdosdjgpp/lib
+
+# Sanity-check that native cc still links with /usr/bin/ld (not DJGPP's ld)
+# while the DJGPP tools remain reachable on PATH.
+RUN echo 'int main(void){return 0;}' | cc -x c - -o /tmp/test_native && \
+    rm /tmp/test_native && \
+    command -v i586-pc-msdosdjgpp-gcc && \
+    command -v dxe3gen
 
 # Start from a Bash prompt
 WORKDIR /home/workspace/
