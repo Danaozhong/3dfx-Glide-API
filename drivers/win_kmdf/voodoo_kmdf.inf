@@ -1,0 +1,66 @@
+;
+; voodoo_kmdf.inf
+;
+
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = System
+ClassGuid   = {4d36e97d-e325-11ce-bfc1-08002be10318}
+Provider    = %ManufacturerName%
+CatalogFile = voodoo_kmdf.cat
+DriverVer   = 12/14/2026,1.0.0.0
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 13
+
+[SourceDisksNames]
+1 = %DiskName%,,,""
+
+[SourceDisksFiles]
+voodoo_kmdf.sys = 1,,
+
+;*****************************************
+; Install Section
+;*****************************************
+
+[Manufacturer]  
+%ManufacturerName% = Standard,NTamd64.10.0...16299
+
+[Standard.NTamd64.10.0...16299]
+%VoodooBanshee.DeviceDesc% = voodoo_kmdf_Device, PCI\VEN_121A&DEV_0003
+%Voodoo3.DeviceDesc%       = voodoo_kmdf_Device, PCI\VEN_121A&DEV_0005
+%Voodoo45.DeviceDesc%      = voodoo_kmdf_Device, PCI\VEN_121A&DEV_0009
+
+[voodoo_kmdf_Device.NT]
+CopyFiles = File_Copy
+
+[File_Copy]
+voodoo_kmdf.sys
+
+;-------------- Service installation
+[voodoo_kmdf_Device.NT.Services]
+AddService = voodoo_kmdf,%SPSVCINST_ASSOCSERVICE%, voodoo_kmdf_Service_Inst
+
+; -------------- voodoo_kmdf driver install sections
+[voodoo_kmdf_Service_Inst]
+DisplayName    = %voodoo_kmdf.SVCDESC%
+ServiceType    = 1               ; SERVICE_KERNEL_DRIVER
+StartType      = 3               ; SERVICE_DEMAND_START
+ErrorControl   = 1               ; SERVICE_ERROR_NORMAL
+ServiceBinary  = %13%\voodoo_kmdf.sys
+
+[voodoo_kmdf_Device.NT.Wdf]
+KmdfService = voodoo_kmdf, voodoo_kmdf_wdfsect
+
+[voodoo_kmdf_wdfsect]
+KmdfLibraryVersion = 1.15
+
+[Strings]
+SPSVCINST_ASSOCSERVICE      = 0x00000002
+ManufacturerName            = "3dfx"
+DiskName                    = "3dfx Glide API GitHub Repository"
+voodoo_kmdf.SVCDESC    = "Voodoo Banshee/3/4/5 Service"
+VoodooBanshee.DeviceDesc = "Voodoo Banshee"
+Voodoo3.DeviceDesc = "Voodoo3"
+Voodoo45.DeviceDesc = "Voodoo4/5"
