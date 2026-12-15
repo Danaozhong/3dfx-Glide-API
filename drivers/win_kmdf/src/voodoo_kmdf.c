@@ -109,6 +109,54 @@ VoodooEvtDeviceAdd(
     return status;
 }
 
+
+NTSTATUS MapMemoryBars(
+    _In_ VOODOO_DEVICE_CONTEXT* deviceContext
+)
+{
+    // BAR0 is the MMIO, where caching cannot be used (caching multiple commands would
+    // corrupt the I/O registers).
+    if (deviceContext->MemBarCount > 0) {
+        deviceContext->MemBar[0].VirtualAddr = MmMapIoSpace(
+            deviceContext->MemBar[0].PhysAddr,
+            deviceContext->MemBar[0].Length,
+            MmNonCached
+        );
+        if (deviceContext->MemBar[0].VirtualAddr == NULL) {
+            KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL, "MapMemoryBars: MmMapIoSpace failed for BAR0\n"));
+            return STATUS_INSUFFICIENT_RESOURCES;
+        }
+    }
+    // BAR1 is the LFB (local frame buffer), where we want to combine and cache writes
+    // to enable fast burst transactions over the PCI bus
+    if (deviceContext->MemBarCount > 1) {
+        deviceContext->MemBar[1].VirtualAddr = MmMapIoSpace(
+            deviceContext->MemBar[1].PhysAddr,
+            deviceContext->MemBar[1].Length,
+            MmWriteCombined
+        );
+        if (deviceContext->MemBar[1].VirtualAddr == NULL) {
+            KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL, "MapMemoryBars: MmMapIoSpace failed for BAR1\n"));
+            return STATUS_INSUFFICIENT_RESOURCES;
+        }
+    }
+
+    // base I/O ports are not memory mapped, because we don't use legacy VGA.
+    return STATUS_SUCCESS;
+}
+
+void UnmapMemoryBars(
+    _In_ VOODOO_DEVICE_CONTEXT* deviceContext
+)
+{
+    for (ULONG i = 0; i < deviceContext->MemBarCount; i++) {
+        if (deviceContext->MemBar[i].VirtualAddr != NULL) {
+            MmUnmapIoSpace(deviceContext->MemBar[i].VirtualAddr, deviceContext->MemBar[i].Length);
+            deviceContext->MemBar[i].VirtualAddr = NULL;
+        }
+    }
+}
+
 NTSTATUS
 VoodooEvtDevicePrepareHardware(
     _In_ WDFDEVICE    Device,
@@ -199,6 +247,15 @@ VoodooEvtDevicePrepareHardware(
     deviceContext->VendorId = pciConfig.VendorID;
     deviceContext->DeviceId = pciConfig.DeviceID;
 
+    // Map the I/O port into virtual kernel memory.
+    status = MapMemoryBars(deviceContext);
+    if (!NT_SUCCESS(status)) {
+        KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL, "VoodooEvtDevicePrepareHardware: MapMemoryBars failed: 0x%lx\n", status));
+        // Unmap the memory bars that were mapped successfully.
+        UnmapMemoryBars(deviceContext);
+        return status;
+    }
+
     return STATUS_SUCCESS;
 }
 
@@ -218,6 +275,10 @@ VoodooEvtDeviceReleaseHardware(
         return STATUS_UNSUCCESSFUL;
     }
 
+    // First, unmap all mappings from physical memory to kernel memory.
+    UnmapMemoryBars(deviceContext);
+
+    // Then, release the PCI bus interface.
     if (deviceContext->HasPciBus) {
         deviceContext->PciBus.InterfaceDereference(deviceContext->PciBus.Context);
         deviceContext->HasPciBus = FALSE;
