@@ -24,7 +24,7 @@ voodoo_kmdf.sys = 1,,
 ; Install Section
 ;*****************************************
 
-[Manufacturer]  
+[Manufacturer]
 %ManufacturerName% = Standard,NTamd64.10.0...16299
 
 [Standard.NTamd64.10.0...16299]
@@ -42,7 +42,7 @@ voodoo_kmdf.sys
 [voodoo_kmdf_Device.NT.Services]
 AddService = voodoo_kmdf,%SPSVCINST_ASSOCSERVICE%, voodoo_kmdf_Service_Inst
 
-; -------------- voodoo_kmdf driver install sections
+;-------------- voodoo_kmdf driver install sections
 [voodoo_kmdf_Service_Inst]
 DisplayName    = %voodoo_kmdf.SVCDESC%
 ServiceType    = 1               ; SERVICE_KERNEL_DRIVER
@@ -57,10 +57,10 @@ KmdfService = voodoo_kmdf, voodoo_kmdf_wdfsect
 KmdfLibraryVersion = 1.15
 
 [Strings]
-SPSVCINST_ASSOCSERVICE      = 0x00000002
-ManufacturerName            = "3dfx"
-DiskName                    = "3dfx Glide API GitHub Repository"
-voodoo_kmdf.SVCDESC    = "Voodoo Banshee/3/4/5 Service"
+SPSVCINST_ASSOCSERVICE   = 0x00000002
+ManufacturerName         = "3dfx"
+DiskName                 = "3dfx Glide API GitHub Repository"
+voodoo_kmdf.SVCDESC      = "Voodoo Banshee/3/4/5 Service"
 VoodooBanshee.DeviceDesc = "Voodoo Banshee"
-Voodoo3.DeviceDesc = "Voodoo3"
-Voodoo45.DeviceDesc = "Voodoo4/5"
+Voodoo3.DeviceDesc       = "Voodoo3"
+Voodoo45.DeviceDesc      = "Voodoo4/5"
