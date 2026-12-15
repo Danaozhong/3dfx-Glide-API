@@ -3,21 +3,16 @@
 #include <initguid.h>
 #include <wdmguid.h>
 
+#include "voodoo_ioctrl.h"
+
 // Forward declarations
 DRIVER_INITIALIZE DriverEntry;
 EVT_WDF_DRIVER_DEVICE_ADD VoodooEvtDeviceAdd;
 EVT_WDF_DEVICE_PREPARE_HARDWARE VoodooEvtDevicePrepareHardware;
 EVT_WDF_DEVICE_RELEASE_HARDWARE VoodooEvtDeviceReleaseHardware;
+EVT_WDF_IO_QUEUE_IO_DEVICE_CONTROL VoodooEvtIoDeviceControl;
 
-// Device interface GUID (randomly generated)
-// {112d25fc-8230-47b6-a43e-2883a30f2905}
-DEFINE_GUID(GUID_DEVINTERFACE_Voodoo,
-    0x112d25fc,
-    0x8230,
-    0x47b6,
-    0xa4, 0x3e, 0x28, 0x83, 0xa3, 0x0f, 0x29, 0x05
-);
-
+NTSTATUS VoodooCreateQueue(_In_ WDFDEVICE Device);
 
 typedef struct _BAR_MEMORY {
     PHYSICAL_ADDRESS PhysAddr;
@@ -28,7 +23,7 @@ typedef struct _BAR_MEMORY {
 typedef struct _VOODOO_DEVICE_CONTEXT {
     USHORT VendorId;
     USHORT DeviceId;
-    BAR_MEMORY MemBar[2]; // BAR0 is MMIO, Bar1 is the LFB (local frame buffer)
+    BAR_MEMORY MemBar[2]; // BAR0 is MMIO, BAR1 is the LFB (local frame buffer)
     ULONG MemBarCount;
     PHYSICAL_ADDRESS IoPhysAddr; // BAR2 is the I/O base
     ULONG IoLength;
@@ -38,19 +33,17 @@ typedef struct _VOODOO_DEVICE_CONTEXT {
 
 // Generate the GetVoodooDeviceContext() accessor function
 WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(VOODOO_DEVICE_CONTEXT, GetVoodooDeviceContext);
-    
 
 NTSTATUS
 DriverEntry(
-    _In_ PDRIVER_OBJECT     DriverObject,
-    _In_ PUNICODE_STRING    RegistryPath
+    _In_ PDRIVER_OBJECT  DriverObject,
+    _In_ PUNICODE_STRING RegistryPath
 )
 {
-    NTSTATUS status = { 0 };
+    NTSTATUS status = STATUS_SUCCESS;
     WDF_DRIVER_CONFIG config = { 0 };
 
     KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_INFO_LEVEL, "voodoo_kmdf: DriverEntry\n"));
-
 
     // Initialize driver configuration and register the DeviceAdd callback
     WDF_DRIVER_CONFIG_INIT(&config, VoodooEvtDeviceAdd);
@@ -91,43 +84,45 @@ VoodooEvtDeviceAdd(
     WDF_OBJECT_ATTRIBUTES deviceAttributes;
     WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&deviceAttributes, VOODOO_DEVICE_CONTEXT);
 
-
     // Create the framework device object
-    WDFDEVICE hDevice = { 0 };
+    WDFDEVICE hDevice = NULL;
     NTSTATUS status = WdfDeviceCreate(&DeviceInit, &deviceAttributes, &hDevice);
-
     if (!NT_SUCCESS(status)) {
         KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL, "WdfDeviceCreate failed: 0x%x\n", status));
         return status;
     }
 
-    // Register a device interface GUID via WdfDeviceCreateDeviceInterface (user-mode code will open this later).
+    // Register a device interface GUID (user-mode code will open this)
     status = WdfDeviceCreateDeviceInterface(hDevice, &GUID_DEVINTERFACE_Voodoo, NULL);
     if (!NT_SUCCESS(status)) {
         KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL, "WdfDeviceCreateDeviceInterface failed: 0x%x\n", status));
         return status;
     }
 
+    // Create the default I/O queue
+    status = VoodooCreateQueue(hDevice);
+    if (!NT_SUCCESS(status)) {
+        KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL, "VoodooCreateQueue failed: 0x%x\n", status));
+        return status;
+    }
+
     return status;
 }
 
-NTSTATUS VoodooEvtDevicePrepareHardware(
-    WDFDEVICE Device,
-    WDFCMRESLIST ResourcesRaw,
-    WDFCMRESLIST ResourcesTranslated
+NTSTATUS
+VoodooEvtDevicePrepareHardware(
+    _In_ WDFDEVICE    Device,
+    _In_ WDFCMRESLIST ResourcesRaw,
+    _In_ WDFCMRESLIST ResourcesTranslated
 )
 {
     VOODOO_DEVICE_CONTEXT* deviceContext = NULL;
-    NTSTATUS status = { 0 };
+    NTSTATUS status = STATUS_SUCCESS;
     PCI_COMMON_CONFIG pciConfig = { 0 };
-    ULONG bytesRead;
+    ULONG bytesRead = 0;
 
     UNREFERENCED_PARAMETER(ResourcesRaw);
 
-    /*
-    Walk ResourcesTranslated with WdfCmResourceListGetCount / WdfCmResourceListGetDescriptor.
-    Log each CmResourceTypeMemory (BAR0 MMIO, BAR1 LFB) and CmResourceTypePort (BAR2 I/O base) with KdPrint(("voodoo_kmdf: ...\n", ...)).
-    */
     deviceContext = GetVoodooDeviceContext(Device);
     if (deviceContext == NULL) {
         KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL, "VoodooEvtDevicePrepareHardware: GetVoodooDeviceContext failed\n"));
@@ -145,10 +140,10 @@ NTSTATUS VoodooEvtDevicePrepareHardware(
         switch (resource->Type) {
             case CmResourceTypeMemory:
                 KdPrintEx((
-                    DPFLTR_IHVDRIVER_ID, DPFLTR_INFO_LEVEL, 
-                    "voodoo_kmdf: BAR%lu MMIO: 0x%I64x, size: 0x%lx\n", 
-                    deviceContext->MemBarCount, 
-                    resource->u.Memory.Start.QuadPart, 
+                    DPFLTR_IHVDRIVER_ID, DPFLTR_INFO_LEVEL,
+                    "voodoo_kmdf: BAR%lu MMIO: 0x%I64x, size: 0x%lx\n",
+                    deviceContext->MemBarCount,
+                    resource->u.Memory.Start.QuadPart,
                     resource->u.Memory.Length
                 ));
                 if (deviceContext->MemBarCount >= 2) {
@@ -160,11 +155,12 @@ NTSTATUS VoodooEvtDevicePrepareHardware(
                 deviceContext->MemBar[deviceContext->MemBarCount].VirtualAddr = NULL;
                 deviceContext->MemBarCount++;
                 break;
+
             case CmResourceTypePort:
                 KdPrintEx((
-                    DPFLTR_IHVDRIVER_ID, DPFLTR_INFO_LEVEL, 
-                    "voodoo_kmdf: BAR2 I/O base: 0x%I64x, size: 0x%lx\n", 
-                    resource->u.Port.Start.QuadPart, 
+                    DPFLTR_IHVDRIVER_ID, DPFLTR_INFO_LEVEL,
+                    "voodoo_kmdf: BAR2 I/O base: 0x%I64x, size: 0x%lx\n",
+                    resource->u.Port.Start.QuadPart,
                     resource->u.Port.Length
                 ));
                 deviceContext->IoPhysAddr = resource->u.Port.Start;
@@ -173,21 +169,21 @@ NTSTATUS VoodooEvtDevicePrepareHardware(
         }
     }
 
-
-    // Get the Vendor/Device ID from the PCI bus driver.
+    // Get the Vendor/Device ID from the PCI bus driver
     status = WdfFdoQueryForInterface(
         Device,
         &GUID_BUS_INTERFACE_STANDARD,
         (PINTERFACE)&deviceContext->PciBus,
         sizeof(BUS_INTERFACE_STANDARD),
-        1,      // Version 1
+        1, // Version 1
         NULL
     );
-
     if (!NT_SUCCESS(status)) {
         return status;
     }
+
     deviceContext->HasPciBus = TRUE;
+
     bytesRead = deviceContext->PciBus.GetBusData(
         deviceContext->PciBus.Context,
         PCI_WHICHSPACE_CONFIG,
@@ -206,12 +202,14 @@ NTSTATUS VoodooEvtDevicePrepareHardware(
     return STATUS_SUCCESS;
 }
 
-NTSTATUS VoodooEvtDeviceReleaseHardware(
-    WDFDEVICE Device,
-    WDFCMRESLIST ResourcesTranslated
+NTSTATUS
+VoodooEvtDeviceReleaseHardware(
+    _In_ WDFDEVICE    Device,
+    _In_ WDFCMRESLIST ResourcesTranslated
 )
 {
     VOODOO_DEVICE_CONTEXT* deviceContext = NULL;
+
     UNREFERENCED_PARAMETER(ResourcesTranslated);
 
     deviceContext = GetVoodooDeviceContext(Device);
@@ -226,5 +224,105 @@ NTSTATUS VoodooEvtDeviceReleaseHardware(
     }
 
     return STATUS_SUCCESS;
+}
 
+NTSTATUS
+VoodooCreateQueue(
+    _In_ WDFDEVICE Device
+)
+{
+    WDF_IO_QUEUE_CONFIG queueConfig;
+    WDFQUEUE queue;
+    NTSTATUS status;
+
+    WDF_IO_QUEUE_CONFIG_INIT_DEFAULT_QUEUE(
+        &queueConfig,
+        WdfIoQueueDispatchParallel
+    );
+
+    // Register the IOCTL handler
+    queueConfig.EvtIoDeviceControl = VoodooEvtIoDeviceControl;
+
+    // Create the queue
+    status = WdfIoQueueCreate(
+        Device,
+        &queueConfig,
+        WDF_NO_OBJECT_ATTRIBUTES,
+        &queue
+    );
+
+    return status;
+}
+
+VOID
+VoodooEvtIoDeviceControl(
+    _In_ WDFQUEUE   Queue,
+    _In_ WDFREQUEST Request,
+    _In_ size_t     OutputBufferLength,
+    _In_ size_t     InputBufferLength,
+    _In_ ULONG      IoControlCode
+)
+{
+    UNREFERENCED_PARAMETER(OutputBufferLength);
+    UNREFERENCED_PARAMETER(InputBufferLength);
+
+    switch (IoControlCode) {
+        case IOCTL_VOODOO_GET_DEVICE_INFO:
+        {
+            PVOID outputBuffer = NULL;
+
+            // Get an output buffer large enough to hold a VOODOO_DEVICE_INFO structure
+            NTSTATUS status = WdfRequestRetrieveOutputBuffer(
+                Request,
+                sizeof(VOODOO_DEVICE_INFO),
+                &outputBuffer,
+                NULL
+            );
+            if (!NT_SUCCESS(status)) {
+                KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL, "VoodooEvtIoDeviceControl: RetrieveOutputBuffer failed: 0x%lx\n", status));
+                WdfRequestComplete(Request, status);
+                return;
+            }
+            if (outputBuffer == NULL) {
+                KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL, "VoodooEvtIoDeviceControl: RetrieveOutputBuffer returned NULL\n"));
+                WdfRequestComplete(Request, STATUS_UNSUCCESSFUL);
+                return;
+            }
+
+            RtlZeroMemory(outputBuffer, sizeof(VOODOO_DEVICE_INFO));
+
+            const WDFDEVICE device = WdfIoQueueGetDevice(Queue);
+            if (device == NULL) {
+                KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL, "VoodooEvtIoDeviceControl: GetDevice failed\n"));
+                WdfRequestComplete(Request, STATUS_UNSUCCESSFUL);
+                return;
+            }
+
+            VOODOO_DEVICE_CONTEXT* deviceContext = GetVoodooDeviceContext(device);
+            if (deviceContext == NULL) {
+                KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL, "VoodooEvtIoDeviceControl: GetVoodooDeviceContext failed\n"));
+                WdfRequestComplete(Request, STATUS_UNSUCCESSFUL);
+                return;
+            }
+
+            VOODOO_DEVICE_INFO* deviceInfo = (VOODOO_DEVICE_INFO*)outputBuffer;
+            deviceInfo->VendorId = deviceContext->VendorId;
+            deviceInfo->DeviceId = deviceContext->DeviceId;
+            deviceInfo->MemBarCount = deviceContext->MemBarCount;
+            deviceInfo->IoPhysAddr = deviceContext->IoPhysAddr.QuadPart;
+            deviceInfo->IoLength = deviceContext->IoLength;
+            for (ULONG i = 0; i < deviceContext->MemBarCount; i++) {
+                deviceInfo->MemBarPhysAddr[i] = deviceContext->MemBar[i].PhysAddr.QuadPart;
+                deviceInfo->MemBarLength[i] = deviceContext->MemBar[i].Length;
+            }
+
+            WdfRequestCompleteWithInformation(Request, STATUS_SUCCESS, sizeof(VOODOO_DEVICE_INFO));
+            break;
+        }
+
+        default:
+            KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL, "VoodooEvtIoDeviceControl: Invalid IO device request: 0x%lx\n", IoControlCode));
+            WdfRequestComplete(Request, STATUS_INVALID_DEVICE_REQUEST);
+            break;
+    }
 }
