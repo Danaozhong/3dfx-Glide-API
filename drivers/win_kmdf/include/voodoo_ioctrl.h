@@ -43,4 +43,18 @@ typedef struct _VOODOO_DEVICE_INFO {
     UINT32 IoLength;
 } VOODOO_DEVICE_INFO;
 
+
+#define IOCTL_VOODOO_MAP_BAR \
+    CTL_CODE(FILE_DEVICE_UNKNOWN, 0x801, METHOD_BUFFERED, FILE_ANY_ACCESS)
+
+typedef struct _VOODOO_MAP_BAR_REQUEST {
+    /// The BARx requested.
+    UINT32 BarIndex;
+} VOODOO_MAP_BAR_REQUEST;
+
+typedef struct _VOODOO_MAP_BAR_RESPONSE {
+    /// The virtual address of the memory bar in user space.
+    UINT64 UserAddress;
+} VOODOO_MAP_BAR_RESPONSE;
+
 #endif // _VOODOO_IOCTRL_H_
