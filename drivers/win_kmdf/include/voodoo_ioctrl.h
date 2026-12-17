@@ -57,4 +57,35 @@ typedef struct _VOODOO_MAP_BAR_RESPONSE {
     UINT64 UserAddress;
 } VOODOO_MAP_BAR_RESPONSE;
 
+#define IOCTL_VOODOO_PCI_CONFIG \
+    CTL_CODE(FILE_DEVICE_UNKNOWN, 0x802, METHOD_BUFFERED, FILE_ANY_ACCESS)
+
+
+typedef enum _IOCTRL_TYPE {
+    IOCTRL_TYPE_WRITE = 0,
+    IOCTRL_TYPE_READ = 1,
+} IOCTRL_TYPE;
+
+typedef struct _VOODOO_IO_REQUEST {
+    IOCTRL_TYPE RequestType;
+
+    /// The PCI configuration space offset memory (if reading PCI configuration),
+    /// or the Port I/O.
+    UINT8 Offset;
+
+    /// The length of the data to read or write in bytes (1,2 or 4).
+    UINT8 Length;
+    
+    /// (Optional) Only set when RequestType is IOCTRL_TYPE_WRITE.
+    UINT32 Value;
+} VOODOO_IO_REQUEST;
+
+typedef struct _VOODOO_IO_RESPONSE {
+    /// The value read from the PCI configuration space.
+    UINT32 Value;
+} VOODOO_IO_RESPONSE;
+
+#define IOCTL_VOODOO_PORT_IO \
+    CTL_CODE(FILE_DEVICE_UNKNOWN, 0x803, METHOD_BUFFERED, FILE_ANY_ACCESS)
+
 #endif // _VOODOO_IOCTRL_H_
