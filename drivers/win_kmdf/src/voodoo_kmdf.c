@@ -11,6 +11,9 @@ EVT_WDF_DRIVER_DEVICE_ADD VoodooEvtDeviceAdd;
 EVT_WDF_DEVICE_PREPARE_HARDWARE VoodooEvtDevicePrepareHardware;
 EVT_WDF_DEVICE_RELEASE_HARDWARE VoodooEvtDeviceReleaseHardware;
 EVT_WDF_IO_QUEUE_IO_DEVICE_CONTROL VoodooEvtIoDeviceControl;
+EVT_WDF_DEVICE_FILE_CREATE VoodooEvtDeviceFileCreate;
+EVT_WDF_FILE_CLEANUP VoodooEvtFileCleanup;
+EVT_WDF_FILE_CLOSE VoodooEvtFileClose;
 
 NTSTATUS VoodooCreateQueue(_In_ WDFDEVICE Device);
 
@@ -33,6 +36,16 @@ typedef struct _VOODOO_DEVICE_CONTEXT {
 
 // Generate the GetVoodooDeviceContext() accessor function
 WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(VOODOO_DEVICE_CONTEXT, GetVoodooDeviceContext);
+
+
+/// The context per user of the driver (e.g. for each application)
+typedef struct _FILE_OBJECT_CONTEXT {
+    PVOID UserSpacePtr[2];
+    PMDL MemoryDescriptorList[2];
+} FILE_OBJECT_CONTEXT;
+WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(FILE_OBJECT_CONTEXT, GetFileObjectContext)
+
+
 
 NTSTATUS
 DriverEntry(
@@ -84,6 +97,31 @@ VoodooEvtDeviceAdd(
     WDF_OBJECT_ATTRIBUTES deviceAttributes;
     WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&deviceAttributes, VOODOO_DEVICE_CONTEXT);
 
+
+    WDF_FILEOBJECT_CONFIG fileConfig = { 0 };
+    WDF_OBJECT_ATTRIBUTES fileAttributes = { 0 };
+
+
+    // Initialize the config structure with your callbacks
+    WDF_FILEOBJECT_CONFIG_INIT(
+        &fileConfig,
+        VoodooEvtDeviceFileCreate,
+        VoodooEvtFileClose,
+        VoodooEvtFileCleanup // Or WDF_NO_EVENT_CALLBACK if not needed
+    );
+
+    // Initialize attributes and attach the custom context type
+    WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&fileAttributes, FILE_OBJECT_CONTEXT);
+    fileAttributes.SynchronizationScope = WdfSynchronizationScopeNone;
+
+    // Register the file object configuration on DeviceInit
+    WdfDeviceInitSetFileObjectConfig(
+        DeviceInit,
+        &fileConfig,
+        &fileAttributes
+    );
+
+
     // Create the framework device object
     WDFDEVICE hDevice = NULL;
     NTSTATUS status = WdfDeviceCreate(&DeviceInit, &deviceAttributes, &hDevice);
@@ -106,6 +144,7 @@ VoodooEvtDeviceAdd(
         return status;
     }
 
+
     return status;
 }
 
@@ -123,7 +162,7 @@ NTSTATUS MapMemoryBars(
             MmNonCached
         );
         if (deviceContext->MemBar[0].VirtualAddr == NULL) {
-            KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL, "MapMemoryBars: MmMapIoSpace failed for BAR0\n"));
+            KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL, "VoodooEvtDevicePrepareHardware: MmMapIoSpace failed for BAR0\n"));
             return STATUS_INSUFFICIENT_RESOURCES;
         }
     }
@@ -136,7 +175,7 @@ NTSTATUS MapMemoryBars(
             MmWriteCombined
         );
         if (deviceContext->MemBar[1].VirtualAddr == NULL) {
-            KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL, "MapMemoryBars: MmMapIoSpace failed for BAR1\n"));
+            KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL, "VoodooEvtDevicePrepareHardware: MmMapIoSpace failed for BAR1\n"));
             return STATUS_INSUFFICIENT_RESOURCES;
         }
     }
@@ -259,6 +298,53 @@ VoodooEvtDevicePrepareHardware(
     return STATUS_SUCCESS;
 }
 
+
+// 4. Handle cleanup (called when the last handle to the file object is closed)
+VOID
+VoodooEvtFileCleanup(
+    _In_ WDFFILEOBJECT FileObject
+    )
+{
+    FILE_OBJECT_CONTEXT* fileCtx = GetFileObjectContext(FileObject);
+
+    for (ULONG i = 0; i < 2; i++) {
+        if (fileCtx->UserSpacePtr[i] != NULL) {
+            MmUnmapLockedPages(fileCtx->UserSpacePtr[i], fileCtx->MemoryDescriptorList[i]);
+            fileCtx->UserSpacePtr[i] = NULL;
+            IoFreeMdl(fileCtx->MemoryDescriptorList[i]);
+            fileCtx->MemoryDescriptorList[i] = NULL;
+        }
+    }
+}
+
+// 5. Handle close (called when all references to the file object are released)
+VOID
+VoodooEvtFileClose(
+    _In_ WDFFILEOBJECT FileObject
+    )
+{
+    UNREFERENCED_PARAMETER(FileObject);
+    // Perform final per-handle resource teardown here
+}
+
+VOID
+VoodooEvtDeviceFileCreate(
+    _In_ WDFDEVICE     Device,
+    _In_ WDFREQUEST    Request,
+    _In_ WDFFILEOBJECT FileObject
+    )
+{
+    UNREFERENCED_PARAMETER(Device);
+
+    // Access and initialize the per-handle context
+    FILE_OBJECT_CONTEXT* fileCtx = GetFileObjectContext(FileObject);
+    RtlZeroMemory(fileCtx, sizeof(FILE_OBJECT_CONTEXT));
+
+    // You must complete the create request (or forward it down the stack)
+    WdfRequestComplete(Request, STATUS_SUCCESS);
+}
+
+
 NTSTATUS
 VoodooEvtDeviceReleaseHardware(
     _In_ WDFDEVICE    Device,
@@ -298,7 +384,7 @@ VoodooCreateQueue(
 
     WDF_IO_QUEUE_CONFIG_INIT_DEFAULT_QUEUE(
         &queueConfig,
-        WdfIoQueueDispatchParallel
+        WdfIoQueueDispatchSequential
     );
 
     // Register the IOCTL handler
@@ -327,44 +413,61 @@ VoodooEvtIoDeviceControl(
     UNREFERENCED_PARAMETER(OutputBufferLength);
     UNREFERENCED_PARAMETER(InputBufferLength);
 
+    const WDFDEVICE device = WdfIoQueueGetDevice(Queue);
+    if (device == NULL) {
+        KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL, "VoodooEvtIoDeviceControl: GetDevice failed\n"));
+        WdfRequestComplete(Request, STATUS_UNSUCCESSFUL);
+        return;
+    }
+
+    VOODOO_DEVICE_CONTEXT* deviceContext = GetVoodooDeviceContext(device);
+    if (deviceContext == NULL) {
+        KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL, "VoodooEvtIoDeviceControl: GetVoodooDeviceContext failed\n"));
+        WdfRequestComplete(Request, STATUS_UNSUCCESSFUL);
+        return;
+    }
+
+    ULONG outputBufferSize = 0;
     switch (IoControlCode) {
         case IOCTL_VOODOO_GET_DEVICE_INFO:
         {
-            PVOID outputBuffer = NULL;
+            outputBufferSize = sizeof(VOODOO_DEVICE_INFO);
+            break;
+        }
+        case IOCTL_VOODOO_MAP_BAR:
+        {
+            outputBufferSize = sizeof(VOODOO_MAP_BAR_RESPONSE);
+            break;
+        }
+        default:
+            KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL, "VoodooEvtIoDeviceControl: Invalid IO device request: 0x%lx\n", IoControlCode));
+            WdfRequestComplete(Request, STATUS_INVALID_DEVICE_REQUEST);
+            return;
+    }
 
-            // Get an output buffer large enough to hold a VOODOO_DEVICE_INFO structure
-            NTSTATUS status = WdfRequestRetrieveOutputBuffer(
-                Request,
-                sizeof(VOODOO_DEVICE_INFO),
-                &outputBuffer,
-                NULL
-            );
-            if (!NT_SUCCESS(status)) {
-                KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL, "VoodooEvtIoDeviceControl: RetrieveOutputBuffer failed: 0x%lx\n", status));
-                WdfRequestComplete(Request, status);
-                return;
-            }
-            if (outputBuffer == NULL) {
-                KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL, "VoodooEvtIoDeviceControl: RetrieveOutputBuffer returned NULL\n"));
-                WdfRequestComplete(Request, STATUS_UNSUCCESSFUL);
-                return;
-            }
-
+    // Get an output buffer large enough to hold a VOODOO_DEVICE_INFO structure
+    PVOID outputBuffer = NULL;
+    NTSTATUS status = WdfRequestRetrieveOutputBuffer(
+        Request,
+        outputBufferSize,
+        &outputBuffer,
+        NULL
+    );
+    if (!NT_SUCCESS(status)) {
+        KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL, "VoodooEvtIoDeviceControl: RetrieveOutputBuffer failed: 0x%lx\n", status));
+        WdfRequestComplete(Request, status);
+        return;
+    }
+    if (outputBuffer == NULL) {
+        KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL, "VoodooEvtIoDeviceControl: RetrieveOutputBuffer returned NULL\n"));
+        WdfRequestComplete(Request, STATUS_UNSUCCESSFUL);
+        return;
+    }
+    
+    switch (IoControlCode) {
+        case IOCTL_VOODOO_GET_DEVICE_INFO:
+        {
             RtlZeroMemory(outputBuffer, sizeof(VOODOO_DEVICE_INFO));
-
-            const WDFDEVICE device = WdfIoQueueGetDevice(Queue);
-            if (device == NULL) {
-                KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL, "VoodooEvtIoDeviceControl: GetDevice failed\n"));
-                WdfRequestComplete(Request, STATUS_UNSUCCESSFUL);
-                return;
-            }
-
-            VOODOO_DEVICE_CONTEXT* deviceContext = GetVoodooDeviceContext(device);
-            if (deviceContext == NULL) {
-                KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL, "VoodooEvtIoDeviceControl: GetVoodooDeviceContext failed\n"));
-                WdfRequestComplete(Request, STATUS_UNSUCCESSFUL);
-                return;
-            }
 
             VOODOO_DEVICE_INFO* deviceInfo = (VOODOO_DEVICE_INFO*)outputBuffer;
             deviceInfo->VendorId = deviceContext->VendorId;
@@ -380,10 +483,101 @@ VoodooEvtIoDeviceControl(
             WdfRequestCompleteWithInformation(Request, STATUS_SUCCESS, sizeof(VOODOO_DEVICE_INFO));
             break;
         }
+        case IOCTL_VOODOO_MAP_BAR:
+        {
+            // Check which BAR is requested to be mapped (either MMIO or LFB)
+            PVOID inputBuffer = NULL;
+            status = WdfRequestRetrieveInputBuffer(Request, sizeof(VOODOO_MAP_BAR_REQUEST), &inputBuffer, NULL);
+            if (!NT_SUCCESS(status)) {
+                KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL, "VoodooEvtIoDeviceControl: RetrieveInputBuffer failed: 0x%lx\n", status));
+                WdfRequestComplete(Request, status);
+                return;
+            }
+            if (inputBuffer == NULL) {
+                KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL, "VoodooEvtIoDeviceControl: RetrieveInputBuffer returned NULL\n"));
+                WdfRequestComplete(Request, STATUS_UNSUCCESSFUL);
+                return;
+            }
 
+            VOODOO_MAP_BAR_REQUEST* mapBarRequest = (VOODOO_MAP_BAR_REQUEST*)inputBuffer;
+            // On Windows, Input and Output buffers share the same memory.
+            // Therefore, we need to cache the bar index.
+            const UINT32 barIndex = mapBarRequest->BarIndex;
+            if (barIndex >= deviceContext->MemBarCount) {
+                KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL, "VoodooEvtIoDeviceControl: Invalid bar index: 0x%lx\n", barIndex));
+                WdfRequestComplete(Request, STATUS_INVALID_PARAMETER);
+                return;
+            }
+
+            // Get the file handle. We'll get the context from it, and store
+            // the memory addresses in user address space there to pass them
+            // to the user mode application.
+            WDFFILEOBJECT fileObject = WdfRequestGetFileObject(Request);
+            if (fileObject == NULL) {
+                KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL, "VoodooEvtIoDeviceControl: GetFileObject failed\n"));
+                WdfRequestComplete(Request, STATUS_UNSUCCESSFUL);
+                return;
+            }
+
+            FILE_OBJECT_CONTEXT* fileCtx = GetFileObjectContext(fileObject);
+            if (fileCtx == NULL) {
+                KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL, "VoodooEvtIoDeviceControl: GetFileObjectContext failed\n"));
+                WdfRequestComplete(Request, STATUS_UNSUCCESSFUL);
+                return;
+            }
+
+            // Check if the BAR is already mapped. If yes, we return the address of the previous mapping.
+            if (fileCtx->MemoryDescriptorList[barIndex] == NULL) {
+                // Wrap the virtual address for the Windows memory manager.
+                PMDL memoryDescriptorList = IoAllocateMdl(deviceContext->MemBar[barIndex].VirtualAddr, deviceContext->MemBar[barIndex].Length, FALSE, FALSE, NULL);
+                if (memoryDescriptorList == NULL) {
+                    KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL, "VoodooEvtDevicePrepareHardware: IoAllocateMdl failed for BAR%lu\n", barIndex));
+                    WdfRequestComplete(Request, STATUS_INSUFFICIENT_RESOURCES);
+                    return;
+                }
+                MmBuildMdlForNonPagedPool(memoryDescriptorList);
+                fileCtx->MemoryDescriptorList[barIndex] = memoryDescriptorList;
+
+            }
+
+            if(fileCtx->UserSpacePtr[barIndex] == NULL) {
+                // Determine the cache mode.
+                MEMORY_CACHING_TYPE cacheMode;
+                if (barIndex == 0) {
+                    // MMIO is not cached.
+                    cacheMode = MmNonCached;
+                } else {
+                    // LFB uses bulk writes.
+                    cacheMode = MmWriteCombined;
+                }
+                PVOID userSpacePtr = NULL;
+                __try {
+                    userSpacePtr = MmMapLockedPagesSpecifyCache(fileCtx->MemoryDescriptorList[barIndex], UserMode, cacheMode, NULL, FALSE, NormalPagePriority);
+                } __except (EXCEPTION_EXECUTE_HANDLER) {
+                    KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL, "VoodooEvtIoDeviceControl: MmMapLockedPagesSpecifyCache failed for BAR%lu\n", barIndex));
+                    userSpacePtr = NULL;
+                }
+                if (userSpacePtr == NULL) {
+                    KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL, "VoodooEvtIoDeviceControl: MmMapLockedPagesSpecifyCache failed for BAR%lu\n", barIndex));
+                    IoFreeMdl(fileCtx->MemoryDescriptorList[barIndex]);
+                    fileCtx->MemoryDescriptorList[barIndex] = NULL;
+                    WdfRequestComplete(Request, STATUS_INSUFFICIENT_RESOURCES);
+                    return;
+                }
+                // Remember the addresses in the file handle context (for cleanup).
+                fileCtx->UserSpacePtr[barIndex] = userSpacePtr;
+            }
+
+            
+            // Put the addresses into the output buffer to return to the user mode application.
+            VOODOO_MAP_BAR_RESPONSE* outputResponse = (VOODOO_MAP_BAR_RESPONSE*)outputBuffer;
+            outputResponse->UserAddress = (UINT64)fileCtx->UserSpacePtr[barIndex];
+            WdfRequestCompleteWithInformation(Request, STATUS_SUCCESS, sizeof(VOODOO_MAP_BAR_RESPONSE));
+            break;
+
+        }
         default:
-            KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL, "VoodooEvtIoDeviceControl: Invalid IO device request: 0x%lx\n", IoControlCode));
-            WdfRequestComplete(Request, STATUS_INVALID_DEVICE_REQUEST);
+            // Already covered above
             break;
     }
 }
