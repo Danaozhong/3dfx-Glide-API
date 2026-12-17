@@ -439,6 +439,12 @@ VoodooEvtIoDeviceControl(
             outputBufferSize = sizeof(VOODOO_MAP_BAR_RESPONSE);
             break;
         }
+        case IOCTL_VOODOO_PCI_CONFIG:
+        case IOCTL_VOODOO_PORT_IO:
+        {
+            outputBufferSize = sizeof(VOODOO_IO_RESPONSE);
+            break;
+        }
         default:
             KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL, "VoodooEvtIoDeviceControl: Invalid IO device request: 0x%lx\n", IoControlCode));
             WdfRequestComplete(Request, STATUS_INVALID_DEVICE_REQUEST);
@@ -498,7 +504,6 @@ VoodooEvtIoDeviceControl(
                 WdfRequestComplete(Request, STATUS_UNSUCCESSFUL);
                 return;
             }
-
             VOODOO_MAP_BAR_REQUEST* mapBarRequest = (VOODOO_MAP_BAR_REQUEST*)inputBuffer;
             // On Windows, Input and Output buffers share the same memory.
             // Therefore, we need to cache the bar index.
@@ -574,7 +579,131 @@ VoodooEvtIoDeviceControl(
             outputResponse->UserAddress = (UINT64)fileCtx->UserSpacePtr[barIndex];
             WdfRequestCompleteWithInformation(Request, STATUS_SUCCESS, sizeof(VOODOO_MAP_BAR_RESPONSE));
             break;
+        }
+        case IOCTL_VOODOO_PCI_CONFIG:
+        case IOCTL_VOODOO_PORT_IO:
+        {
+            PVOID inputBuffer = NULL;
+            status = WdfRequestRetrieveInputBuffer(Request, sizeof(VOODOO_IO_REQUEST), &inputBuffer, NULL);
+            if (!NT_SUCCESS(status)) {
+                KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL, "VoodooEvtIoDeviceControl: RetrieveInputBuffer failed: 0x%lx\n", status));
+                WdfRequestComplete(Request, status);
+                return;
+            }
+            if (inputBuffer == NULL) {
+                KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL, "VoodooEvtIoDeviceControl: RetrieveInputBuffer returned NULL\n"));
+                WdfRequestComplete(Request, STATUS_UNSUCCESSFUL);
+                return;
+            }
+            // Make a copy, since input and output buffers share the same memory.`
+            VOODOO_IO_REQUEST ioReadWriteRequest = *(VOODOO_IO_REQUEST*)inputBuffer;
 
+            // Only allow 1, 2 or 4 byte reads.
+            if (ioReadWriteRequest.Length != 1 && ioReadWriteRequest.Length != 2 && ioReadWriteRequest.Length != 4) {
+                KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL, "VoodooEvtIoDeviceControl: Invalid PCI read/write length: %u\n", ioReadWriteRequest.Length));
+                WdfRequestComplete(Request, STATUS_INVALID_PARAMETER);
+                return;
+            }
+
+            if (ioReadWriteRequest.RequestType != IOCTRL_TYPE_READ &&
+                ioReadWriteRequest.RequestType != IOCTRL_TYPE_WRITE) {
+                WdfRequestComplete(Request, STATUS_INVALID_PARAMETER);
+                return;
+            }
+
+            // Make sure we are not writing out of bounds of the buffer.
+            const ULONG maxLen = (IoControlCode == IOCTL_VOODOO_PCI_CONFIG) ? 256 : deviceContext->IoLength;
+            if (ioReadWriteRequest.Length > maxLen|| ioReadWriteRequest.Offset > maxLen - ioReadWriteRequest.Length) {
+                KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL, "VoodooEvtIoDeviceControl: Invalid PCI configuration request: 0x%lx\n", ioReadWriteRequest.Offset));
+                WdfRequestComplete(Request, STATUS_INVALID_PARAMETER);
+                return;
+            }
+
+            // Make sure 2- and 4-byte I/O are aligned.
+            if (ioReadWriteRequest.Offset & (ioReadWriteRequest.Length - 1)) {
+                KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL, "VoodooEvtIoDeviceControl: Invalid PCI configuration request: 0x%lx\n", ioReadWriteRequest.Offset));
+                WdfRequestComplete(Request, STATUS_INVALID_PARAMETER);
+                return;
+            }
+            
+            if (IoControlCode == IOCTL_VOODOO_PCI_CONFIG) {
+                UINT32 value = 0;
+                if (ioReadWriteRequest.RequestType == IOCTRL_TYPE_READ) {
+                    ULONG bytesRead = deviceContext->PciBus.GetBusData(
+                        deviceContext->PciBus.Context,
+                        PCI_WHICHSPACE_CONFIG,
+                        &value,
+                        ioReadWriteRequest.Offset,
+                        ioReadWriteRequest.Length
+                    );
+                    if (bytesRead != ioReadWriteRequest.Length) {
+                        KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL, "VoodooEvtIoDeviceControl: GetBusData failed: 0x%lx\n", bytesRead));
+                        WdfRequestComplete(Request, STATUS_UNSUCCESSFUL);
+                        return;
+                    }
+
+                    VOODOO_IO_RESPONSE* outputResponse = (VOODOO_IO_RESPONSE*)outputBuffer;
+                    outputResponse->Value = (UINT32)value;
+                } else if (ioReadWriteRequest.RequestType == IOCTRL_TYPE_WRITE) {
+
+                    // Disallow writes to the PCI configuration space.
+                    if (ioReadWriteRequest.Offset + ioReadWriteRequest.Length > 0x10 && ioReadWriteRequest.Offset <= 0x27) {
+                        KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL, "VoodooEvtIoDeviceControl: Attempting to write to PCI configuration space: 0x%lx\n", ioReadWriteRequest.Offset));
+                        WdfRequestComplete(Request, STATUS_INVALID_PARAMETER);
+                        return;
+                    }
+                    ULONG bytesWritten = deviceContext->PciBus.SetBusData(
+                        deviceContext->PciBus.Context,
+                        PCI_WHICHSPACE_CONFIG,
+                        &ioReadWriteRequest.Value,
+                        ioReadWriteRequest.Offset,
+                        ioReadWriteRequest.Length
+                    );
+                    if (bytesWritten != ioReadWriteRequest.Length) {
+                        KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL, "VoodooEvtIoDeviceControl: SetBusData failed: 0x%lx\n", bytesWritten));
+                        WdfRequestComplete(Request, STATUS_UNSUCCESSFUL);
+                        return;
+                    }
+                }
+            } else {
+                // handle a Port I/O request (rading from BAR2)
+                ULONG_PTR port = (ULONG_PTR)(deviceContext->IoPhysAddr.QuadPart + ioReadWriteRequest.Offset);
+
+                if (ioReadWriteRequest.RequestType == IOCTRL_TYPE_READ) {
+                    // Read Port I/O Value.
+                    UINT32 value = 0;
+                    switch(ioReadWriteRequest.Length) {
+                        case 1:
+                            value = (UINT32)READ_PORT_UCHAR((PUCHAR)port);
+                            break;
+                        case 2:
+                            value = (UINT32)READ_PORT_USHORT((PUSHORT)port);
+                            break;
+                        case 4:
+                            value = (UINT32)READ_PORT_ULONG((PULONG)port);
+                            break;
+                    }
+                    VOODOO_IO_RESPONSE* outputResponse = (VOODOO_IO_RESPONSE*)outputBuffer;
+                    outputResponse->Value = value;
+                } else {
+                    // Write Port I/O Value.
+                    switch(ioReadWriteRequest.Length) {
+                        case 1:
+                            WRITE_PORT_UCHAR((PUCHAR)port, (UCHAR)ioReadWriteRequest.Value);
+                            break;
+                        case 2:
+                            WRITE_PORT_USHORT((PUSHORT)port, (USHORT)ioReadWriteRequest.Value);
+                            break;
+                    case 4:
+                            WRITE_PORT_ULONG((PULONG)port, (ULONG)ioReadWriteRequest.Value);
+                            break;
+                    }
+                }
+            }
+            
+            // for writes, the information is useless.
+            WdfRequestCompleteWithInformation(Request, STATUS_SUCCESS, sizeof(VOODOO_IO_RESPONSE));
+            break;
         }
         default:
             // Already covered above
