@@ -2000,18 +2000,24 @@ hwcMapBoard(hwcBoardInfo *bInfo, FxU32 bAddrMask)
         /* The PCI library seemed a bit whacked for mapping in multi-function
          * devices, so I use the more low-level routines to map in the two 
          * physical memory chunks I need. */
-        if (!pciMapPhysicalToLinear(&bInfo->linearInfo.linearAddress[(chip << 2) + 0],
+
+         // Workaround for 32/64 bit pointer types.
+         uintptr_t linearAddress = 0;
+        if (!pciMapPhysicalToLinear(&linearAddress,
                                     bInfo->pciInfo.pciBaseAddr[(chip << 2) + 0], &len)) {
             /* We failed to map.  Punt. */
             bInfo->pciInfo.numChips = 1;
             break;
         }
-        if (!pciMapPhysicalToLinear(&bInfo->linearInfo.linearAddress[(chip << 2) + 1],
+        bInfo->linearInfo.linearAddress[(chip << 2) + 0] = linearAddress;
+
+        if (!pciMapPhysicalToLinear(&linearAddress,
                                     bInfo->pciInfo.pciBaseAddr[(chip << 2) + 1], &len)) {
             /* We failed to map.  Punt. */
             bInfo->pciInfo.numChips = 1;
             break;
         }
+        bInfo->linearInfo.linearAddress[(chip << 2) + 1] = linearAddress;
       }
     }
   }
@@ -4352,7 +4358,7 @@ hwcInitVideo(hwcBoardInfo *bInfo, FxBool tiled, FxVideoTimingInfo *vidTiming,
       HWC_IO_STORE(bInfo->regInfo, vidPixelBufThold, vidPixelBufThold);
    }
 
-#ifdef __WIN32__
+#if defined(__WIN32__) && defined(HWC_EXT_INIT)
    if (vidTiming)
    {
       hwcExtRequest_t ctxReq;
@@ -4370,7 +4376,7 @@ hwcInitVideo(hwcBoardInfo *bInfo, FxBool tiled, FxVideoTimingInfo *vidTiming,
    }
 #endif
 
-#ifndef __WIN32__ /* DOS and Linux */
+#if defined(__WIN32__) || !defined(HWC_EXT_INIT) /* DOS, Linux and Win KMDF */
   /* Now call the cinit code */
 
   h3InitVideoOverlaySurface(
@@ -5374,7 +5380,7 @@ hwcInitVideo(hwcBoardInfo *bInfo, FxBool tiled, FxVideoTimingInfo *vidTiming,
     HWC_IO_STORE(bInfo->regInfo, pciInit0, pciInit0);
   }
 
-#if (GLIDE_PLATFORM & GLIDE_OS_DOS32) || (GLIDE_PLATFORM & GLIDE_OS_UNIX)
+#if (GLIDE_PLATFORM & GLIDE_OS_DOS32) || (GLIDE_PLATFORM & GLIDE_OS_UNIX) || defined(GLIDE_WIN_KMDF)
   HWC_IO_STORE(bInfo->regInfo, vidProcCfg, vidProcCfg | SST_VIDEO_PROCESSOR_EN);
 #endif
 
@@ -8774,7 +8780,7 @@ hwcResolutionSupported(hwcBoardInfo *bInfo, GrScreenResolution_t res, GrScreenRe
 #undef FN_NAME
 } /* hwcResolutionSupported */
 
-#if __WIN32__
+#if defined(__WIN32__) && defined(HWC_EXT_INIT)
 char *
 hwcGetenv(const char *a) 
 {

@@ -1092,7 +1092,7 @@ static GrExtensionTuple _extensionTable[] = {
     { "grTextureBufferExt",(GrProc)grTextureBuffer },
     { "grTextureAuxBufferExt",(GrProc)grTextureAuxBuffer },
     { "grAuxBufferExt",(GrProc)grAuxBuffer },
-#if (GLIDE_PLATFORM & (GLIDE_OS_WIN32|GLIDE_OS_MACOS))
+#if (GLIDE_PLATFORM & (GLIDE_OS_WIN32|GLIDE_OS_MACOS)) && !defined(GLIDE_WIN_KMDF)
     { "grSurfaceCreateContextExt", (GrProc)grSurfaceCreateContext },
     { "grSurfaceReleaseContextExt", (GrProc)grSurfaceReleaseContext },
     { "grSurfaceSetRenderingSurfaceExt", (GrProc)grSurfaceSetRenderingSurface },
@@ -1100,7 +1100,7 @@ static GrExtensionTuple _extensionTable[] = {
     { "grSurfaceSetAuxSurfaceExt", (GrProc)grSurfaceSetAuxSurface },
     { "grSurfaceSetTextureSurfaceExt", (GrProc)grSurfaceSetTextureSurface },
     { "grDeviceQueryExt", (GrProc)grDeviceQuery },
-#endif /* (GLIDE_PLATFORM & GLIDE_OS_WIN32) */
+#endif /* (GLIDE_PLATFORM & GLIDE_OS_WIN32|GLIDE_OS_MACOS) && !defined(GLIDE_WIN_KMDF) */
 #if defined( USE_PACKET_FIFO )
     { "grCommandTransportInfoExt2", (GrProc)_grCommandTransportInfo },
     { "grCommandTransportMakeRoomExt2", (GrProc)_grCommandTransportMakeRoom },

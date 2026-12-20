@@ -38,7 +38,7 @@
 
 #endif
 
-#ifdef __linux__
+#if defined(__linux__) || defined(GLIDE_WIN_KMDF)
 #define _inp pioInByte
 #define _outp pioOutByte
 #define _inpw pioInWord

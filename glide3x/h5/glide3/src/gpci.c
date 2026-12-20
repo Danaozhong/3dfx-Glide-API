@@ -1953,7 +1953,7 @@ DllMain(HANDLE hInst, ULONG  ul_reason_for_call, LPVOID lpReserved)
   case DLL_PROCESS_DETACH:
     GDBG_INFO(80, "DllMain: DLL_PROCESS_DETACH\n");
     grGlideShutdown();
-#ifdef GLIDE_INIT_HWC
+#if defined(GLIDE_INIT_HWC) && !defined(GLIDE_WIN_KMDF)
     hwcUnmapMemory();
     hwcClearContextData();
 #endif

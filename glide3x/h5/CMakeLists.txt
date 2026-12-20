@@ -16,7 +16,7 @@ set (MINIHWC_DIR ${GLIDE_H5_DIR}/minihwc)
 
 set (GENERATED_DIR ${CMAKE_CURRENT_BINARY_DIR}/generated)
 
-if(NOT WIN32)
+if(NOT WIN32 OR GLIDE_WIN_KMDF)
     add_subdirectory(hwinit)
 endif()
 
@@ -95,22 +95,43 @@ endif()
 # platform specific compile files
 if(WIN32)
     # Windows build
-    set(GLIDE_SOURCES ${GLIDE_SOURCES}
-        ${GLIDE_H5_DIR}/glide3/src/gsfc.c
-        ${GLIDE_H5_DIR}/glide3/src/winsurf.c
-    )
-        
     set(GLIDE_OUTSIDE_SOURCES ${GLIDE_OUTSIDE_SOURCES}
         ${MINIHWC_DIR}/hwcio.c
         ${MINIHWC_DIR}/gdebug.c
         ${MINIHWC_DIR}/minihwc.c
-        ${MINIHWC_DIR}/win_mode.c
     )
-    if (${BUILD_32BIT})
-        # This code is anyway only relevant for Win9x, and can be excluded for x64 builds.
-        set (GLIDE_ASM_SOURCES ${GLIDE_ASM_SOURCES}
-            ${MINIHWC_DIR}/win9x.asm
+    if (GLIDE_WIN_KMDF)
+        # Windows 10 and newer are using the KMDF driver.
+        # They share the HWC library with the Linux build.
+        set(GLIDE_OUTSIDE_SOURCES ${GLIDE_OUTSIDE_SOURCES}
+            ${MINIHWC_DIR}/lin_mode.c
+            ${MINIHWC_DIR}/gpio.c
+            ${MINIHWC_DIR}/win_boot.c
+            ${CINIT_DIR}/h3cinit.c
         )
+
+        # Windows 10/11 most likely use UEFI, so we should initialize the card manually.
+        if (NOT BUILD_HAL_CSIM)
+            set (GLIDE_BIOS_BOOT ON)
+        endif()
+
+    else()
+        # Windows 9x-XP Glide3
+        set(GLIDE_SOURCES ${GLIDE_SOURCES}
+            ${GLIDE_H5_DIR}/glide3/src/gsfc.c
+            ${GLIDE_H5_DIR}/glide3/src/winsurf.c
+        )
+
+        set(GLIDE_OUTSIDE_SOURCES ${GLIDE_OUTSIDE_SOURCES}
+            ${MINIHWC_DIR}/win_mode.c
+        )
+
+        if (${BUILD_32BIT})
+            # This code is anyway only relevant for Win9x, and can be excluded for x64 builds.
+            set (GLIDE_ASM_SOURCES ${GLIDE_ASM_SOURCES}
+                ${MINIHWC_DIR}/win9x.asm
+            )
+        endif()
     endif()
 else()
     # Linux build
@@ -239,19 +260,28 @@ endif()
 
 
 if(WIN32)
+    if (GLIDE_WIN_KMDF)
+        # Windows 10 and newer are using the KMDF driver.
+        target_compile_definitions(glide_config INTERFACE
+            -DGLIDE_WIN_KMDF=1
+        )
+    else() 
+        # Windows 9x-XP Glide3
+        target_compile_definitions(glide_config INTERFACE
+            -DHWC_ACCESS_DDRAW=1
+            -DHWC_EXT_INIT=1
+            -DHWC_MINIVDD_HACK=1
+            -DGLIDE_ALT_TAB=1
+            -DBETA=1 
+            -DWIN40COMPAT=1 
+            -DWINXP_ALT_TAB_FIX=1 
+            -DWINXP_SAFER_ALT_TAB_FIX=1
+        )
+    endif()
     # Windows-only defines
     target_compile_definitions(glide_config INTERFACE
         -D__WIN32__
         -DFX_DLL_ENABLE
-        -DHWC_ACCESS_DDRAW=1
-        -DHWC_EXT_INIT=1
-        -DGLIDE_ALT_TAB=1
-
-        -DBETA=1 
-        -DHWC_MINIVDD_HACK=1 
-        -DWIN40COMPAT=1 
-        -DWINXP_ALT_TAB_FIX=1 
-        -DWINXP_SAFER_ALT_TAB_FIX=1 
         -DNEED_MSGFILE_ASSIGN
     )
     if(NOT MSVC)
@@ -275,7 +305,7 @@ endif()
 
 # Checks whether the display driver took the context away (hwcShareContextData
 # of minihwc), which the DRI build does not have.
-if (NOT ${USE_DRI})
+if (NOT ${USE_DRI} AND NOT GLIDE_WIN_KMDF)
     target_compile_definitions(glide_config INTERFACE
         -DGLIDE_CHECK_CONTEXT
     )
@@ -417,10 +447,18 @@ endif()
 #endif()
 
 if(WIN32)
-    # Windows build uses DirectDraw to detect possible screen resolutions and prepare
-    # the context, therefore we need to link the DirectDraw libs.
-    target_link_libraries(glide3x_voodoo345 PUBLIC
-        dxguid.lib
-        ddraw.lib
-    )
+    if (GLIDE_WIN_KMDF)
+        # Windows 10 and newer are using the KMDF driver.
+        target_link_libraries(glide3x_voodoo345 PUBLIC
+            pcilib
+        )
+    else()
+        # Windows 9x-XP Glide3
+        # Windows build uses DirectDraw to detect possible screen resolutions and prepare
+        # the context, therefore we need to link the DirectDraw libs.
+        target_link_libraries(glide3x_voodoo345 PUBLIC
+            dxguid.lib
+            ddraw.lib
+        )
+    endif()
 endif()

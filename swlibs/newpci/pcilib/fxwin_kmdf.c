@@ -408,29 +408,22 @@ FxU32 pioRead(unsigned short port, unsigned char length) {
  const PciRegister PCI_SST1_CFG_STATUS  = { 0x4C, 4, READ_WRITE };
  
  /* PUBLIC FUNCTIONS */
- #if 0
+ 
  FX_ENTRY const char * FX_CALL
  pciGetErrorString( void )
  {
-   static char vxdErrString[120];
-   if (pciErrorCode == PCI_ERR_WRONGVXD) {
-     sprintf(vxdErrString, "Expected VXD version V%d.%d, got V%u.%u\n",
-             FX_MAJOR_VER, FX_MINOR_VER,
-             (unsigned) BYTE1(pciVxdVer), (unsigned) BYTE0(pciVxdVer));
-     return vxdErrString;
-   }
-   return pciError[pciErrorCode].string;
+   return "not implemented";
  } /* pciGetErrorString */
- 
  
  
  FX_ENTRY FxU32 FX_CALL
  pciGetErrorCode( void )
  {
-   return pciError[pciErrorCode].code;
+    // Not implemented
+   return 0;
  } /* pciGetErrorCode */
  
- 
+#if 0 
  
  // internal routine for scanning the PCI bus the first time during a pciOpen
  static void
