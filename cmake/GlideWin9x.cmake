@@ -9,7 +9,7 @@ option(GLIDE_CHECK_WIN9X "Check that 32-bit Windows binaries can be loaded by Wi
 set(GLIDE_WIN9X_MODULE_DIR ${CMAKE_CURRENT_LIST_DIR})
 
 function(glide_check_win9x_compatibility target)
-    if(NOT WIN32 OR NOT CMAKE_SIZEOF_VOID_P EQUAL 4 OR NOT GLIDE_CHECK_WIN9X)
+    if(NOT WIN32 OR NOT CMAKE_SIZEOF_VOID_P EQUAL 4 OR NOT GLIDE_CHECK_WIN9X OR GLIDE_WIN_KMDF)
         return()
     endif()
 

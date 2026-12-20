@@ -770,7 +770,7 @@ pciMapCard(FxU32 vendorID, FxU32 deviceID,
 } /* pciMapCard */
 
 FX_EXPORT FxBool FX_CSTYLE
-pciMapPhysicalToLinear( unsigned long *linear_addr, FxU32 physical_addr,
+pciMapPhysicalToLinear( uintptr_t* linear_addr, FxU32 physical_addr,
                         FxU32 *length ) 
 { 
   return pciMapPhysicalDeviceToLinear(linear_addr, 
@@ -779,7 +779,7 @@ pciMapPhysicalToLinear( unsigned long *linear_addr, FxU32 physical_addr,
 } /* pciMapPhysicalToLinear */
 
 FX_ENTRY FxBool FX_CALL 
-pciMapPhysicalDeviceToLinear(unsigned long *linear_addr, 
+pciMapPhysicalDeviceToLinear(uintptr_t* linear_addr, 
                              FxU32 busNumber, FxU32 physical_addr,
                              FxU32 *length)
 {
@@ -789,7 +789,7 @@ pciMapPhysicalDeviceToLinear(unsigned long *linear_addr,
 
 
 FX_EXPORT void FX_CSTYLE
-pciUnmapPhysical( unsigned long linear_addr, FxU32 length ) 
+pciUnmapPhysical(uintptr_t linear_addr, FxU32 length ) 
 {
   int i,j;
   
