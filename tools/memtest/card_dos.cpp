@@ -97,7 +97,7 @@ bool Card::map()
     // E.g. 0xFFFF0003 -> 0xFFFF0000 -> 0x0000FFFF -> 0x00010000 -> 0x10000
     FxU32 barSize = ~(sizeMask & ~0x0FU) + 1U;
 
-    unsigned long virtualAddress = 0;
+    uintptr_t virtualAddress = 0;
     if (!pciMapPhysicalDeviceToLinear(&virtualAddress, (deviceNumber_ >> 5) & 0xFF,
                                       save & ~0x0FU, &barSize)) {
       virtualAddress = 0;

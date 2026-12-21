@@ -69,11 +69,11 @@ typedef struct {
 
   /* Platform device address management */
   FxBool (*addrMap)(FxU32 busNumber, FxU32 physAddr,
-                    unsigned long* linearAddr, FxU32* length);
-  FxBool (*addrUnmap)(unsigned long linearAddr, FxU32 length);
+                    uintptr_t* linearAddr, FxU32* length);
+  FxBool (*addrUnmap)(uintptr_t linearAddr, FxU32 length);
 
   /* Optional things that a platform may or maynot support and clients
-   * should not rely on the call to suceed.  
+   * should not rely on the call to succeed.  
    */
   FxBool (*addrSetPermission)(const unsigned long addrBase, const FxU32 addrLen,
                               const FxBool writePermP);
