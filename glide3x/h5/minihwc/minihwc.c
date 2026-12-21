@@ -4376,7 +4376,7 @@ hwcInitVideo(hwcBoardInfo *bInfo, FxBool tiled, FxVideoTimingInfo *vidTiming,
    }
 #endif
 
-#if defined(__WIN32__) || !defined(HWC_EXT_INIT) /* DOS, Linux and Win KMDF */
+#if !defined(__WIN32__) || !defined(HWC_EXT_INIT) /* DOS, Linux and Win KMDF */
   /* Now call the cinit code */
 
   h3InitVideoOverlaySurface(
