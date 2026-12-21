@@ -50,9 +50,14 @@
 #define DEFAULT_GRXCLK_SPEED H3_GRXCLK_SPEED
 #endif
 
-FxU32				// return # of MB of memory
-h3InitGetMemSize(FxU32 regBase);// init register base
-
+//#ifdef GLIDE_WIN_KMDF
+// Interface was
+FxU32
+h3InitGetMemSize(FxU32 regBase, FxBool isNapalm);
+//#else
+//FxU32				// return # of MB of memory
+//h3InitGetMemSize(FxU32 regBase);// init register base
+//#endif
 FxU32                           // return # of MB of memory
 h3InitSgram(FxU32 regBase,      // init iegister base
             FxU32 sgramMode,

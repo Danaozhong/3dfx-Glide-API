@@ -1107,7 +1107,7 @@ hwcInitRegisters(hwcBoardInfo *bInfo)
     /* read back the memory size, since we 
      * don't know it under DOS  (see hwcInit) - dwj 
      */
-    bInfo->h3Mem = h3InitGetMemSize(bInfo->regInfo.ioPortBase);
+    bInfo->h3Mem = h3InitGetMemSize(bInfo->regInfo.ioPortBase, FXFALSE);
 
     h3InitVga(bInfo->regInfo.ioPortBase, FXTRUE); 
   }
@@ -2964,7 +2964,7 @@ hwcInitVideo(hwcBoardInfo *bInfo, FxBool tiled, FxVideoTimingInfo *vidTiming,
     HWC_IO_STORE(bInfo->regInfo, vidPixelBufThold, vidPixelBufThold);
   }
 
-#ifdef __WIN32__
+#if defined(__WIN32__) && defined(HWC_EXT_INIT)
   if (vidTiming) {
     hwcExtRequest_t req;
     hwcExtResult_t res;
@@ -2981,7 +2981,7 @@ hwcInitVideo(hwcBoardInfo *bInfo, FxBool tiled, FxVideoTimingInfo *vidTiming,
   }
 #endif
 
-#ifdef __DOS32__
+#if defined(__DOS32__) || defined(GLIDE_WIN_KMDF)
   /* Now call the cinit code */
 
   h3InitVideoOverlaySurface(
@@ -3714,15 +3714,20 @@ hwcResolutionSupported(hwcBoardInfo *bInfo, GrScreenResolution_t res)
             resNames[res], resolutionSupported[bInfo->boardNum][res],
             resolutionSupported[bInfo->boardNum][res] ? "FXTRUE" : "FXFALSE");
 #endif
-  
+
+#ifdef GLIDE_WIN_KMDF
+    // The Windows 10/11 KMDF driver does not support resolution checking.
+  return FXTRUE;
+#else
   /* Glide has very good checking to see if the memory required is
   available, so we'll just return whether the driver can do it. */
   return resolutionSupported[bInfo->boardNum][res];
+#endif
 
 #undef FN_NAME
 } /* hwcResolutionSupported */
 
-#ifdef __WIN32__
+#if defined(__WIN32__) && defined(HWC_EXT_INIT)
 static char *
 getRegPath() 
 {
@@ -3776,7 +3781,7 @@ getRegPath()
 char *
 hwcGetenv(char *a) 
 {
-#if __WIN32__
+#if defined(__WIN32__) && defined(HWC_EXT_INIT)
   char *retVal = NULL;
   static char *regPath;
   HKEY hKey;
