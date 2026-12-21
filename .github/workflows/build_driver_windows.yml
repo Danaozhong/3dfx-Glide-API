@@ -5,6 +5,7 @@ on:
     branches: [ master ]
   pull_request:
     branches: [ master ]
+  workflow_dispatch:
 
 jobs:
   build_driver_kmdf_msvc:
@@ -28,11 +29,33 @@ jobs:
         cd bin_win_x64
         cmake -A x64 ../drivers/win_kmdf
         cmake --build . --config ${{ matrix.build_type }}
+    
+    - name: Package and Test-Sign Driver
+      run: |
+        $inf2cat  = (Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -Recurse -Filter "Inf2Cat.exe" | Select-Object -Last 1).FullName
+        $signtool = (Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -Recurse -Filter "signtool.exe" | Where-Object { $_.FullName -like "*\x64\*" } | Select-Object -Last 1).FullName
         
+        mkdir package
+        cp bin_win_x64/${{ matrix.build_type }}/*.sys package
+        cp drivers/win_kmdf/voodoo_kmdf.inf package
+
+        $cert = New-SelfSignedCertificate `
+          -Type CodeSigningCert `
+          -Subject "CN=3dfx Voodoo KMDF Driver" `
+          -CertStoreLocation "Cert:\CurrentUser\My"
+        Export-Certificate -Cert $cert -FilePath "package\voodoo_test.cer" | Out-Null
+
+        & $signtool sign /v /fd SHA256 /s My /sha1 $cert.Thumbprint /n "3dfx Voodoo KMDF Driver" package\voodoo_kmdf.sys
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } 
+
+        & $inf2cat /driver:"$((Resolve-Path package).Path)" /os:10_X64 /verbose
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } 
+        
+        & $signtool sign /v /fd SHA256 /s My /sha1 $cert.Thumbprint /n "3dfx Voodoo KMDF Driver" package\voodoo_kmdf.cat
+
     - name: Upload Built Driver
       uses: actions/upload-artifact@v4
       with:
         name: voodoo_win_kmdf_${{ matrix.build_type }}
         path: |
-            bin_win_x64/${{ matrix.build_type }}/*.sys
-            drivers/win_kmdf/voodoo_kmdf.inf
+            package
