@@ -9067,7 +9067,7 @@ hwcShareContextData(hwcBoardInfo *bInfo, FxU32 **data)
               ctxRes.optData.shareContextDWORDRes.contextDWORD);
   }
 #endif
-#if HWC_GDX_INIT || (GLIDE_PLATFORM & GLIDE_OS_DOS32) || (GLIDE_PLATFORM & GLIDE_OS_UNIX)
+#if HWC_GDX_INIT || (GLIDE_PLATFORM & GLIDE_OS_DOS32) || (GLIDE_PLATFORM & GLIDE_OS_UNIX) || defined(GLIDE_WIN_KMDF)
   *data = &dummyContextDWORD;
 #endif
   return retVal;
