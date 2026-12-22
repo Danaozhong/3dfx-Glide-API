@@ -2322,7 +2322,10 @@ _trisetup_noclip_valid(const void *va, const void *vb, const void *vc );
 
 /* The C setup procs take their parameters from the stack, an inline push
  * also breaks the stack pointer check of MSVC debug builds (/RTCs). */
-#if defined(_MSC_VER) && defined(_M_IX86) && !GLIDE_USE_C_TRISETUP
+#if GLIDE_USE_C_TRISETUP
+#define TRISETUP \
+  (*gc->triSetupProc)
+#elif defined(_MSC_VER) && defined(_M_IX86)
 #if defined(GLIDE_DEBUG)
 /* MSVC6 Debug does funny stuff, so push our parms inline */
 #define TRISETUP(_a, _b, _c) \
@@ -2346,7 +2349,9 @@ _trisetup_noclip_valid(const void *va, const void *vb, const void *vc );
 #define TRISETUP(_a, _b, _c) \
   ((FxI32 (*)(const void *va, const void *vb, const void *vc, GrGC *gc))*gc->triSetupProc)(_a, _b, _c, gc)
 
-#elif ((GLIDE_PLATFORM & GLIDE_OS_UNIX) && (defined(__i386__)||defined(__x86_64__))) || defined(__DJGPP__)
+#elif ((GLIDE_PLATFORM & GLIDE_OS_UNIX) && (defined(__i386__)||defined(__x86_64__)))  \
+  || defined(__DJGPP__) \
+  || (defined(__MINGW32__) && !defined(__MINGW64__))
 #define TRISETUP \
   __asm(""::"d"(gc)); \
   (*gc->triSetupProc)
@@ -2365,8 +2370,7 @@ extern void wat_trisetup (void *gc, const void *a, const void *b, const void *c)
         } while (0)
 
 #else
-#define TRISETUP \
-  (*gc->triSetupProc)
+  #error "TRISETUP not defined for this platform"
 #endif
 
 void GR_CDECL
@@ -2731,7 +2735,7 @@ _grSstVRetraceOn(void);
  *       TLS_MINIMUM_AVAILABLE = 64
  */
 
-#define USE_STANDARD_TLS_FUNC 0
+#define USE_STANDARD_TLS_FUNC 1
 
 #define W95_TEB_PTR                     0x18
 #define W95_TEB_TLS_OFFSET              0x88

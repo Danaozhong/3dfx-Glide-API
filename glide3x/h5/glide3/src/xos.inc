@@ -30,7 +30,7 @@
 %elifdef __WIN32__
 %define XOS XOS_WIN32
 %define STDCALL 1
-%define USE_STANDARD_TLS_FUNC 0
+%define USE_STANDARD_TLS_FUNC 1
 %elifdef __WATCOMD__
 %define XOS XOS_WATCD
 %define STDCALL 1
