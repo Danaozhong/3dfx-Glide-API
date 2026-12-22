@@ -56,8 +56,8 @@ static FxBool pciPortOutWordDPMI(FxU16 port, FxU16 data);
 static FxBool pciPortOutLongDPMI(FxU16 port, FxU32 data);
 
 static FxBool pciMapLinearDPMI(FxU32 busNumber, FxU32 physAddr,
-                             FxU32* linearAddr, FxU32* length);
-static FxBool pciUnmapLinearDPMI(FxU32 linearAddr, FxU32 length);
+                             uintptr_t* linearAddr, FxU32* length);
+static FxBool pciUnmapLinearDPMI(uintptr_t linearAddr, FxU32 length);
 
 static FxBool pciSetPermissionDPMI(const FxU32 addrBase, const FxU32 addrLen,
                                  const FxBool writePermP);
@@ -142,7 +142,7 @@ pciIdentifierDPMI(void)
 
 static FxBool
 pciMapLinearDPMI(FxU32 busNumber, FxU32 physical_addr,
-               FxU32 *linear_addr, FxU32 *length)
+               uintptr_t *linear_addr, FxU32 *length)
 {
 #ifdef __DJGPP__
  __dpmi_meminfo meminfo;
@@ -234,7 +234,7 @@ pciMapLinearDPMI(FxU32 busNumber, FxU32 physical_addr,
 }
 
 static FxBool
-pciUnmapLinearDPMI( FxU32 linear_addr, FxU32 length ) 
+pciUnmapLinearDPMI( uintptr_t linear_addr, FxU32 length ) 
 {
 #ifdef __DJGPP__
  __dpmi_meminfo meminfo;

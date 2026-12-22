@@ -22,15 +22,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#if 0
-#include <X11/Xlib.h>
-#include <X11/extensions/xf86dga.h>
-#include <X11/extensions/xf86vmode.h>
-static Display *dpy       = 0;
-static XDGADevice *dev    = 0;
-static XDGAMode *vidModes = 0;
-#endif
-
 #include <3dfx.h>
 #include <gdebug.h>
 #include <minihwc.h>

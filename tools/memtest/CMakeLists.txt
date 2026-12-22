@@ -8,7 +8,10 @@
 #                   (BUILD_HAL_CSIM).
 
 add_library(memtest STATIC memtest.cpp)
-target_include_directories(memtest PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_include_directories(memtest PUBLIC 
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_SOURCE_DIR}/glide3x/h5/incsrc
+)
 target_compile_features(memtest PUBLIC cxx_std_17)
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT BUILD_HAL_CSIM)

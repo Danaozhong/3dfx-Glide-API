@@ -16,10 +16,6 @@ set (MINIHWC_DIR ${GLIDE_H5_DIR}/minihwc)
 
 set (GENERATED_DIR ${CMAKE_CURRENT_BINARY_DIR}/generated)
 
-if(NOT WIN32 OR GLIDE_WIN_KMDF)
-    add_subdirectory(hwinit)
-endif()
-
 # The build number of the version (fxbldno.h), as the fxbldno tool of 3dfx
 # made it: BUILD_NUMBER from the environment, otherwise from the time, here
 # the time of the configuration.

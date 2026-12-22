@@ -66,22 +66,20 @@ if(WIN32)
         set(GLIDE_OUTSIDE_SOURCES ${GLIDE_OUTSIDE_SOURCES}
             ${MINIHWC_DIR}/lin_mode.c
             ${CMAKE_CURRENT_SOURCE_DIR}/../../glide3x/h5/cinit/h3cinit.c
-            #${MINIHWC_DIR}/gpio.c
-            #${MINIHWC_DIR}/win_boot.c
-            #${CINIT_DIR}/h3cinit.c
         )
 
         # Windows 10/11 most likely use UEFI, so we should initialize the card manually.
         if (NOT BUILD_HAL_CSIM)
             set (GLIDE_BIOS_BOOT ON)
         endif()
+
+        if (GLIDE_BIOS_BOOT)
+            set(GLIDE_OUTSIDE_SOURCES ${GLIDE_OUTSIDE_SOURCES}
+                ${MINIHWC_DIR}/win_boot.c
+            )
+        endif()
     else()
         # Windows 9x-XP Glide3
-        #set(GLIDE_SOURCES ${GLIDE_SOURCES}
-        #    ${GLIDE_H5_DIR}/glide3/src/gsfc.c
-        #    ${GLIDE_H5_DIR}/glide3/src/winsurf.c
-        #)
-
         set(GLIDE_OUTSIDE_SOURCES ${GLIDE_OUTSIDE_SOURCES}
             ${MINIHWC_DIR}/win_mode.c
         )
@@ -172,6 +170,12 @@ if (NOT ${BUILD_32BIT})
     )
 endif()
 
+# See lin_boot.c, only when Glide programs the card itself on Linux.
+if (GLIDE_BIOS_BOOT)
+    target_compile_definitions(${PROJECT_NAME}_config INTERFACE
+        -DHWC_BIOS_BOOT=1
+    )
+endif()
 
 if(WIN32)
     if(GLIDE_WIN_KMDF)
@@ -261,6 +265,11 @@ glide_check_win9x_compatibility(${PROJECT_NAME})
 #else()
 #  target_compile_options(${PROJECT_NAME}_objects PRIVATE -Wall -Wextra -Wpedantic)
 #endif()
+
+if (GLIDE_BIOS_BOOT)
+    target_link_libraries(${PROJECT_NAME}_objects PRIVATE voodoo_hwinit)
+    target_link_libraries(${PROJECT_NAME} PRIVATE voodoo_hwinit)
+endif()
 
 if(WIN32)
     if (GLIDE_WIN_KMDF)

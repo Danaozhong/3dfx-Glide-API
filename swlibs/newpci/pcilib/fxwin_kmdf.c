@@ -140,7 +140,8 @@ FX_ENTRY FxU32 FX_CALL pciGetErrorCode(void) {
   // Not implemented
   return 0;
 } /* pciGetErrorCode */
-` FX_EXPORT FxBool FX_CSTYLE pciOpen(void) {
+
+FX_EXPORT FxBool FX_CSTYLE pciOpen(void) {
   // Check if the device is already open.
   if (hDevice != INVALID_HANDLE_VALUE) {
     return FXTRUE;

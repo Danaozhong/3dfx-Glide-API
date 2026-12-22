@@ -393,6 +393,7 @@
 #include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stdint.h>
 #include <math.h>
 
 #include <3dfx.h>
@@ -412,8 +413,11 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
+#ifdef HWC_ACCESS_DDRAW
 #include <ddraw.h>
 #include "qmodes.h"
+#endif
+
 #if 0 /* moved to asm so we don't need w9x ddk headers. */
 #define IS_32
 #define Not_VxD
@@ -973,7 +977,7 @@ hwcMapBoard(hwcBoardInfo *bInfo, FxU32 bAddrMask)
     for (bAddr = 0; bAddr < 2; bAddr++) {
       if ((bAddrMask & (0x01UL << bAddr)) != 0x00UL) {
         bInfo->linearInfo.linearAddress[bAddr] = 
-          (FxU32)pciMapCardMulti(bInfo->pciInfo.vendorID, bInfo->pciInfo.deviceID,
+          (uintptr_t)pciMapCardMulti(bInfo->pciInfo.vendorID, bInfo->pciInfo.deviceID,
                                  0x1000000, &bInfo->deviceNum, bInfo->boardNum, bAddr);
       }
     }
@@ -982,13 +986,13 @@ hwcMapBoard(hwcBoardInfo *bInfo, FxU32 bAddrMask)
      * unconditionally
      */
     bInfo->linearInfo.linearAddress[2] = 
-      (FxU32)pciMapCardMulti(bInfo->pciInfo.vendorID, bInfo->pciInfo.deviceID,
+      (uintptr_t)pciMapCardMulti(bInfo->pciInfo.vendorID, bInfo->pciInfo.deviceID,
                              0x1000000, &bInfo->deviceNum, bInfo->boardNum, 2);
 
     /* Does the caller want the rom bios? */
     if ((bAddrMask & 0x08UL) != 0x00UL) {
       bInfo->linearInfo.linearAddress[3] = 
-        (FxU32)pciMapCardMulti(bInfo->pciInfo.vendorID, bInfo->pciInfo.deviceID,
+        (uintptr_t)pciMapCardMulti(bInfo->pciInfo.vendorID, bInfo->pciInfo.deviceID,
                                0x1000000, &bInfo->deviceNum, bInfo->boardNum, 3);
     }
   }
@@ -1049,6 +1053,11 @@ hwcInitRegisters(hwcBoardInfo *bInfo)
     /* Enable PCI memory and I/O decode */
     pciSetConfigData(PCI_COMMAND, bInfo->deviceNum, &pciCommandReg);
     
+#if HWC_BIOS_BOOT
+    if (!hwcBootFromBios(bInfo))
+      GDBG_INFO(80, "%s: can not tell whether the card was booted\n", FN_NAME);
+#endif
+
     HWC_IO_LOAD(bInfo->regInfo, pciInit0, pciInit0);
     pciInit0 |= SST_PCI_READ_WS | SST_PCI_WRITE_WS;
     HWC_IO_STORE(bInfo->regInfo, pciInit0, pciInit0);  
@@ -3099,7 +3108,11 @@ hwcInitVideo(hwcBoardInfo *bInfo, FxBool tiled, FxVideoTimingInfo *vidTiming,
   } else {
     vidProcCfg |= SST_OVERLAY_FILTER_4X4;
   }
-  
+
+#if defined(__DOS32__) || defined(GLIDE_WIN_KMDF)
+  // Turn on the video output to avoid a dark screen.
+  vidProcCfg |= SST_VIDEO_PROCESSOR_EN;
+#endif
   HWC_IO_STORE(bInfo->regInfo, vidProcCfg, vidProcCfg);
 
   /* Get miscInit0 for y-sub  */

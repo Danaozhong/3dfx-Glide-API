@@ -36,7 +36,8 @@
 #endif
 
 FxU32                             // return # of MB of memory
-h3InitGetMemSize(FxU32 regBase);  // init register base
+h3InitGetMemSize(FxU32 regBase,   // init register base
+                 FxBool isNapalm);
 
 FxU32                           // return # of MB of memory
 h3InitSgram(FxU32 regBase,      // init iegister base

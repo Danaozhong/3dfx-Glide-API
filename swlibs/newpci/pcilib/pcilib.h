@@ -21,6 +21,8 @@
 #ifndef _PCILIB_H_
 #define _PCILIB_H_
 
+#include <stdint.h> // for uintptr_t
+
 #define CONFIG_ADDRESS_PORT 0xCF8
 #define CONFIG_DATA_PORT    0xCFC
 #define CONFIG_ADDRESS_ENABLE_BIT 0x80000000UL
