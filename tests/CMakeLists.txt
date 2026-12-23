@@ -10,12 +10,11 @@
 include(GlideGoogleTest)
 
 add_subdirectory(memtest)
+add_subdirectory(csim_rampage)
 
 if(BUILD_HAL_CSIM)
     add_subdirectory(csim)
-endif()
-
-if(NOT WIN32)
+elseif(NOT WIN32)
     add_subdirectory(hwinit)
 endif()
 

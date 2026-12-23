@@ -20,7 +20,7 @@ target_compile_definitions(csim_smoke_test PRIVATE
 
 # Unit tests of the texture decoders, built from their source file alone.
 glide_add_gtest(csim_texture_compression_test
-    SOURCES texture_compression_test.cpp ${CMAKE_SOURCE_DIR}/swlibs/csim/src/texture_compression.cpp
+    SOURCES texture_compression_test.cpp ${CMAKE_SOURCE_DIR}/swlibs/csim_napalm/src/texture_compression.cpp
 )
-target_include_directories(csim_texture_compression_test PRIVATE ${CMAKE_SOURCE_DIR}/swlibs/csim/src)
+target_include_directories(csim_texture_compression_test PRIVATE ${CMAKE_SOURCE_DIR}/swlibs/csim_napalm/src)
 target_compile_features(csim_texture_compression_test PRIVATE cxx_std_17)
