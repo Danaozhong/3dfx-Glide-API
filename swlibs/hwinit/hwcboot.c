@@ -1,11 +1,23 @@
 /*
 ** hwcboot.c - boots a Voodoo3/4/5 whose video BIOS did not run
 */
-#include <unistd.h>
 
 #include <h3defs.h>
 
 #include "hwcboot.h"
+
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+static void sleepUs(unsigned int us) {
+  Sleep((us + 999) / 1000);
+}
+#else
+#include <unistd.h>
+static void sleepUs(unsigned int us) {
+  usleep(us);
+}
+#endif
 
 /* Bits of tmuGbeInit the BIOS keeps, memory type straps of DDR boards */
 #define TMUGBEINIT_KEEP_BITS 0x0e000000
@@ -84,7 +96,7 @@ hwcBootWithCfg(SstIORegs *io, const hwcBiosCfg *cfg)
     io->pllCtrl2 = cfg->pllCtrl2;
   /* Flush the posted writes, and let the PLLs lock. */
   (void)io->pllCtrl1;
-  usleep(PLL_LOCK_TIME);
+  sleepUs(PLL_LOCK_TIME);
 
   io->miscInit1 = (cfg->miscInit1 & ~MISCINIT1_STRAP_BITS) |
                   (io->miscInit1 & MISCINIT1_STRAP_BITS);
