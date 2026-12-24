@@ -73,7 +73,7 @@ typedef struct _VOODOO_IO_REQUEST {
     /// or the Port I/O.
     UINT8 Offset;
 
-    /// The length of the data to read or write in bytes (1,2 or 4).
+    /// The length of the data to read or write in bytes (1, 2 or 4).
     UINT8 Length;
     
     /// (Optional) Only set when RequestType is IOCTRL_TYPE_WRITE.

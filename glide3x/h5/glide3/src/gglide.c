@@ -206,7 +206,7 @@
 ** stencilMode and stencilOp
 ** 
 ** 98    6/04/99 1:47p Atai
-** fixed my ·Fed code
+** fixed my fcked code
 ** 
 ** 97    6/04/99 11:00a Atai
 ** added stencil functions
@@ -2633,7 +2633,7 @@ GR_ENTRY(grBufferSwap, void, (FxU32 swapInterval))
   GDBG_INFO_MORE(gc->myLevel,"(%d)\n",swapInterval);
 
 #ifdef FX_GLIDE_NAPALM
-#if !(GLIDE_PLATFORM & GLIDE_OS_UNIX) && !(GLIDE_PLATFORM & GLIDE_OS_DOS32)
+#if !(GLIDE_PLATFORM & GLIDE_OS_UNIX) && !(GLIDE_PLATFORM & GLIDE_OS_DOS32) && !defined(GLIDE_WIN_KMDF)
   /* Window hacky stuff */
   if (gc->windowed)
   {
@@ -4118,7 +4118,7 @@ GR_ENTRY(grGlideShutdown, void, (void))
            * gc from tls via GR_DCL_GC. F*ck this up at your own peril.
            */
           setThreadValue((AnyPtr)gc);
-#if (GLIDE_PLATFORM & GLIDE_OS_WIN32)
+#if (GLIDE_PLATFORM & GLIDE_OS_WIN32) && !defined(GLIDE_WIN_KMDF)
           /* Flush any remaining commands and cleanup any per gc state */
           grSurfaceReleaseContext((GrContext_t)gc);
 #endif          

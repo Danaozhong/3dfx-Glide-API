@@ -21,6 +21,8 @@
 #ifndef _FXPCI_H_
 #define _FXPCI_H_
 
+#include <stdint.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -175,15 +177,15 @@ pciSetConfigDataRaw( PciRegister reg, FxU32 device_bus_func_number, FxU32 *data 
  * on bus0 which would not work across pci bridges or on agp devices.   
  */
 FX_ENTRY FxBool FX_CALL 
-pciMapPhysicalToLinear(unsigned long *linear_addr, FxU32 physical_addr,FxU32 *length);
+pciMapPhysicalToLinear(uintptr_t* linear_addr, FxU32 physical_addr,FxU32 *length);
 
 FX_ENTRY FxBool FX_CALL 
-pciMapPhysicalDeviceToLinear(unsigned long *linear_addr, 
+pciMapPhysicalDeviceToLinear(uintptr_t* linear_addr, 
                              FxU32 busNumber, FxU32 physical_addr,
                              FxU32 *length);
 
 FX_ENTRY void   FX_CALL 
-pciUnmapPhysical( unsigned long linear_addr, FxU32 length );
+pciUnmapPhysical( uintptr_t linear_addr, FxU32 length );
 
 const char *
 pciGetVendorName( FxU16 vendor_id );

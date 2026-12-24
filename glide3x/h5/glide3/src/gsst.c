@@ -1467,7 +1467,7 @@ GR_EXT_ENTRY(grSstWinOpenExt, GrContext_t, ( FxU32                   hWnd,
   GrContext_t retVal = 0;
   FxU32 tramShift, tmu1Offset;
 
-#if !(GLIDE_PLATFORM & GLIDE_OS_UNIX) && !(GLIDE_PLATFORM & GLIDE_OS_DOS32)
+#if !(GLIDE_PLATFORM & GLIDE_OS_UNIX) && !(GLIDE_PLATFORM & GLIDE_OS_DOS32) && !defined(GLIDE_WIN_KMDF)
   if (!hWnd) hWnd = (FxU32) GetActiveWindow();
   if (!hWnd)
     GrErrorCallback("grSstWinOpen: need to use a valid window handle",
@@ -3182,7 +3182,7 @@ GR_ENTRY(grSstWinClose, FxBool, (GrContext_t context))
   }
 #endif
 
-#if !(GLIDE_PLATFORM & GLIDE_OS_UNIX) && !(GLIDE_PLATFORM & GLIDE_OS_DOS32)
+#if !(GLIDE_PLATFORM & GLIDE_OS_UNIX) && !(GLIDE_PLATFORM & GLIDE_OS_DOS32) && !defined(GLIDE_WIN_KMDF)
   /* We are in Windowed Mode */
   if (gc->windowed)
   {
@@ -3266,7 +3266,7 @@ GR_ENTRY(grSstWinClose, FxBool, (GrContext_t context))
 #endif	/* !DRI_BUILD */
 #endif /* !GLIDE_INIT_HAL */
       }
-#if (GLIDE_OS & GLIDE_OS_WIN32)
+#if (GLIDE_OS & GLIDE_OS_WIN32) && !defined(GLIDE_WIN_KMDF)
       else {
         hwcResetVideo(gc->bInfo);
       }
@@ -3296,7 +3296,7 @@ GR_ENTRY(grSstWinClose, FxBool, (GrContext_t context))
 
   _GlideRoot.windowsInit[_GlideRoot.current_sst]--;
 
-#if (GLIDE_OS & GLIDE_OS_WIN32)
+#if (GLIDE_OS & GLIDE_OS_WIN32) && !defined(GLIDE_WIN_KMDF)
   if (_GlideRoot.environment.is_opengl != FXTRUE) {
     /* we are using hwcUnmapMemory9x for both win9x and winNT
     ** to unmap the selected board

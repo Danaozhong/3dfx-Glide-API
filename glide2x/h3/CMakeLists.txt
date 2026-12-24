@@ -60,19 +60,43 @@ set(GLIDE_SOURCES ${GLIDE_SOURCES}
 
 # platform specific compile files
 if(WIN32)
+    if (GLIDE_WIN_KMDF)
+        # Windows 10 and newer are using the KMDF driver.
+        # They share the HWC library with the Linux build.
+        set(GLIDE_OUTSIDE_SOURCES ${GLIDE_OUTSIDE_SOURCES}
+            ${MINIHWC_DIR}/lin_mode.c
+            ${CMAKE_CURRENT_SOURCE_DIR}/../../glide3x/h5/cinit/h3cinit.c
+        )
+
+        # Windows 10/11 most likely use UEFI, so we should initialize the card manually.
+        if (NOT BUILD_HAL_CSIM)
+            set (GLIDE_BIOS_BOOT ON)
+        endif()
+
+        if (GLIDE_BIOS_BOOT)
+            set(GLIDE_OUTSIDE_SOURCES ${GLIDE_OUTSIDE_SOURCES}
+                ${MINIHWC_DIR}/win_boot.c
+            )
+        endif()
+    else()
+        # Windows 9x-XP Glide3
+        set(GLIDE_OUTSIDE_SOURCES ${GLIDE_OUTSIDE_SOURCES}
+            ${MINIHWC_DIR}/win_mode.c
+        )
+
+        if (${BUILD_32BIT})
+        # This code is anyway only relevant for Win9x, and can be excluded for x64 builds.
+        set (GLIDE_ASM_SOURCES ${GLIDE_ASM_SOURCES}
+            ${MINIHWC_DIR}/win9x.asm
+        )
+        endif()
+    endif()
     # Windows build
     set(GLIDE_OUTSIDE_SOURCES ${GLIDE_OUTSIDE_SOURCES}
         ${MINIHWC_DIR}/hwcio.c
         ${MINIHWC_DIR}/gdebug.c
         ${MINIHWC_DIR}/minihwc.c
-        ${MINIHWC_DIR}/win_mode.c
     )
-    if (${BUILD_32BIT})
-        # This code is anyway only relevant for Win9x, and can be excluded for x64 builds.
-        set (GLIDE_ASM_SOURCES ${GLIDE_ASM_SOURCES}
-            ${MINIHWC_DIR}/win9x.asm
-        )
-    endif()
 else()
     # Linux build
     set(GLIDE_OUTSIDE_SOURCES ${GLIDE_OUTSIDE_SOURCES}
@@ -146,14 +170,36 @@ if (NOT ${BUILD_32BIT})
     )
 endif()
 
+# See lin_boot.c, only when Glide programs the card itself on Linux.
+if (GLIDE_BIOS_BOOT)
+    target_compile_definitions(${PROJECT_NAME}_config INTERFACE
+        -DHWC_BIOS_BOOT=1
+    )
+endif()
 
 if(WIN32)
-    # Windows-only defines. WINNT must not be defined, it selects the
-    # Windows NT kernel mode driver interface instead of the Win9x one.
+    if(GLIDE_WIN_KMDF)
+        # Windows 10 and newer are using the KMDF driver.
+        target_include_directories(${PROJECT_NAME}_config INTERFACE
+            ${CMAKE_CURRENT_SOURCE_DIR}/../../glide3x/h5/cinit
+        )
+
+        target_compile_definitions(${PROJECT_NAME}_config INTERFACE
+            -DGLIDE_WIN_KMDF=1
+            -D__WIN32__
+            -DNEED_MSGFILE_ASSIGN
+        )
+    else()
+        # Windows 9x - XP Driver
+        # Windows-only defines. WINNT must not be defined, it selects the
+        # Windows NT kernel mode driver interface instead of the Win9x one.
+        target_compile_definitions(${PROJECT_NAME}_config INTERFACE
+            -DHWC_EXT_INIT=1
+            -DHWC_ACCESS_DDRAW=1
+        )
+    endif()
     target_compile_definitions(${PROJECT_NAME}_config INTERFACE
-        -DHWC_EXT_INIT=1
         -DFX_DLL_ENABLE 
-        -DHWC_ACCESS_DDRAW=1
     )
     if(NOT MSVC)
         # MinGW predefines WINNT
@@ -213,6 +259,11 @@ glide_add_dll(${PROJECT_NAME} OBJECTS ${PROJECT_NAME}_objects OUTPUT_NAME glide2
 target_link_libraries(${PROJECT_NAME} PUBLIC ${PROJECT_NAME}_config)
 glide_check_win9x_compatibility(${PROJECT_NAME})
 
+
+if(MSVC)
+    target_compile_definitions(${PROJECT_NAME}_config INTERFACE -D__MSC__=1)
+endif()
+
 #if(MSVC)
 #  # disable all warnings for now (too many)
 #  target_compile_options(${PROJECT_NAME}_objects PRIVATE /W0)
@@ -220,12 +271,24 @@ glide_check_win9x_compatibility(${PROJECT_NAME})
 #  target_compile_options(${PROJECT_NAME}_objects PRIVATE -Wall -Wextra -Wpedantic)
 #endif()
 
+if (GLIDE_BIOS_BOOT)
+    target_link_libraries(${PROJECT_NAME}_objects PRIVATE voodoo_hwinit)
+    target_link_libraries(${PROJECT_NAME} PRIVATE voodoo_hwinit)
+endif()
+
 if(WIN32)
-    # Windows build uses DirectDraw to detect possible screen resolutions and prepare
-    # the context, therefore we need to link the DirectDraw libs.
-    target_link_libraries(${PROJECT_NAME} PUBLIC
-        dxguid.lib
-        ddraw.lib
-    )
+    if (GLIDE_WIN_KMDF)
+        # Windows 10 and newer are using the KMDF driver.
+        target_link_libraries(${PROJECT_NAME} PUBLIC
+            pcilib
+        )
+    else()
+        # Windows 9x-XP use DirectDraw to detect possible screen resolutions and prepare
+        # the context, therefore we need to link the DirectDraw libs.
+        target_link_libraries(${PROJECT_NAME} PUBLIC
+            dxguid.lib
+            ddraw.lib
+        )
+    endif()
 endif()
 

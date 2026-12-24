@@ -2,8 +2,6 @@
  * GPIO code
  */
 
-#include <unistd.h> /*usleep*/
-
 #include "minihwc.h"
 #ifdef __WATCOMC__
 #include <i86.h>
@@ -12,11 +10,24 @@
 #include "h3cinitdd.h"
 
 
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+static void sleepUs(unsigned int us) {
+  Sleep((us + 999) / 1000);
+}
+#else
+#include <unistd.h>
+static void sleepUs(unsigned int us) {
+  usleep(us);
+}
+#endif
+
 #define USEC (1000)
 #define DTIME (5*USEC)
 #define MSEC (1000000)
 #define D60HZ (166*MSEC)
-#define DELAY(x) usleep(x)
+#define DELAY(x) sleepUs(x)
 #define CLOCK_STRETCH (1000)
 #define NUM_RETRY (5)
 

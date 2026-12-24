@@ -368,8 +368,9 @@ Information:
 
 Return:         FxU32   The size of memory in MBs.
 ----------------------------------------------------------------------*/
-FxU32 h3InitGetMemSize (FxU32 regBase)
+FxU32 h3InitGetMemSize (FxU32 regBase, FxBool isNapalm)
 {
+ (void)isNapalm;   
  FxU32 partSize,	// size of SGRAM chips in Mbits
        nChips,		// # of chips of SDRAM/SGRAM
        dramInit0_strap;

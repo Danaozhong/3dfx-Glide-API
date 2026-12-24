@@ -15,10 +15,12 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 endif()
 
 add_library(voodoo_hwinit STATIC ${HWINIT_SOURCES})
-target_include_directories(voodoo_hwinit PUBLIC
+target_include_directories(voodoo_hwinit 
+PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}
-    ${GLIDE_H5_DIR}/incsrc
     ${FXMISC_DIR}
+PRIVATE
+    ${CMAKE_SOURCE_DIR}/glide3x/h5/incsrc
 )
 # Linked into the shared Glide library.
 set_target_properties(voodoo_hwinit PROPERTIES POSITION_INDEPENDENT_CODE ON)

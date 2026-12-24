@@ -55,8 +55,8 @@ static FxBool pciPortOutWordNT(FxU16 port, FxU16 data);
 static FxBool pciPortOutLongNT(FxU16 port, FxU32 data);
 
 static FxBool pciMapLinearNT(FxU32 busNumber, FxU32 physAddr,
-                             unsigned long* linearAddr, FxU32* length);
-static FxBool pciUnmapLinearNT(unsigned long linearAddr, FxU32 length);
+                             uintptr_t* linearAddr, FxU32* length);
+static FxBool pciUnmapLinearNT(uintptr_t linearAddr, FxU32 length);
 
 static FxBool pciSetPermissionNT(const unsigned long addrBase, const FxU32 addrLen,
                                  const FxBool writePermP);
@@ -147,7 +147,7 @@ pciIdentifierNT(void)
 
 static FxBool
 pciMapLinearNT(FxU32 busNumber, FxU32 physical_addr,
-               unsigned long *linear_addr, FxU32 *length)
+               uintptr_t* linear_addr, FxU32* length)
 {
   FxU32 cbReturned;
   PHYSICAL_MEMORY_INFO pmi;
@@ -172,7 +172,7 @@ pciMapLinearNT(FxU32 busNumber, FxU32 physical_addr,
 }
 
 static FxBool
-pciUnmapLinearNT(unsigned long linear_addr, FxU32 length) 
+pciUnmapLinearNT(uintptr_t linear_addr, FxU32 length) 
 {
   FxU32                cbReturned;
   

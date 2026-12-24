@@ -1,24 +1,51 @@
 /*
 ** hwcboot.c - boots a Voodoo3/4/5 whose video BIOS did not run
 */
-#include <unistd.h>
 
 #include <h3defs.h>
 
 #include "hwcboot.h"
+
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+static void sleepUs(unsigned int us) {
+  Sleep((us + 999) / 1000);
+}
+#else
+#include <unistd.h>
+static void sleepUs(unsigned int us) {
+  usleep(us);
+}
+#endif
 
 /* Bits of tmuGbeInit the BIOS keeps, memory type straps of DDR boards */
 #define TMUGBEINIT_KEEP_BITS 0x0e000000
 
 /* Bits of dramInit0/1 strapped by the board at reset: the number, size and
  * banks of the memory chips, and SGRAM or SDRAM. The tables of the BIOS only
- * have the timings, so these must not be overwritten. */
+ * have the timings, so these must not be overwritten.
+ *
+ * Ref: 3dfx Napalm (VSA-100) Datasheet Rev. 1.12, Section 4, Table 4.1
+ * (Configuration Strapping: strapInfo0, pp. 50-51):
+ *   - dramInit0[26]    (SST_SGRAM_NUM_CHIPSETS) <- strapInfo0[5]  (VMI_HD5)
+ *   - dramInit0[29:27] (SST_H5_SGRAM_TYPE)      <- strapInfo0[15,14,6] (TV_DATA3, TV_DATA2, VMI_HD6)
+ *   - dramInit0[30]    (SST_MCTL_DRAM_NUMBANKS) <- strapInfo0[16] (TV_DATA4)
+ *   - dramInit1[30]    (SST_MCTL_TYPE_SDRAM)    <- strapInfo0[10] (VMI_HA2) */
 #define DRAMINIT0_STRAP_BITS \
   (SST_SGRAM_NUM_CHIPSETS | SST_H5_SGRAM_TYPE | SST_MCTL_DRAM_NUMBANKS)
 #define DRAMINIT1_STRAP_BITS SST_MCTL_TYPE_SDRAM
 
 /* PCI straps of miscInit1: fast device, BIOS size, 66 MHz, AGP and device
- * type */
+ * type.
+ *
+ * Ref: 3dfx Napalm (VSA-100) Datasheet Rev. 1.12, Section 4, Table 4.1
+ * (Configuration Strapping: strapInfo0, p. 51):
+ *   - miscInit1[24] (SST_PCI_FAST_DEVICE) <- strapInfo0[0] (VMI_HD0, PCI DEVSEL)
+ *   - miscInit1[25] (SST_PCI_BIOS_SIZE)   <- strapInfo0[1] (VMI_HD1, 32K/64K)
+ *   - miscInit1[26] (SST_PCI_66_MHZ)      <- strapInfo0[2] (VMI_HD2, 33/66 MHz)
+ *   - miscInit1[27] (SST_PCI_AGP_ENABLED) <- strapInfo0[3] (VMI_HD3, AGP Enable)
+ *   - miscInit1[28] (SST_PCI_DEVICE_TYPE) <- strapInfo0[4] (VMI_HD4, VGA / Other multimedia) */
 #define MISCINIT1_STRAP_BITS                                       \
   (SST_PCI_FAST_DEVICE | SST_PCI_BIOS_SIZE | SST_PCI_66_MHZ |      \
    SST_PCI_AGP_ENABLED | SST_PCI_DEVICE_TYPE)
@@ -69,7 +96,7 @@ hwcBootWithCfg(SstIORegs *io, const hwcBiosCfg *cfg)
     io->pllCtrl2 = cfg->pllCtrl2;
   /* Flush the posted writes, and let the PLLs lock. */
   (void)io->pllCtrl1;
-  usleep(PLL_LOCK_TIME);
+  sleepUs(PLL_LOCK_TIME);
 
   io->miscInit1 = (cfg->miscInit1 & ~MISCINIT1_STRAP_BITS) |
                   (io->miscInit1 & MISCINIT1_STRAP_BITS);

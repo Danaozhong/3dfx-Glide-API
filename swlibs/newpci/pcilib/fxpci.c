@@ -53,7 +53,7 @@ static struct {
   struct {
     FxBool
     mapped;
-    unsigned long
+    uintptr_t
     addr;
   } addrList[MAX_PCI_BASEADDRESSES];
 } linearAddressMapList[MAX_PCI_DEVICES];
@@ -277,12 +277,12 @@ _pciUpdateRegister( FxU32 offset, FxU32 data, FxU32 size_in_bytes,
   return;
 } /* _pciUpdateRegister */
 
-static unsigned long
+static uintptr_t
 find_mapped_address(FxU32 device_bus_func_number, FxU32 addrNum) 
 {
   FxU32 
     i;
-  unsigned long
+  uintptr_t
     retVal = 0x00UL;
 
   for(i = 0; i < MAX_PCI_DEVICES; i++) {
@@ -298,7 +298,7 @@ find_mapped_address(FxU32 device_bus_func_number, FxU32 addrNum)
 }
 
 static void 
-set_mapped_address(FxU32 device_bus_func_number, FxU32 addrNum, unsigned long value) 
+set_mapped_address(FxU32 device_bus_func_number, FxU32 addrNum, uintptr_t value) 
 {
   FxU32 i;
   
@@ -711,7 +711,7 @@ pciMapCardMulti(FxU32 vendorID, FxU32 deviceID,
                 FxU32 cardNum, FxU32 addressNum)
 {
   FxU32 physAddress;
-  unsigned long virtAddress;
+  uintptr_t virtAddress = 0;
   
   /* 1) open the PCI device and scan it for devices
    * 2) scan the existing devices for a match
@@ -770,7 +770,7 @@ pciMapCard(FxU32 vendorID, FxU32 deviceID,
 } /* pciMapCard */
 
 FX_EXPORT FxBool FX_CSTYLE
-pciMapPhysicalToLinear( unsigned long *linear_addr, FxU32 physical_addr,
+pciMapPhysicalToLinear( uintptr_t* linear_addr, FxU32 physical_addr,
                         FxU32 *length ) 
 { 
   return pciMapPhysicalDeviceToLinear(linear_addr, 
@@ -779,7 +779,7 @@ pciMapPhysicalToLinear( unsigned long *linear_addr, FxU32 physical_addr,
 } /* pciMapPhysicalToLinear */
 
 FX_ENTRY FxBool FX_CALL 
-pciMapPhysicalDeviceToLinear(unsigned long *linear_addr, 
+pciMapPhysicalDeviceToLinear(uintptr_t* linear_addr, 
                              FxU32 busNumber, FxU32 physical_addr,
                              FxU32 *length)
 {
@@ -789,7 +789,7 @@ pciMapPhysicalDeviceToLinear(unsigned long *linear_addr,
 
 
 FX_EXPORT void FX_CSTYLE
-pciUnmapPhysical( unsigned long linear_addr, FxU32 length ) 
+pciUnmapPhysical(uintptr_t linear_addr, FxU32 length ) 
 {
   int i,j;
   

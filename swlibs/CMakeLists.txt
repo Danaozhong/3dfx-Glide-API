@@ -7,4 +7,6 @@ add_subdirectory(texus2)
 
 if(BUILD_HAL_CSIM)
     add_subdirectory(csim)
+else()
+    add_subdirectory(hwinit)
 endif()

@@ -21,6 +21,8 @@
 #ifndef _PCILIB_H_
 #define _PCILIB_H_
 
+#include <stdint.h> // for uintptr_t
+
 #define CONFIG_ADDRESS_PORT 0xCF8
 #define CONFIG_DATA_PORT    0xCFC
 #define CONFIG_ADDRESS_ENABLE_BIT 0x80000000UL
@@ -69,11 +71,11 @@ typedef struct {
 
   /* Platform device address management */
   FxBool (*addrMap)(FxU32 busNumber, FxU32 physAddr,
-                    unsigned long* linearAddr, FxU32* length);
-  FxBool (*addrUnmap)(unsigned long linearAddr, FxU32 length);
+                    uintptr_t* linearAddr, FxU32* length);
+  FxBool (*addrUnmap)(uintptr_t linearAddr, FxU32 length);
 
   /* Optional things that a platform may or maynot support and clients
-   * should not rely on the call to suceed.  
+   * should not rely on the call to succeed.  
    */
   FxBool (*addrSetPermission)(const unsigned long addrBase, const FxU32 addrLen,
                               const FxBool writePermP);

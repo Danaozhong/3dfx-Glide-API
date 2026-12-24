@@ -83,10 +83,8 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 set (FXMISC_DIR ${CMAKE_SOURCE_DIR}/swlibs/fxmisc)
 set (TEXUS2_DIR ${CMAKE_SOURCE_DIR}/swlibs/texus2/lib)
 
-if(GLIDE_BUILD_VOODOO345)
-    add_subdirectory(common)
-    add_subdirectory(swlibs)
-endif()
+add_subdirectory(common)
+add_subdirectory(swlibs)
 
 foreach(library ${GLIDE_LIBRARIES})
     add_subdirectory(${GLIDE_DIR_${library}})

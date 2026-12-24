@@ -13,9 +13,7 @@ add_subdirectory(memtest)
 
 if(BUILD_HAL_CSIM)
     add_subdirectory(csim)
-endif()
-
-if(NOT WIN32)
+elseif(NOT WIN32)
     add_subdirectory(hwinit)
 endif()
 
