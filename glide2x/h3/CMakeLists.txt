@@ -259,6 +259,11 @@ glide_add_dll(${PROJECT_NAME} OBJECTS ${PROJECT_NAME}_objects OUTPUT_NAME glide2
 target_link_libraries(${PROJECT_NAME} PUBLIC ${PROJECT_NAME}_config)
 glide_check_win9x_compatibility(${PROJECT_NAME})
 
+
+if(MSVC)
+    target_compile_definitions(${PROJECT_NAME}_config INTERFACE -D__MSC__=1)
+endif()
+
 #if(MSVC)
 #  # disable all warnings for now (too many)
 #  target_compile_options(${PROJECT_NAME}_objects PRIVATE /W0)

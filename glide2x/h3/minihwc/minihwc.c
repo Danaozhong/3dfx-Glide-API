@@ -473,6 +473,9 @@ void p6Fence(void);
  "xchg eax, fenceVar" \
  modify [eax];
 #define P6FENCE p6Fence()
+#elif defined(__MSC__) && defined(_M_X64)
+#include <intrin.h>
+#define P6FENCE _InterlockedExchange((long volatile *)&fenceVar, 0)
 #elif defined(__MSC__)
 #define P6FENCE {_asm xchg eax, fenceVar}
 #elif defined(__POWERPC__) && defined(__MWERKS__)

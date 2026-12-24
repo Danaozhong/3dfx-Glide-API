@@ -1315,8 +1315,7 @@ modify [eax];
 #define P6FENCE p6Fence()
 #elif defined(_MSC_VER) // Visual Studio compiler
 #  if defined(_M_X64) || defined(__amd64__)
-// TODO Clemens: ASM not supported on x64
-#    define P6FENCE
+#    define P6FENCE _InterlockedExchange((long volatile *)&_GlideRoot.p6Fencer, 0)
 #  else
 /* Turn off the no return value warning for the function definition.
  *
