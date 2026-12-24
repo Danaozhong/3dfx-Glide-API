@@ -20,6 +20,8 @@ jobs:
       run: |
         choco install windowsdriverkit11 -y
 
+    - uses: ilammy/setup-nasm@v1
+    
     - name: Checkout
       uses: actions/checkout@v4
 
@@ -53,9 +55,53 @@ jobs:
         
         & $signtool sign /v /fd SHA256 /s My /sha1 $cert.Thumbprint /n "3dfx Voodoo KMDF Driver" package\voodoo_kmdf.cat
 
+    - name: Build Glide2x (x32)
+      run: |
+        cmake -B build_win32_glide2 -A Win32 -DBUILD_32BIT=ON -DGLIDE_LIBRARIES=glide2x_voodoo3 -DGLIDE_WIN_KMDF=ON
+        cmake --build build_win32_glide2 --config ${{ matrix.build_type }} --target glide2x_voodoo3
+
+    - name: Build Glide3x Voodoo4/5 (x32)
+      run: |
+        cmake -B build_win32_glide3_voodoo45 -A Win32 -DBUILD_32BIT=ON -DGLIDE_LIBRARIES=glide3x_voodoo345 -DGLIDE_WIN_KMDF=ON
+        cmake --build build_win32_glide3_voodoo45 --config ${{ matrix.build_type }} --target glide3x_voodoo345
+
+    - name: Build Glide3x Voodoo3 (x32)
+      run: |
+        cmake -B build_win32_glide3_voodoo3 -A Win32 -DBUILD_32BIT=ON -DGLIDE_NAPALM=OFF -DGLIDE_LIBRARIES=glide3x_voodoo345 -DGLIDE_WIN_KMDF=ON
+        cmake --build build_win32_glide3_voodoo3 --config ${{ matrix.build_type }} --target glide3x_voodoo345
+
+    - name: Build Glide2x (x64)
+      run: |
+        cmake -B build_win64_glide2 -A x64 -DGLIDE_LIBRARIES=glide2x_voodoo3 -DGLIDE_WIN_KMDF=ON
+        cmake --build build_win64_glide2 --config ${{ matrix.build_type }} --target glide2x_voodoo3
+
+    - name: Build Glide3x Voodoo4/5 (x64)
+      run: |
+        cmake -B build_win64_glide3_voodoo45 -A x64 -DGLIDE_LIBRARIES=glide3x_voodoo345 -DGLIDE_WIN_KMDF=ON
+        cmake --build build_win64_glide3_voodoo45 --config ${{ matrix.build_type }} --target glide3x_voodoo345
+
+    - name: Build Glide3x Voodoo3 (x64)
+      run: |
+        cmake -B build_win64_glide3_voodoo3 -A x64 -DGLIDE_NAPALM=OFF -DGLIDE_LIBRARIES=glide3x_voodoo345 -DGLIDE_WIN_KMDF=ON
+        cmake --build build_win64_glide3_voodoo3 --config ${{ matrix.build_type }} --target glide3x_voodoo345
+
+    - name: Stage Glide DLLs
+      run: |
+        $cfg = "${{ matrix.build_type }}"
+        New-Item -ItemType Directory -Force `
+          package/glide2x/voodoo3/x86, package/glide2x/voodoo3/x64, `
+          package/glide3x/voodoo3/x86, package/glide3x/voodoo3/x64, `
+          package/glide3x/voodoo45/x86, package/glide3x/voodoo45/x64 | Out-Null
+
+        Copy-Item "build_win32_glide2/glide2x/h3/$cfg/glide2x.dll"            package/glide2x/voodoo3/x86/
+        Copy-Item "build_win64_glide2/glide2x/h3/$cfg/glide2x.dll"            package/glide2x/voodoo3/x64/
+        Copy-Item "build_win32_glide3_voodoo3/glide3x/h5/$cfg/glide3x.dll"    package/glide3x/voodoo3/x86/
+        Copy-Item "build_win64_glide3_voodoo3/glide3x/h5/$cfg/glide3x.dll"    package/glide3x/voodoo3/x64/
+        Copy-Item "build_win32_glide3_voodoo45/glide3x/h5/$cfg/glide3x.dll"   package/glide3x/voodoo45/x86/
+        Copy-Item "build_win64_glide3_voodoo45/glide3x/h5/$cfg/glide3x.dll"   package/glide3x/voodoo45/x64/
+
     - name: Upload Built Driver
       uses: actions/upload-artifact@v4
       with:
         name: voodoo_win_kmdf_${{ matrix.build_type }}
-        path: |
-            package
+        path: package
