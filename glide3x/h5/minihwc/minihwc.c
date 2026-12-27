@@ -1765,7 +1765,7 @@ hwcInit(FxU32 vID, FxU32 dID)
         }
 
         /* Evilness. Try to auto-detect how many chips we have by trying to
-         * read the vendor/deviceID register back from chips 1 through 3.
+         * read the vendor/deviceID register back from chips 1 through 7.
          * [dBorca] Hack alert: fails badly on bare Linux */
         if(IS_NAPALM(hInfo.boardInfo[i].pciInfo.deviceID)) {
           FxU32 device_vendor;
@@ -1785,6 +1785,17 @@ hwcInit(FxU32 vID, FxU32 dID)
               /* Map in last two chips */
               mapSlavePhysical(&hInfo.boardInfo[i], 2);
               mapSlavePhysical(&hInfo.boardInfo[i], 3);
+
+              /* Detect eight-chip board */
+              device_vendor = hwcReadConfigRegister(&hInfo.boardInfo[i], 7, offsetof(SstPCIConfigRegs, deviceID_vendorID));
+              if((device_vendor & 0xFFFF) == 0x121a && (IS_NAPALM((device_vendor >> 16)))) {
+                hInfo.boardInfo[i].pciInfo.numChips = 8;
+                /* Map in last four chips */
+                mapSlavePhysical(&hInfo.boardInfo[i], 4);
+                mapSlavePhysical(&hInfo.boardInfo[i], 5);
+                mapSlavePhysical(&hInfo.boardInfo[i], 6);
+                mapSlavePhysical(&hInfo.boardInfo[i], 7);
+              }
             }
           }            
 
@@ -6691,12 +6702,13 @@ FxU32 hwcAAReadRegion16(hwcBoardInfo *bInfo, FxU32 colBufNum,
    * also an effort to improve the accuracy of 16 bit dumps. Lots of bits were being
    * lost in 4x and 8x. */
   
-  FxU32 memBase1[4];
-  FxU32 cfgInitEnable[4];
-  FxU32 cfgPciDecode[4];
-  FxU32 cfgAALfbCtrl[4];
-  FxU32 cfgSliLfbCtrl[4];
-  FxU32 cfgAADepthBufferAperture[4];
+   /* Clemens: 2026-12-26: Add support for 8 chip boards */
+  FxU32 memBase1[HWC_MAX_CHIPS];
+  FxU32 cfgInitEnable[HWC_MAX_CHIPS];
+  FxU32 cfgPciDecode[HWC_MAX_CHIPS];
+  FxU32 cfgAALfbCtrl[HWC_MAX_CHIPS];
+  FxU32 cfgSliLfbCtrl[HWC_MAX_CHIPS];
+  FxU32 cfgAADepthBufferAperture[HWC_MAX_CHIPS];
   FxU32 chip, numChips;
   FxU32 temp, vidProcCfg;
   FxU32 compareMask, renderMask;

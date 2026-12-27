@@ -247,13 +247,16 @@
 **  Constants
 */
 #define HWC_MAX_BOARDS          4 /* Max # boards we can handle */
-#define HWC_NUM_BASE_ADDR      17 /* Max # base addresses
-                                   * 
-                                   * 0-1 : Memory mapped registers
-                                   *   2 : i/o port
-                                   *   3 : rom (bios)
-                                   * 4-16: Slave chip memory mapped registers (AJB)
-                                   */
+#define HWC_MAX_CHIPS 8           /* Max # SLI chips we can handle */
+
+/* Max # base addresses for each chip    
+* 
+* 0-1 : Memory mapped registers
+*   2 : i/o port
+*   3 : rom (bios)
+* 4-32: Slave chip memory mapped registers (AJB)
+*/
+#define HWC_NUM_BASE_ADDR      (4 * HWC_MAX_CHIPS + 1) 
 
 #define HWC_TILE_WIDTH_SHIFT    SST_TILE_WIDTH_BITS
 #define HWC_TILE_WIDTH          (0x01UL << HWC_TILE_WIDTH_SHIFT)
@@ -327,16 +330,16 @@ typedef struct hwcRegInfo_s {
   FxBool
     initialized;
   volatile unsigned long
-    ioMemBase,                  /* mem base for I/O aliases */
-    cmdAGPBase,                 /* CMD/AGP register base */
-    waxBase,                    /* 2D register base */
-    sstBase,                    /* 3D register base */
-    slaveIOBase[3],             /* KCD: Slave IO mem base */
-    slaveSstBase[3],            /* AJB: Slave 3D register base */
-    slaveCmdBase[3],            /* AJB: Slave cmd register base */
-    slaveIOPortBase[3],         /* KCD: Slave IO registers (real x86 based I/O) */
-    lfbBase,                    /* 3D lfb base */
-    rawLfbBase;                 /* Raw LFB base (base address 1) */
+    ioMemBase,                           /* mem base for I/O aliases */
+    cmdAGPBase,                          /* CMD/AGP register base */
+    waxBase,                             /* 2D register base */
+    sstBase,                             /* 3D register base */
+    slaveIOBase[HWC_MAX_CHIPS - 1],      /* KCD: Slave IO mem base */
+    slaveSstBase[HWC_MAX_CHIPS - 1],     /* AJB: Slave 3D register base */
+    slaveCmdBase[HWC_MAX_CHIPS - 1],     /* AJB: Slave cmd register base */
+    slaveIOPortBase[HWC_MAX_CHIPS - 1],  /* KCD: Slave IO registers (real x86 based I/O) */
+    lfbBase,                             /* 3D lfb base */
+    rawLfbBase;                          /* Raw LFB base (base address 1) */
 #if __POWERPC__
   FxU32 ioPortBase;                   /* PPC does I/O via a 32-bit address */
 #else       
