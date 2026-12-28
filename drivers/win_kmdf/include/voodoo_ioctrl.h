@@ -27,6 +27,15 @@ typedef struct _VOODOO_DEVICE_INFO {
     /// The Device ID of the 3dfx card.
     UINT16 DeviceId;
 
+    /// The bus number of the 3dfx card.
+    UINT32 Bus;
+
+    /// The slot number of the 3dfx card.
+    UINT16 Slot;
+
+    /// The function of the 3dfx chip (SLI shared multiple functions in one card).
+    UINT16 Function;
+
     /// The number of memory bars (should be 2: BAR0 (MMIO) and BAR1 (LFB)).
     UINT32 MemBarCount;
 
@@ -68,6 +77,10 @@ typedef enum _IOCTRL_TYPE {
 
 typedef struct _VOODOO_IO_REQUEST {
     IOCTRL_TYPE RequestType;
+
+    /// Which function (i.e. SLI chip) the address goes to (0..7).
+    /// 0 is for the master or all chips. Provide a value > 0 for a specific SLI chip.
+    UINT8 Function;
 
     /// The PCI configuration space offset memory (if reading PCI configuration),
     /// or the Port I/O.

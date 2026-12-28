@@ -17,34 +17,57 @@
 #include "fxpci.h"
 #include "voodoo_ioctrl.h"
 
+#define MAX_NUM_DEVICES 16
 #define NUM_BARS 2
 
-static HANDLE hDevice = INVALID_HANDLE_VALUE;
-static VOODOO_DEVICE_INFO gDeviceInfo = {0};
+/// A handle of a single 3dfx Voodoo device (i.e. a single chip).
+typedef struct _VOODOO_DEVICE {
+  /// The Windows handle of the device.
+  HANDLE hDevice;
+
+  /// The device information.
+  VOODOO_DEVICE_INFO gDeviceInfo;
+
+  /// The mapped memory bars.
+  uintptr_t mappedBars[NUM_BARS];
+} VOODOO_DEVICE;
+
+static DWORD gNumDevices = 0;
+
+// We support up to 8 chips on a single board.
+
+static VOODOO_DEVICE gDevices[MAX_NUM_DEVICES] = {0};
 
 /* -------------------------------------------------- */
 /* Port IO subroutines - each layer has it's own      */
 
 FxU32 pioRead(unsigned short port, unsigned char length) {
-  if (hDevice == INVALID_HANDLE_VALUE) {
-    return 0;
-  }
-  if (port < gDeviceInfo.IoPhysAddr ||
-      port >= gDeviceInfo.IoPhysAddr + gDeviceInfo.IoLength) {
-    return 0;
-  }
-  UINT8 offset = (UINT8)(port - gDeviceInfo.IoPhysAddr);
-  VOODOO_IO_REQUEST inputData = {IOCTRL_TYPE_READ, offset, length};
-  VOODOO_IO_RESPONSE outputData = {0};
-  DWORD bytesReturned = 0;
-  BOOL success = DeviceIoControl(hDevice, IOCTL_VOODOO_PORT_IO, &inputData,
-                                 sizeof(inputData), &outputData,
-                                 sizeof(outputData), &bytesReturned, NULL);
-  if (!success || bytesReturned != sizeof(outputData)) {
-    return 0;
-  }
+  for (ULONG index = 0; index < gNumDevices; index++) {
+    if (port >= gDevices[index].gDeviceInfo.IoPhysAddr &&
+        port < gDevices[index].gDeviceInfo.IoPhysAddr +
+                   gDevices[index].gDeviceInfo.IoLength) {
 
-  return outputData.Value;
+      UINT8 offset = (UINT8)(port - gDevices[index].gDeviceInfo.IoPhysAddr);
+      VOODOO_IO_REQUEST inputData = {
+          .RequestType = IOCTRL_TYPE_READ,
+          .Function = 0,
+          .Offset = offset,
+          .Length = length,
+      };
+      VOODOO_IO_RESPONSE outputData = {0};
+      DWORD bytesReturned = 0;
+      BOOL success =
+          DeviceIoControl(gDevices[index].hDevice, IOCTL_VOODOO_PORT_IO,
+                          &inputData, sizeof(inputData), &outputData,
+                          sizeof(outputData), &bytesReturned, NULL);
+      if (!success || bytesReturned != sizeof(outputData)) {
+        return 0;
+      }
+
+      return outputData.Value;
+    }
+  }
+  return 0;
 }
 
 FX_ENTRY FxU8 FX_CALL pioInByte(unsigned short port) {
@@ -60,25 +83,37 @@ FX_ENTRY FxU32 FX_CALL pioInLong(unsigned short port) {
 }
 
 FxBool pioWrite(unsigned short port, unsigned char length, FxU32 value) {
-  if (hDevice == INVALID_HANDLE_VALUE) {
-    return 0;
-  }
-  if (port < gDeviceInfo.IoPhysAddr ||
-      port >= gDeviceInfo.IoPhysAddr + gDeviceInfo.IoLength) {
-    return 0;
-  }
-  UINT8 offset = (UINT8)(port - gDeviceInfo.IoPhysAddr);
+  // SLI slaves have I/O decode disabled (lin_mode.c:327). BAR2 Port I/O is
+  // always on the Master. That loop is for multiple Voodoo cards in one system
+  // (each card has its own BAR2 range)
+  for (ULONG index = 0; index < gNumDevices; index++) {
+    if (port >= gDevices[index].gDeviceInfo.IoPhysAddr &&
+        port < gDevices[index].gDeviceInfo.IoPhysAddr +
+                   gDevices[index].gDeviceInfo.IoLength) {
 
-  VOODOO_IO_REQUEST inputData = {IOCTRL_TYPE_WRITE, offset, length, value};
-  VOODOO_IO_RESPONSE outputData = {0};
-  DWORD bytesReturned = 0;
-  BOOL success = DeviceIoControl(hDevice, IOCTL_VOODOO_PORT_IO, &inputData,
-                                 sizeof(inputData), &outputData,
-                                 sizeof(outputData), &bytesReturned, NULL);
-  if (!success) {
-    return FXFALSE;
+      UINT8 offset = (UINT8)(port - gDevices[index].gDeviceInfo.IoPhysAddr);
+      VOODOO_IO_REQUEST inputData = {
+          .RequestType = IOCTRL_TYPE_WRITE,
+          .Function =
+              0, // Function is always 0, because the write goes to the master.
+          .Offset = offset,
+          .Length = length,
+          .Value = value,
+      };
+      VOODOO_IO_RESPONSE outputData = {0};
+      DWORD bytesReturned = 0;
+      BOOL success =
+          DeviceIoControl(gDevices[index].hDevice, IOCTL_VOODOO_PORT_IO,
+                          &inputData, sizeof(inputData), &outputData,
+                          sizeof(outputData), &bytesReturned, NULL);
+      if (!success) {
+        return FXFALSE;
+      }
+      return FXTRUE;
+    }
   }
-  return FXTRUE;
+  // No chip provides the address, the request is invalid.
+  return FXFALSE;
 }
 
 FX_ENTRY FxBool FX_CALL pioOutByte(unsigned short port, FxU8 data) {
@@ -141,9 +176,69 @@ FX_ENTRY FxU32 FX_CALL pciGetErrorCode(void) {
   return 0;
 } /* pciGetErrorCode */
 
+/* Helper functions */
+
+void DestroyDevice() {
+  for (int index = 0; index < MAX_NUM_DEVICES; index++) {
+    if (gDevices[index].hDevice != INVALID_HANDLE_VALUE &&
+        gDevices[index].hDevice != NULL) {
+      CloseHandle(gDevices[index].hDevice);
+    }
+    memset(&gDevices[index], 0, sizeof(gDevices[index]));
+  }
+  gNumDevices = 0;
+}
+
+void decodeDeviceNumber(FxU32 device_number, FxU32 *bus, FxU16 *slot,
+                        FxU16 *func) {
+  if (bus != NULL) {
+    *bus = (device_number >> 5UL) & 0xFFUL;
+  }
+  if (slot != NULL) {
+    *slot = (device_number & 0x1FUL);
+  }
+
+  // Function is 0..7, used for the slave chips in SLI mode.
+  if (func != NULL) {
+    *func = (device_number >> 13UL) & 0x7UL;
+  }
+}
+
+FxU32 encodeDeviceNumber(FxU32 bus, FxU16 slot, FxU16 func) {
+  return (bus << 5UL) | (slot & 0x1FUL) | (func << 13UL);
+}
+
+VOODOO_DEVICE *getDeviceByDeviceNumber(FxU32 device_number) {
+  // Glide encodes bus/slot/function in the device number using bit shifting.
+  FxU32 bus = 0;
+  FxU16 slot = 0;
+  FxU16 func = 0;
+  decodeDeviceNumber(device_number, &bus, &slot, &func);
+
+  // First try to find the device by the exact bus/slot/function.
+  for (int index = 0; index < gNumDevices; index++) {
+    if (gDevices[index].gDeviceInfo.Bus == bus &&
+        gDevices[index].gDeviceInfo.Slot == slot &&
+        gDevices[index].gDeviceInfo.Function == func) {
+      return &gDevices[index];
+    }
+  }
+  // If not found (e.g. a hidden SLI slave, try using func == 0).
+  for (int index = 0; index < gNumDevices; index++) {
+    if (gDevices[index].gDeviceInfo.Bus == bus &&
+        gDevices[index].gDeviceInfo.Slot == slot &&
+        gDevices[index].gDeviceInfo.Function == 0) {
+      return &gDevices[index];
+    }
+  }
+  return NULL;
+}
+
+/* Actual PCI functions*/
+
 FX_EXPORT FxBool FX_CSTYLE pciOpen(void) {
-  // Check if the device is already open.
-  if (hDevice != INVALID_HANDLE_VALUE) {
+  // Check if the devices were already opened.
+  if (gNumDevices > 0) {
     return FXTRUE;
   }
 
@@ -159,18 +254,20 @@ FX_EXPORT FxBool FX_CSTYLE pciOpen(void) {
   SP_DEVICE_INTERFACE_DATA interfaceData = {0};
   interfaceData.cbSize = sizeof(SP_DEVICE_INTERFACE_DATA);
 
-  for (DWORD index = 0;; ++index) {
+  DWORD index = 0;
+  for (; index < MAX_NUM_DEVICES; ++index) {
     if (!SetupDiEnumDeviceInterfaces(hDevInfo, NULL, &GUID_DEVINTERFACE_Voodoo,
                                      index, &interfaceData)) {
       DWORD err = GetLastError();
       if (err != ERROR_NO_MORE_ITEMS) {
         printf("SetupDiEnumDeviceInterfaces failed: %lu\n", err);
-
+        SetupDiDestroyDeviceInfoList(hDevInfo);
+        DestroyDevice();
+        return FXFALSE;
       } else {
         printf("No more devices found. Error: %lu\n", err);
+        break;
       }
-      SetupDiDestroyDeviceInfoList(hDevInfo);
-      return FXFALSE;
     }
 
     // 3. Query the required buffer size for the device path
@@ -182,6 +279,7 @@ FX_EXPORT FxBool FX_CSTYLE pciOpen(void) {
       printf("Failed to get device interface detail. Error: %lu\n",
              GetLastError());
       SetupDiDestroyDeviceInfoList(hDevInfo);
+      DestroyDevice();
       return FXFALSE;
     }
 
@@ -192,6 +290,7 @@ FX_EXPORT FxBool FX_CSTYLE pciOpen(void) {
              "Error: %lu\n",
              GetLastError());
       SetupDiDestroyDeviceInfoList(hDevInfo);
+      DestroyDevice();
       return FXFALSE;
     }
     detailData->cbSize = sizeof(SP_DEVICE_INTERFACE_DETAIL_DATA_W);
@@ -202,51 +301,93 @@ FX_EXPORT FxBool FX_CSTYLE pciOpen(void) {
              GetLastError());
       free(detailData);
       SetupDiDestroyDeviceInfoList(hDevInfo);
+      DestroyDevice();
       return FXFALSE;
     }
 
+    // Open the device.
     wprintf(L"Found device: [%lu] %ls\n", index, detailData->DevicePath);
+    HANDLE hDevice = CreateFileW(
+        detailData->DevicePath,
+        GENERIC_READ | GENERIC_WRITE, // Must match CTL_CODE access flags
+        0, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
 
-    hDevice = CreateFileW(detailData->DevicePath,
-                          GENERIC_READ |
-                              GENERIC_WRITE, // Must match CTL_CODE access flags
-                          0, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
-
-    SetupDiDestroyDeviceInfoList(hDevInfo);
     free(detailData);
 
     if (hDevice == INVALID_HANDLE_VALUE) {
       printf("Failed to open device. Error: %lu\n", GetLastError());
+      SetupDiDestroyDeviceInfoList(hDevInfo);
+      DestroyDevice();
       return FXFALSE;
     }
-    return FXTRUE;
+    gDevices[index].hDevice = hDevice;
+
+    // Get the device information.
+    DWORD bytesReturned = 0;
+    BOOL success = DeviceIoControl(
+        gDevices[index].hDevice, IOCTL_VOODOO_GET_DEVICE_INFO,
+        NULL,                                // Input buffer
+        0,                                   // Input buffer size
+        &gDevices[index].gDeviceInfo,        // Output buffer
+        sizeof(gDevices[index].gDeviceInfo), // Output buffer size
+        &bytesReturned, NULL);
+
+    if (!success) {
+      printf("Failed to get device info. Error: %lu\n", GetLastError());
+      SetupDiDestroyDeviceInfoList(hDevInfo);
+      DestroyDevice();
+      return FXFALSE;
+    }
+
+    if (bytesReturned != sizeof(gDevices[index].gDeviceInfo)) {
+      printf("Failed to get device info. Invalid size: %lu\n", bytesReturned);
+      SetupDiDestroyDeviceInfoList(hDevInfo);
+      DestroyDevice();
+      return FXFALSE;
+    }
+
+    gNumDevices = index + 1;
   }
-  return FXFALSE;
+
+  SetupDiDestroyDeviceInfoList(hDevInfo);
+  if (gNumDevices == 0) {
+    return FXFALSE;
+  }
+
+  return FXTRUE;
 } /* pciOpen */
 
 FX_EXPORT FxBool FX_CSTYLE pciClose(void) {
-  if (hDevice != INVALID_HANDLE_VALUE) {
-    CloseHandle(hDevice);
-  }
-  hDevice = INVALID_HANDLE_VALUE;
+  DestroyDevice();
   return FXTRUE;
 }
 
 FX_EXPORT FxBool FX_CSTYLE pciDeviceExists(FxU32 device_number) {
-  return (hDevice != INVALID_HANDLE_VALUE && device_number == 0) ? FXTRUE
-                                                                 : FXFALSE;
+  VOODOO_DEVICE *device = getDeviceByDeviceNumber(device_number);
+  return (device != NULL) ? FXTRUE : FXFALSE;
 } /* pciDeviceExists */
 
 FX_EXPORT FxBool FX_CSTYLE pciGetConfigData(PciRegister reg,
                                             FxU32 device_bus_func_number,
                                             FxU32 *data) {
 
-  VOODOO_IO_REQUEST inputData = {IOCTRL_TYPE_READ, reg.regAddress,
-                                 reg.sizeInBytes};
+  VOODOO_DEVICE *device = getDeviceByDeviceNumber(device_bus_func_number);
+  if (device == NULL) {
+    return FXFALSE;
+  }
+
+  USHORT func = 0;
+  decodeDeviceNumber(device_bus_func_number, NULL, NULL, &func);
+  VOODOO_IO_REQUEST inputData = {
+      .RequestType = IOCTRL_TYPE_READ,
+      .Function = (UINT8)func,
+      .Offset = reg.regAddress,
+      .Length = reg.sizeInBytes,
+  };
   VOODOO_IO_RESPONSE outputData = {0};
   DWORD bytesReturned = 0;
 
-  BOOL success = DeviceIoControl(hDevice, IOCTL_VOODOO_PCI_CONFIG,
+  BOOL success = DeviceIoControl(device->hDevice, IOCTL_VOODOO_PCI_CONFIG,
                                  &inputData,         // Input buffer
                                  sizeof(inputData),  // Input buffer size
                                  &outputData,        // Output buffer
@@ -270,12 +411,26 @@ FX_EXPORT FxBool FX_CSTYLE pciGetConfigData(PciRegister reg,
 FX_EXPORT FxBool FX_CSTYLE pciSetConfigData(PciRegister reg,
                                             FxU32 device_bus_func_number,
                                             FxU32 *data) {
-  VOODOO_IO_REQUEST inputData = {IOCTRL_TYPE_WRITE, reg.regAddress,
-                                 reg.sizeInBytes, *data};
+
+  USHORT func = 0;
+  decodeDeviceNumber(device_bus_func_number, NULL, NULL, &func);
+
+  VOODOO_IO_REQUEST inputData = {
+      .RequestType = IOCTRL_TYPE_WRITE,
+      .Function = (UINT8)func,
+      .Offset = reg.regAddress,
+      .Length = reg.sizeInBytes,
+      .Value = *data,
+  };
   VOODOO_IO_RESPONSE dummyOutputData = {0};
   DWORD bytesReturned = 0;
 
-  BOOL success = DeviceIoControl(hDevice, IOCTL_VOODOO_PCI_CONFIG,
+  VOODOO_DEVICE *device = getDeviceByDeviceNumber(device_bus_func_number);
+  if (device == NULL) {
+    return FXFALSE;
+  }
+
+  BOOL success = DeviceIoControl(device->hDevice, IOCTL_VOODOO_PCI_CONFIG,
                                  &inputData,              // Input buffer
                                  sizeof(inputData),       // Input buffer size
                                  &dummyOutputData,        // Output buffer
@@ -291,48 +446,29 @@ FX_EXPORT FxBool FX_CSTYLE pciSetConfigData(PciRegister reg,
 
 FX_EXPORT FxBool FX_CSTYLE pciFindCardMulti(FxU32 vendorID, FxU32 deviceID,
                                             FxU32 *devNum, FxU32 cardNum) {
-  // FxU32 deviceNumber;
-
-  DWORD bytesReturned = 0;
-
-  if (cardNum > 0) {
-    return FXFALSE;
-  }
-
   if (!pciOpen()) {
     return FXFALSE;
   }
-  BOOL success = DeviceIoControl(hDevice, IOCTL_VOODOO_GET_DEVICE_INFO,
-                                 NULL,                // Input buffer
-                                 0,                   // Input buffer size
-                                 &gDeviceInfo,        // Output buffer
-                                 sizeof(gDeviceInfo), // Output buffer size
-                                 &bytesReturned, NULL);
 
-  if (!success) {
-    printf("Failed to get device info. Error: %lu\n", GetLastError());
-    memset(&gDeviceInfo, 0, sizeof(gDeviceInfo));
-    return FXFALSE;
+  ULONG foundDevices = 0;
+
+  for (ULONG index = 0; index < gNumDevices; index++) {
+    // Ignore all slave chips. Our goal is to find the board, not every single
+    // VSA-100. hwcQueryDevices() probes all slave functions 1..N-1.
+    if (gDevices[index].gDeviceInfo.VendorId == vendorID &&
+        (gDevices[index].gDeviceInfo.DeviceId == deviceID ||
+         deviceID == 0xFFFF) &&
+        gDevices[index].gDeviceInfo.Function == 0) {
+      if (foundDevices == cardNum) {
+        *devNum = encodeDeviceNumber(gDevices[index].gDeviceInfo.Bus,
+                                     gDevices[index].gDeviceInfo.Slot, 0);
+        return FXTRUE;
+      }
+      foundDevices += 1;
+    }
   }
 
-  if (bytesReturned != sizeof(gDeviceInfo)) {
-    printf("Failed to get device info. Invalid size: %lu\n", bytesReturned);
-    memset(&gDeviceInfo, 0, sizeof(gDeviceInfo));
-    return FXFALSE;
-  }
-
-  if (gDeviceInfo.VendorId != vendorID ||
-      (gDeviceInfo.DeviceId != deviceID && deviceID != 0xFFFF)) {
-    printf(
-        "Failed to get device info. Invalid vendor or device ID: %04X:%04X\n",
-        gDeviceInfo.VendorId, gDeviceInfo.DeviceId);
-    memset(&gDeviceInfo, 0, sizeof(gDeviceInfo));
-    return FXFALSE;
-  }
-
-  // We don't use device number, hard code to 0
-  *devNum = 0;
-  return FXTRUE;
+  return FXFALSE;
 } /* pciFindCardMulti */
 
 /*----------------------------------------------------------------------
@@ -377,12 +513,7 @@ FX_EXPORT FxU32 *FX_CSTYLE pciMapCardMulti(FxU32 vendorID, FxU32 deviceID,
    */
   physAddress &= ~0xF;
 
-#if 0 
-   /* 4) have we mapped this device before? */
-   virtAddress = find_mapped_address(*devNum, addressNum);
-   if (virtAddress == 0x00UL) {
-#endif
-  /* 5) map the physical memory to virtual memory
+  /* 4) map the physical memory to virtual memory
    *
    * NB: Some systems (notably nt) require a bus # in addition to the
    * physical address in order to map a device. pciMapPhysicalToLinear
@@ -399,9 +530,6 @@ FX_EXPORT FxU32 *FX_CSTYLE pciMapCardMulti(FxU32 vendorID, FxU32 deviceID,
 
     virtAddress = 0x00UL;
   }
-  // set_mapped_address(*devNum, addressNum, virtAddress);
-  //}
-
   return (FxU32 *)virtAddress;
 } /* pciMapCardMulti */
 
@@ -419,38 +547,64 @@ FX_EXPORT FxBool FX_CSTYLE pciMapPhysicalToLinear(uintptr_t *linear_addr,
 } /* pciMapPhysicalToLinear */
 
 FX_ENTRY FxBool FX_CALL pciMapPhysicalDeviceToLinear(uintptr_t *linear_addr,
-                                                     FxU32 busNumber,
+                                                     FxU32 bus_number,
                                                      FxU32 physical_addr,
                                                      FxU32 *length) {
-  for (int barIndex = 0; barIndex < gDeviceInfo.MemBarCount; barIndex++) {
-    if (gDeviceInfo.MemBarPhysAddr[barIndex] != physical_addr) {
-      continue;
+  (void)bus_number;
+  for (ULONG index = 0; index < gNumDevices; index++) {
+    for (int barIndex = 0; barIndex < gDevices[index].gDeviceInfo.MemBarCount;
+         barIndex++) {
+      UINT64 barStart = gDevices[index].gDeviceInfo.MemBarPhysAddr[barIndex];
+      UINT64 barLen = gDevices[index].gDeviceInfo.MemBarLength[barIndex];
+      /*
+      Windows PnP gives the Master (Func 0) one 64 MB BAR0 covering [0xE0000000,
+      0xE4000000). mapSlavePhysical() then assigns:
+
+      Chip 0 (Master): 0xE0000000 (first 32 MB)
+      Chip 1 (Slave): 0xE2000000 (0xE0000000 + 32 MB)
+
+      Hence for SLI we need to range-check to find the master chip that contains
+      the region for our slave chip.
+
+      For single chip a range check is not needed and you could simply do:
+      gDevices[index].gDeviceInfo.MemBarPhysAddr[barIndex] != physical_addr
+      */
+      if (physical_addr < barStart || physical_addr - barStart >= barLen) {
+        continue;
+      }
+
+      if (gDevices[index].mappedBars[barIndex] == 0) {
+        VOODOO_MAP_BAR_REQUEST inputData = {barIndex};
+        VOODOO_MAP_BAR_RESPONSE outputData = {0};
+        DWORD bytesReturned = 0;
+
+        BOOL success =
+            DeviceIoControl(gDevices[index].hDevice, IOCTL_VOODOO_MAP_BAR,
+                            &inputData, sizeof(inputData), &outputData,
+                            sizeof(outputData), &bytesReturned, NULL);
+
+        if (!success) {
+          printf("Failed to map physical to linear. Error: %lu\n",
+                 GetLastError());
+          return FXFALSE;
+        }
+
+        if (bytesReturned != sizeof(outputData)) {
+          printf("Failed to map physical to linear. Invalid size: %lu\n",
+                 bytesReturned);
+          return FXFALSE;
+        }
+
+        gDevices[index].mappedBars[barIndex] =
+            (uintptr_t)outputData.UserAddress;
+      }
+
+      *length = (FxU32)(barLen - (physical_addr - barStart));
+      *linear_addr = gDevices[index].mappedBars[barIndex] +
+                     (uintptr_t)(physical_addr - barStart);
+      return FXTRUE;
     }
-
-    VOODOO_MAP_BAR_REQUEST inputData = {barIndex};
-    VOODOO_MAP_BAR_RESPONSE outputData = {0};
-    DWORD bytesReturned = 0;
-
-    BOOL success = DeviceIoControl(hDevice, IOCTL_VOODOO_MAP_BAR, &inputData,
-                                   sizeof(inputData), &outputData,
-                                   sizeof(outputData), &bytesReturned, NULL);
-
-    if (!success) {
-      printf("Failed to map physical to linear. Error: %lu\n", GetLastError());
-      return FXFALSE;
-    }
-
-    if (bytesReturned != sizeof(outputData)) {
-      printf("Failed to map physical to linear. Invalid size: %lu\n",
-             bytesReturned);
-      return FXFALSE;
-    }
-
-    *linear_addr = (uintptr_t)outputData.UserAddress;
-    *length = gDeviceInfo.MemBarLength[barIndex];
-    return FXTRUE;
   }
-
   return FXFALSE;
 }
 
