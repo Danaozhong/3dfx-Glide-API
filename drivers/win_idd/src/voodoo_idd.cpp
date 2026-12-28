@@ -1004,6 +1004,9 @@ NTSTATUS IndirectDeviceContext::SetVideoMode(UINT xRes, UINT yRes,
   WriteReg32(kRegVidProcCfg, (1u << 0) | (1u << 7) | (1u << 10) | (3u << 18) |
                                  (rs[20] ? (1u << 26) : 0));
 
+  // Make sure VGA timing is enabled & SST_VGA0_EXTENSIONS are enabled.
+  WriteReg32(kRegVgaInit0, (ReadReg32(kRegVgaInit0) & ~1u) | (1u << 6));
+
   return STATUS_SUCCESS; /* success! */
 }
 
