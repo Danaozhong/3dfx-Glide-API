@@ -599,6 +599,7 @@ const DISPLAYCONFIG_VIDEO_SIGNAL_INFO
         dispinfo(1600, 1024), /* GR_RESOLUTION_1600x1024 */
         dispinfo(1792, 1344), /* GR_RESOLUTION_1792x1344 */
         dispinfo(1856, 1392), /* GR_RESOLUTION_1856x1392 */
+        dispinfo(1920, 1080), /* GR_RESOLUTION_1920x1080 */
         dispinfo(1920, 1440), /* GR_RESOLUTION_1920x1440 */
         dispinfo(2048, 1536), /* GR_RESOLUTION_2048x1536 */
         dispinfo(1280, 720),  /* GR_RESOLUTION_1280x720 */
