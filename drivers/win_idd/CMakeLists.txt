@@ -34,6 +34,7 @@ target_link_libraries(voodoo_idd PRIVATE
     avrt.lib
     ole32.lib
     cfgmgr32.lib
+    ntdll.lib
 )
 
 # 5. Preprocessor Definitions required for UMDF 2 + IddCx
@@ -48,3 +49,4 @@ target_compile_definitions(voodoo_idd PRIVATE
 )
 
 target_compile_features(voodoo_idd PRIVATE cxx_std_20)
+target_compile_options(voodoo_idd PRIVATE /Zc:strictStrings-)

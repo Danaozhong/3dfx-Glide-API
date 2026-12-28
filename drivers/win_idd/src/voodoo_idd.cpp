@@ -7,11 +7,10 @@ https://msdn.microsoft.com/en-us/library/windows/hardware/mt761968(v=vs.85).aspx
 */
 
 #include <algorithm>
+#include <string>
 
-#include <cfgmgr32.h>
-
-#include <initguid.h>
 #include "voodoo_idd.h"
+#include <initguid.h>
 
 // #include "Driver.tmh"
 
@@ -34,6 +33,10 @@ EVT_IDD_CX_MONITOR_QUERY_TARGET_MODES VoodooIddEvtMonitorQueryModes;
 
 EVT_IDD_CX_MONITOR_ASSIGN_SWAPCHAIN VoodooIddEvtMonitorAssignSwapChain;
 EVT_IDD_CX_MONITOR_UNASSIGN_SWAPCHAIN VoodooIddEvtMonitorUnassignSwapChain;
+
+
+DEFINE_GUID(GUID_DEVINTERFACE_Voodoo, 0x112d25fc, 0x8230, 0x47b6, 0xa4, 0x3e, 0x28, 0x83, 0xa3, 0x0f, 0x29, 0x05);
+
 
 namespace {
 constexpr uint16_t kModeTable[][24] = {
@@ -459,7 +462,7 @@ void SwapChainProcessor::RunCore() {
           UINT32 dstOffset = (yOffset + y) * rowBytes + xOffset * 4;
           if (dstOffset + rowRectBytes <= m_LfbSize) {
             const uint8_t *row =
-                src + (yOffset + y) * srcRowPitch + xOffset * 4;
+                srcData + (yOffset + y) * srcRowPitch + xOffset * 4;
             memcpy(m_Lfb + dstOffset, row, rowRectBytes);
           }
         }
@@ -1080,7 +1083,7 @@ void IndirectDeviceContext::AssignSwapChain(IDDCX_SWAPCHAIN SwapChain,
   } else {
     // Create a new swap-chain processing thread
     m_ProcessingThread.reset(new SwapChainProcessor(
-        SwapChain, Device, NewFrameEvent, m_Lfb, m_DeviceInfo.Bar1Length));
+        SwapChain, Device, NewFrameEvent, m_Lfb, m_DeviceInfo.MemBarLength[1]));
   }
 }
 
@@ -1122,7 +1125,7 @@ _Use_decl_annotations_ NTSTATUS VoodooIddEvtAdapterCommitModes(
   for (UINT i = 0; i < pInArgs->PathCount; ++i) {
     const IDDCX_PATH &path = pInArgs->pPaths[i];
     if (path.Flags & IDDCX_PATH_FLAGS_ACTIVE) {
-      auto &sig = path.TargetVideoSignalInfo.targetVideoSignalInfo;
+      auto &sig = path.TargetVideoSignalInfo;
       auto width = sig.activeSize.cx;
       auto height = sig.activeSize.cy;
       auto refresh = 60;

@@ -59,7 +59,7 @@ WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(FILE_OBJECT_CONTEXT, GetFileObjectContext)
 
 static const ULONG kPciEnable = 0x80000000;
 static const PULONG kPciConfigAddressRegister = (PULONG)0xCF8;
-static const PULONG kPciConfigDataRegister = (PULONG)0xCFC;
+static const PUCHAR kPciConfigDataRegister = (PUCHAR)0xCFC;
 
 // The driver creates a virtual IDD (display) device for the IDD driver to attach to.
 // Below properties are used to create the virtual IDD device.
@@ -67,7 +67,7 @@ DECLARE_CONST_UNICODE_STRING(VoodooIddDeviceId, L"VOODOO\\Display");
 DECLARE_CONST_UNICODE_STRING(VoodooIddHardwareId, L"VOODOO\\Display");
 DECLARE_CONST_UNICODE_STRING(VoodooIddInstanceId, L"0");
 DECLARE_CONST_UNICODE_STRING(VoodooIddDeviceText, L"Voodoo Local Display Adapter");
-DECLARE_CONST_UNICODE_STRING(VodoooIddDeviceLocation, L"on 3dfx Voodoo PCI Adapter");
+DECLARE_CONST_UNICODE_STRING(VoodooIddDeviceLocation, L"on 3dfx Voodoo PCI Adapter");
 
 NTSTATUS
 DriverEntry(_In_ PDRIVER_OBJECT DriverObject,
@@ -471,7 +471,7 @@ NTSTATUS VoodooCreateDisplayPdo(_In_ WDFDEVICE ParentDevice) {
         WdfDeviceInitFree(pdoInit);
         return status;
     }
-    status = WdfPdoInitAddDeviceText(pdoInit, &VoodooIddDeviceText, &VodooIddDeviceLocation, 0x409);
+    status = WdfPdoInitAddDeviceText(pdoInit, &VoodooIddDeviceText, &VoodooIddDeviceLocation, 0x409);
     if (!NT_SUCCESS(status)) {
         KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL,
                    "VoodooCreateDisplayPdo: WdfPdoInitAddDeviceText failed: 0x%x\n",
@@ -882,7 +882,7 @@ VOID VoodooEvtIoDeviceControl(_In_ WDFQUEUE Queue, _In_ WDFREQUEST Request,
         WRITE_PORT_ULONG(kPciConfigAddressRegister, configAddress);
 
         // Do the actual read or write.
-        ULONG_PTR port =
+        PVOID port =
             kPciConfigDataRegister + (ioReadWriteRequest.Offset & 3);
         if (ioReadWriteRequest.RequestType == IOCTRL_TYPE_READ) {
           ULONG portValue = ReadPort(port, ioReadWriteRequest.Length);
@@ -896,7 +896,7 @@ VOID VoodooEvtIoDeviceControl(_In_ WDFQUEUE Queue, _In_ WDFREQUEST Request,
       }
     } else {
       // handle a Port I/O request (reading from BAR2)
-      ULONG_PTR port = (ULONG_PTR)(deviceContext->IoPhysAddr.QuadPart +
+      PVOID port = (PVOID)(deviceContext->IoPhysAddr.QuadPart +
                                    ioReadWriteRequest.Offset);
 
       if (ioReadWriteRequest.RequestType == IOCTRL_TYPE_READ) {
