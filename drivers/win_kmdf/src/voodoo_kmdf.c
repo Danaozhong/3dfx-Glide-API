@@ -15,7 +15,9 @@ EVT_WDF_DEVICE_FILE_CREATE VoodooEvtDeviceFileCreate;
 EVT_WDF_FILE_CLEANUP VoodooEvtFileCleanup;
 EVT_WDF_FILE_CLOSE VoodooEvtFileClose;
 
+// Helper functions
 NTSTATUS VoodooCreateQueue(_In_ WDFDEVICE Device);
+NTSTATUS VoodooCreateDisplayPdo(_In_ WDFDEVICE ParentDevice);
 
 typedef struct _BAR_MEMORY {
   PHYSICAL_ADDRESS PhysAddr;
@@ -58,6 +60,14 @@ WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(FILE_OBJECT_CONTEXT, GetFileObjectContext)
 static const ULONG kPciEnable = 0x80000000;
 static const PULONG kPciConfigAddressRegister = (PULONG)0xCF8;
 static const PULONG kPciConfigDataRegister = (PULONG)0xCFC;
+
+// The driver creates a virtual IDD (display) device for the IDD driver to attach to.
+// Below properties are used to create the virtual IDD device.
+DECLARE_CONST_UNICODE_STRING(VoodooIddDeviceId, L"VOODOO\\Display");
+DECLARE_CONST_UNICODE_STRING(VoodooIddHardwareId, L"VOODOO\\Display");
+DECLARE_CONST_UNICODE_STRING(VoodooIddInstanceId, L"0");
+DECLARE_CONST_UNICODE_STRING(VoodooIddDeviceText, L"Voodoo Local Display Adapter");
+DECLARE_CONST_UNICODE_STRING(VodoooIddDeviceLocation, L"on 3dfx Voodoo PCI Adapter");
 
 NTSTATUS
 DriverEntry(_In_ PDRIVER_OBJECT DriverObject,
@@ -167,6 +177,13 @@ VoodooEvtDeviceAdd(_In_ WDFDRIVER Driver, _Inout_ PWDFDEVICE_INIT DeviceInit) {
   deviceContext->Slot = 0;
   deviceContext->Function = 0;
 
+  // Create a virtual display device object for our IDD driver (2D) to attach to.
+  status = VoodooCreateDisplayPdo(hDevice);
+  if (!NT_SUCCESS(status)) {
+    KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL,
+               "VoodooCreateDisplayPdo failed: 0x%x\n", status));
+    return status;
+  }
   return status;
 }
 
@@ -418,6 +435,92 @@ VoodooCreateQueue(_In_ WDFDEVICE Device) {
       WdfIoQueueCreate(Device, &queueConfig, WDF_NO_OBJECT_ATTRIBUTES, &queue);
 
   return status;
+}
+
+NTSTATUS VoodooCreateDisplayPdo(_In_ WDFDEVICE ParentDevice) {
+    PWDFDEVICE_INIT pdoInit = WdfPdoInitAllocate(ParentDevice);
+    if (pdoInit == NULL) {
+        KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL,
+                   "VoodooCreateDisplayPdo: WdfPdoInitAllocate failed\n"));
+        return STATUS_UNSUCCESSFUL;
+    }
+
+    WdfDeviceInitSetDeviceType(pdoInit, FILE_DEVICE_SCREEN);
+
+    NTSTATUS status = WdfPdoInitAssignDeviceID(pdoInit, &VoodooIddDeviceId);
+    if (!NT_SUCCESS(status)) {
+        KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL,
+                   "VoodooCreateDisplayPdo: WdfPdoInitAssignDeviceID failed: 0x%x\n",
+                   status));
+        WdfDeviceInitFree(pdoInit);
+        return status;
+    }
+    status = WdfPdoInitAddHardwareID(pdoInit, &VoodooIddHardwareId);
+    if (!NT_SUCCESS(status)) {
+        KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL,
+                   "VoodooCreateDisplayPdo: WdfPdoInitAddHardwareID failed: 0x%x\n",
+                   status));
+        WdfDeviceInitFree(pdoInit);
+        return status;
+    }
+    status = WdfPdoInitAssignInstanceID(pdoInit, &VoodooIddInstanceId);
+    if (!NT_SUCCESS(status)) {
+        KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL,
+                   "VoodooCreateDisplayPdo: WdfPdoInitAssignInstanceID failed: 0x%x\n",
+                   status));
+        WdfDeviceInitFree(pdoInit);
+        return status;
+    }
+    status = WdfPdoInitAddDeviceText(pdoInit, &VoodooIddDeviceText, &VodooIddDeviceLocation, 0x409);
+    if (!NT_SUCCESS(status)) {
+        KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL,
+                   "VoodooCreateDisplayPdo: WdfPdoInitAddDeviceText failed: 0x%x\n",
+                   status));
+        WdfDeviceInitFree(pdoInit);
+        return status;
+    }
+    WdfPdoInitSetDefaultLocale(pdoInit, 0x409);
+
+    WDFDEVICE hChildDevice;
+    status = WdfDeviceCreate(&pdoInit, WDF_NO_OBJECT_ATTRIBUTES, &hChildDevice);
+    if (!NT_SUCCESS(status)) {
+        KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL,
+                   "VoodooCreateDisplayPdo: WdfDeviceCreate failed: 0x%x\n",
+                   status));
+        if (pdoInit != NULL) {
+            WdfDeviceInitFree(pdoInit);
+        }
+        return status;
+    }
+
+    // Device was created successfully, next, set the PnP capabilities.
+    WDF_DEVICE_PNP_CAPABILITIES capabilities;
+    WDF_DEVICE_PNP_CAPABILITIES_INIT(&capabilities);
+    capabilities.Removable = WdfFalse;
+    capabilities.SurpriseRemovalOK = WdfTrue;
+    capabilities.UniqueID = WdfFalse;
+    WdfDeviceSetPnpCapabilities(hChildDevice, &capabilities);
+
+    WDF_DEVICE_POWER_CAPABILITIES powerCaps;
+    WDF_DEVICE_POWER_CAPABILITIES_INIT(&powerCaps);
+    powerCaps.DeviceState[PowerSystemWorking]   = PowerDeviceD0;
+    powerCaps.DeviceState[PowerSystemSleeping1] = PowerDeviceD3;
+    powerCaps.DeviceState[PowerSystemSleeping2] = PowerDeviceD3;
+    powerCaps.DeviceState[PowerSystemSleeping3] = PowerDeviceD3;
+    powerCaps.DeviceState[PowerSystemHibernate] = PowerDeviceD3;
+    powerCaps.DeviceState[PowerSystemShutdown]  = PowerDeviceD3;
+    WdfDeviceSetPowerCapabilities(hChildDevice, &powerCaps);
+
+    status = WdfFdoAddStaticChild(ParentDevice, hChildDevice);
+    if (!NT_SUCCESS(status)) {
+        KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL,
+                   "VoodooCreateDisplayPdo: WdfFdoAddStaticChild failed: 0x%x\n",
+                   status));
+        WdfObjectDelete(hChildDevice);
+        return status;
+    }
+
+    return STATUS_SUCCESS;
 }
 
 VOID WritePort(PVOID port, ULONG value, ULONG length) {

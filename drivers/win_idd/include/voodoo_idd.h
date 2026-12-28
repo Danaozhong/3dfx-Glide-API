@@ -1,0 +1,162 @@
+#ifndef VOODOO_IDD_H
+#define VOODOO_IDD_H
+
+#define NOMINMAX
+#include <windows.h>
+#include <bugcodes.h>
+#include <wudfwdm.h>
+#include <wdf.h>
+#include <iddcx.h>
+#include <dxgi1_5.h>
+#include <d3d11_2.h>
+#include <avrt.h>
+#include <wrl.h>
+#include <cfgmgr32.h>
+
+
+#include <cstdint>
+#include <memory>
+#include <vector>
+
+#include "voodoo_ioctrl.h"
+
+namespace Microsoft
+{
+    namespace WRL
+    {
+        namespace Wrappers
+        {
+            // Adds a wrapper for thread handles to the existing set of WRL handle wrapper classes
+            typedef HandleT<HandleTraits::HANDLENullTraits> Thread;
+        }
+    }
+}
+
+namespace Microsoft
+{
+    namespace IndirectDisp
+    {
+        #if 1
+        /// <summary>
+        /// Manages the creation and lifetime of a Direct3D render device.
+        /// </summary>
+        struct Direct3DDevice
+        {
+            Direct3DDevice(LUID AdapterLuid);
+            Direct3DDevice();
+            HRESULT Init();
+
+            LUID AdapterLuid;
+            Microsoft::WRL::ComPtr<IDXGIFactory5> DxgiFactory;
+            Microsoft::WRL::ComPtr<IDXGIAdapter1> Adapter;
+            Microsoft::WRL::ComPtr<ID3D11Device> Device;
+            Microsoft::WRL::ComPtr<ID3D11DeviceContext> DeviceContext;
+        };
+
+        /// <summary>
+        /// Manages a thread that consumes buffers from an indirect display swap-chain object.
+        /// </summary>
+        class SwapChainProcessor
+        {
+        public:
+            /// Initializes a new instance of the SwapChainProcessor class.
+            /// </summary>
+            /// <param name="hSwapChain">The swap chain object to process.</param>
+            /// <param name="Device">The Direct3D device to use.</param>
+            /// <param name="NewFrameEvent">The event to signal when a new frame is available.</param>
+            /// <param name="Lfb">The Voodoo's Local Frame Buffer (LFB).</param>
+            /// <param name="LfbSize">The size of the LFB.</param>
+            SwapChainProcessor(IDDCX_SWAPCHAIN hSwapChain, std::shared_ptr<Direct3DDevice> Device, HANDLE NewFrameEvent, uint8_t* Lfb, uint32_t LfbSize);
+            ~SwapChainProcessor();
+
+        private:
+            static DWORD CALLBACK RunThread(LPVOID Argument);
+
+            void Run();
+            void RunCore();
+
+        public:
+            IDDCX_SWAPCHAIN m_hSwapChain;
+            std::shared_ptr<Direct3DDevice> m_Device;
+            HANDLE m_hAvailableBufferEvent;
+
+            // To copy the window content from the video RAM to CPU memory.
+            Microsoft::WRL::ComPtr<ID3D11Texture2D> m_StagingTex;
+            UINT m_StagingWidth = 0;
+            UINT m_StagingHeight = 0;
+
+            uint8_t* m_Lfb=  nullptr;
+            uint32_t m_LfbSize = 0;
+            Microsoft::WRL::Wrappers::Thread m_hThread{};
+            Microsoft::WRL::Wrappers::Event m_hTerminateEvent{};
+        };
+#endif
+        /// <summary>
+        /// Provides a sample implementation of an indirect display driver.
+        /// </summary>
+        class IndirectDeviceContext
+        {
+        public:
+            IndirectDeviceContext(_In_ WDFDEVICE WdfDevice);
+            virtual ~IndirectDeviceContext();
+
+            void InitAdapter();
+            void FinishInit();
+
+            CONFIGRET OpenVoodooDevice();
+            void CloseVoodooDevice();
+
+            /// Writes a 32-bit value to a BAR0 MM I/O register.
+            void WriteReg32(uint32_t offset, uint32_t value);
+
+            /// Reads a 32-bit value from a BAR0 MM I/O register.
+            uint32_t ReadReg32(uint32_t offset);
+
+            /// Writes a value to a BAR2 I/O port (legacy VGA I/O).
+            void WriteIoPort(uint32_t offset, uint32_t val, uint32_t len);
+
+            /// Reads a value from a BAR2 I/O port (legacy VGA I/O).
+            uint32_t ReadIoPort(uint32_t offset, uint32_t len);
+
+            /**
+             * Programs the Voodoo timing registers (CRTC, SEQ, ATTR, pllCtrl0, dacMode).
+             * @param xRes The width of the video mode.
+             * @param yRes The height of the video mode.
+             * @param refresh The refresh rate of the video mode.
+             * @return STATUS_SUCCESS if the video mode was set successfully, otherwise an error code.
+            */
+            NTSTATUS SetVideoMode(UINT xRes, UINT yRes, UINT refresh);
+
+            void DisableVideoOutput();
+
+            void CreateMonitor(unsigned int index);
+
+            void AssignSwapChain(IDDCX_SWAPCHAIN SwapChain, LUID RenderAdapter, HANDLE NewFrameEvent);
+            void UnassignSwapChain();
+
+        protected:
+
+            HANDLE m_hVoodoo;
+            VOODOO_DEVICE_INFO m_DeviceInfo;
+            
+            /// The pointer to the MM I/O registers mapped to user space.
+            volatile uint32_t* m_Mmio;
+
+            /// The frame buffer memory mapped to user space.
+            uint8_t* m_Lfb;
+
+            WDFDEVICE m_WdfDevice;
+            IDDCX_ADAPTER m_Adapter;
+            IDDCX_MONITOR m_Monitor;
+            IDDCX_MONITOR m_Monitor2;
+
+            std::unique_ptr<SwapChainProcessor> m_ProcessingThread;
+
+        public:
+            static const DISPLAYCONFIG_VIDEO_SIGNAL_INFO s_KnownMonitorModes[];
+            static const BYTE s_KnownMonitorEdid[];
+        };
+    }
+}
+
+#endif
