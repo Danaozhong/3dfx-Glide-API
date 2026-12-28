@@ -7,8 +7,6 @@ https://msdn.microsoft.com/en-us/library/windows/hardware/mt761968(v=vs.85).aspx
 */
 
 #include <algorithm>
-#include <cstdarg>
-#include <cstdio>
 #include <string>
 
 #include "voodoo_idd.h"
@@ -72,15 +70,6 @@ constexpr uint32_t kRegVidDesktopOverlayStride = 0xE8;
 
 constexpr uint32_t kVideo2xModeEnabledFlag = 1u << 26;
 constexpr uint32_t kHalfModeFlag = 1u << 4;
-
-void VoodooLog(const char *fmt, ...) {
-  char buf[512];
-  va_list args;
-  va_start(args, fmt);
-  vsnprintf(buf, sizeof(buf), fmt, args);
-  va_end(args);
-  OutputDebugStringA(buf);
-}
 
 /**
  * Finds the best video mode for the given width, height, and refresh rate.
@@ -809,12 +798,9 @@ void IndirectDeviceContext::WriteIoPort(uint32_t offset, uint32_t val,
   };
   VOODOO_IO_RESPONSE DummyResponse{};
   DWORD length = 0;
-  if (!DeviceIoControl(m_hVoodoo, IOCTL_VOODOO_PORT_IO, &WriteIoRequest,
-                       sizeof(WriteIoRequest), &DummyResponse,
-                       sizeof(DummyResponse), &length, nullptr)) {
-    VoodooLog("voodoo_idd: WriteIoPort(0x%02X, 0x%04X, len=%u) FAILED err=%lu\n",
-              offset, val, len, GetLastError());
-  }
+  DeviceIoControl(m_hVoodoo, IOCTL_VOODOO_PORT_IO, &WriteIoRequest,
+                  sizeof(WriteIoRequest), &DummyResponse, sizeof(DummyResponse),
+                  &length, nullptr);
 }
 
 uint32_t IndirectDeviceContext::ReadIoPort(uint32_t offset, uint32_t len) {
@@ -826,12 +812,9 @@ uint32_t IndirectDeviceContext::ReadIoPort(uint32_t offset, uint32_t len) {
   };
   VOODOO_IO_RESPONSE ReadIoResponse{};
   DWORD length = 0;
-  if (!DeviceIoControl(m_hVoodoo, IOCTL_VOODOO_PORT_IO, &ReadIoRequest,
-                       sizeof(ReadIoRequest), &ReadIoResponse,
-                       sizeof(ReadIoResponse), &length, nullptr)) {
-    VoodooLog("voodoo_idd: ReadIoPort(0x%02X, len=%u) FAILED err=%lu\n", offset,
-              len, GetLastError());
-  }
+  DeviceIoControl(m_hVoodoo, IOCTL_VOODOO_PORT_IO, &ReadIoRequest,
+                  sizeof(ReadIoRequest), &ReadIoResponse,
+                  sizeof(ReadIoResponse), &length, nullptr);
   return ReadIoResponse.Value;
 }
 
@@ -844,23 +827,13 @@ NTSTATUS IndirectDeviceContext::SetVideoMode(UINT xRes, UINT yRes,
 #ifndef H3VDD
   uint32_t scanlinedouble;
 #endif
-  VoodooLog("voodoo_idd: SetVideoMode(%u x %u @ %u Hz) mmio=%p lfb=%p rs=%p\n",
-            xRes, yRes, refresh, static_cast<const volatile void *>(m_Mmio),
-            static_cast<const void *>(m_Lfb), static_cast<const void *>(rs));
-
   // No resolution/refresh rate found.
   if (rs == nullptr) {
-    VoodooLog("voodoo_idd: SetVideoMode: mode not found in kModeTable\n");
     return STATUS_INVALID_PARAMETER;
   }
   if (!m_Mmio) {
-    VoodooLog("voodoo_idd: SetVideoMode: m_Mmio is null\n");
     return STATUS_UNSUCCESSFUL;
   }
-
-  // Ensure VGA is enabled and 3dfx extended CRTC registers (0x1A/0x1B) are
-  // accessible before programming CRTC timings.
-  WriteReg32(kRegVgaInit0, (ReadReg32(kRegVgaInit0) & ~1u) | (1u << 6));
 
 #ifndef H3VDD
   scanlinedouble = (yRes != /* vDispEnd */ ((((rs[15] << 8) & 0x400) |
@@ -1031,20 +1004,10 @@ NTSTATUS IndirectDeviceContext::SetVideoMode(UINT xRes, UINT yRes,
   WriteReg32(kRegVidProcCfg, (1u << 0) | (1u << 7) | (1u << 10) | (3u << 18) |
                                  (rs[20] ? (1u << 26) : 0));
 
-  VoodooLog(
-      "voodoo_idd: SetVideoMode done: vgaInit0=0x%08X pllCtrl0=0x%08X "
-      "dacMode=0x%08X vidProcCfg=0x%08X vidScreenSize=0x%08X "
-      "desktopAddr=0x%08X desktopStride=0x%08X\n",
-      ReadReg32(kRegVgaInit0), ReadReg32(kRegPllCtrl0), ReadReg32(kRegDacMode),
-      ReadReg32(kRegVidProcCfg), ReadReg32(kRegVidScreenSize),
-      ReadReg32(kRegVidDesktopStartAddr),
-      ReadReg32(kRegVidDesktopOverlayStride));
-
   return STATUS_SUCCESS; /* success! */
 }
 
 void IndirectDeviceContext::DisableVideoOutput() {
-  VoodooLog("voodoo_idd: DisableVideoOutput called\n");
   WriteReg32(kRegVidProcCfg, ReadReg32(kRegVidProcCfg) & ~(1u << 7));
 }
 
@@ -1159,7 +1122,6 @@ _Use_decl_annotations_ NTSTATUS VoodooIddEvtAdapterCommitModes(
   // should be turned off).
   // ==============================
   auto *pContext = WdfObjectGet_IndirectDeviceContextWrapper(AdapterObject);
-  VoodooLog("voodoo_idd: CommitModes PathCount=%u\n", pInArgs->PathCount);
   for (UINT i = 0; i < pInArgs->PathCount; ++i) {
     const IDDCX_PATH &path = pInArgs->pPaths[i];
     if (path.Flags & IDDCX_PATH_FLAGS_ACTIVE) {
@@ -1171,15 +1133,8 @@ _Use_decl_annotations_ NTSTATUS VoodooIddEvtAdapterCommitModes(
       if ((sig.vSyncFreq.Denominator != 0)) {
         refresh = sig.vSyncFreq.Numerator / sig.vSyncFreq.Denominator;
       }
-      VoodooLog(
-          "voodoo_idd: CommitModes path[%u] ACTIVE flags=0x%X %ux%u "
-          "vSync=%u/%u -> %uHz\n",
-          i, path.Flags, width, height, sig.vSyncFreq.Numerator,
-          sig.vSyncFreq.Denominator, refresh);
       pContext->pContext->SetVideoMode(width, height, refresh);
     } else {
-      VoodooLog("voodoo_idd: CommitModes path[%u] INACTIVE flags=0x%X\n", i,
-                path.Flags);
       pContext->pContext->DisableVideoOutput();
     }
   }
