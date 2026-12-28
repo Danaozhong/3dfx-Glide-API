@@ -782,10 +782,10 @@ VOID VoodooEvtIoDeviceControl(_In_ WDFQUEUE Queue, _In_ WDFREQUEST Request,
         ULONG_PTR port =
             kPciConfigDataRegister + (ioReadWriteRequest.Offset & 3);
         if (ioReadWriteRequest.RequestType == IOCTRL_TYPE_READ) {
-          value = ReadPort(port, ioReadWriteRequest.Length);
+          ULONG portValue = ReadPort(port, ioReadWriteRequest.Length);
           VOODOO_IO_RESPONSE *outputResponse =
               (VOODOO_IO_RESPONSE *)outputBuffer;
-          outputResponse->Value = value;
+          outputResponse->Value = portValue;
         } else {
           WritePort(port, ioReadWriteRequest.Value, ioReadWriteRequest.Length);
         }
@@ -798,9 +798,9 @@ VOID VoodooEvtIoDeviceControl(_In_ WDFQUEUE Queue, _In_ WDFREQUEST Request,
 
       if (ioReadWriteRequest.RequestType == IOCTRL_TYPE_READ) {
         // Read Port I/O Value.
-        value = ReadPort(port, ioReadWriteRequest.Length);
+        ULONG portValue = ReadPort(port, ioReadWriteRequest.Length);
         VOODOO_IO_RESPONSE *outputResponse = (VOODOO_IO_RESPONSE *)outputBuffer;
-        outputResponse->Value = value;
+        outputResponse->Value = portValue;
       } else {
         // Write Port I/O Value.
         WritePort(port, ioReadWriteRequest.Value, ioReadWriteRequest.Length);
