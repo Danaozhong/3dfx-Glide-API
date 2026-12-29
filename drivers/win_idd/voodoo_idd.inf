@@ -1,0 +1,76 @@
+;
+; IddSampleDriver.inf
+;
+
+[Version]
+PnpLockdown=1
+Signature="$Windows NT$"
+ClassGUID = {4D36E968-E325-11CE-BFC1-08002BE10318}
+Class = Display
+ClassVer = 2.0
+Provider=%ManufacturerName%
+CatalogFile=voodoo_idd.cat
+DriverVer= 12/28/2026,1.0.1.0;
+
+[Manufacturer]
+%ManufacturerName%=Standard,NTamd64.10.0...16299
+
+[Standard.NTamd64.10.0...16299]
+%DeviceName%=MyDevice_Install, VOODOO\Display
+
+[SourceDisksFiles]
+voodoo_idd.dll=1
+
+[SourceDisksNames]
+1 = %DiskName%
+
+; =================== UMDF Device ==================================
+
+[MyDevice_Install.NT]
+CopyFiles=UMDriverCopy
+
+[MyDevice_Install.NT.hw]
+AddReg = MyDevice_HardwareDeviceSettings
+
+[MyDevice_HardwareDeviceSettings]
+HKR,, "UpperFilters",  %REG_MULTI_SZ%, "IndirectKmd"
+HKR, "WUDF", "DeviceGroupId", %REG_SZ%, "VoodooIddGroup"
+
+[MyDevice_Install.NT.Services]
+AddService=WUDFRd,0x000001fa,WUDFRD_ServiceInstall
+
+[MyDevice_Install.NT.Wdf]
+UmdfService=voodoo_idd,VoodooIdd_Install
+UmdfServiceOrder=voodoo_idd
+UmdfKernelModeClientPolicy = AllowKernelModeClients
+
+[VoodooIdd_Install]
+UmdfLibraryVersion=2.15.0
+ServiceBinary=%13%\voodoo_idd.dll
+UmdfExtensions = IddCx0102
+
+[WUDFRD_ServiceInstall]
+DisplayName = %WudfRdDisplayName%
+ServiceType = 1
+StartType = 3
+ErrorControl = 1
+ServiceBinary = %12%\WUDFRd.sys
+
+[DestinationDirs]
+UMDriverCopy=13
+
+[UMDriverCopy]
+voodoo_idd.dll
+
+; =================== Generic ==================================
+
+[Strings]
+ManufacturerName="3dfx Interactive, Inc."
+DiskName = "https://github.com/Danaozhong/3dfx-Glide-API/" ; TODO: Replace with driver disk name
+WudfRdDisplayName="Windows Driver Foundation - User-mode Driver Framework Reflector"
+DeviceName="3dfx Voodoo IDD Display"
+
+REG_MULTI_SZ  = 0x00010000
+REG_SZ        = 0x00000000
+REG_EXPAND_SZ = 0x00020000
+REG_DWORD     = 0x00010001

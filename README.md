@@ -39,7 +39,13 @@ This library does not intend to change the original 3dfx Glide API or its behavi
 - **Voodoo Banshee / Voodoo3 direct frame-buffer access on Linux** ([#54](https://github.com/Danaozhong/3dfx-Glide-API/pull/54), [#58](https://github.com/Danaozhong/3dfx-Glide-API/pull/58)): Maps the full 32 MB. This resolves crashes in games that directly access the frame buffer on Voodoo Banshee/3 (Linux only).
 - **FXT1 alpha texture compression fix** ([#52](https://github.com/Danaozhong/3dfx-Glide-API/pull/52)): Fixes misclassifying partially transparent FXT1 texture blocks. This resolves visual artifacts on partially transparent compressed textures (all platforms).
 - **SourceForge, 64-bit, and MinGW fixes** ([#39](https://github.com/Danaozhong/3dfx-Glide-API/pull/39), [#43](https://github.com/Danaozhong/3dfx-Glide-API/pull/43)): Fixes an out-of-bounds loop in `_grBufferNumPending` and incorrect pointer arithmetic in 32-bit MinGW builds. These bugs were introduced by the community in ~2003 and do not affect the original Glide releases.
-- **Command FIFO stall when the FIFO is empty** ([#69](https://github.com/Danaozhong/3dfx-Glide-API/pull/69)): Glide2/3 could wait forever on the FIFO when the writer had come exactly one full lap around (the chip had consumed everything in one cycle). The bug and the fix were found by **gtxe** in [voodoo5_glide2x.ovl](https://codeberg.org/gtxe/voodoo5_glide2x.ovl), where it showed up as a hang in Schleichfahrt on a Voodoo5.
+- **Command FIFO stall when the FIFO is empty** ([#69](https://github.com/Danaozhong/3dfx-Glide-API/pull/69)): Glide2/3 could wait forever on the FIFO when the writer had come exactly one full lap around (the chip had consumed everything in one cycle). The bug and the fix were found by **gtxe** in [voodoo5_glide2x.ovl](https://codeberg.org/gtxe/voodoo5_glide2x.ovl).
+
+## 3dfx Windows 10/11 Driver
+
+This repository also contains a basic display driver for Windows 10 or newer. It supports 2D desktop rendering and 3dfx Glide applications. OpenGL and DirectX are not supported yet.
+
+For more details, please read [the documentation](drivers/win_kmdf/README.md).
 
 ## `CSIM` - The Chip Simulator
 

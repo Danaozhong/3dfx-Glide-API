@@ -31,7 +31,15 @@ jobs:
         cd bin_win_x64
         cmake -A x64 ../drivers/win_kmdf
         cmake --build . --config ${{ matrix.build_type }}
+
+    - name: Generate Windows IDD Display Driver (Windows, x64)
+      run: |
+        mkdir bin_idd_win_x64
+        cd bin_idd_win_x64
+        cmake -A x64 ../drivers/win_idd
+        cmake --build . --config ${{ matrix.build_type }}
     
+
     - name: Package and Test-Sign Driver
       run: |
         $inf2cat  = (Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -Recurse -Filter "Inf2Cat.exe" | Select-Object -Last 1).FullName
@@ -41,20 +49,30 @@ jobs:
         cp bin_win_x64/${{ matrix.build_type }}/*.sys package
         cp drivers/win_kmdf/voodoo_kmdf.inf package
 
+        cp bin_idd_win_x64/${{ matrix.build_type }}/*.dll package
+        cp drivers/win_idd/voodoo_idd.inf package
+
         $cert = New-SelfSignedCertificate `
           -Type CodeSigningCert `
           -Subject "CN=3dfx Voodoo KMDF Driver" `
           -CertStoreLocation "Cert:\CurrentUser\My"
         Export-Certificate -Cert $cert -FilePath "package\voodoo_test.cer" | Out-Null
 
-        & $signtool sign /v /fd SHA256 /s My /sha1 $cert.Thumbprint /n "3dfx Voodoo KMDF Driver" package\voodoo_kmdf.sys
+        & $signtool sign /v /fd SHA256 /s My /sha1 $cert.Thumbprint package\voodoo_kmdf.sys
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } 
+
+        & $signtool sign /v /fd SHA256 /s My /sha1 $cert.Thumbprint package\voodoo_idd.dll
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } 
 
         & $inf2cat /driver:"$((Resolve-Path package).Path)" /os:10_X64 /verbose
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } 
         
-        & $signtool sign /v /fd SHA256 /s My /sha1 $cert.Thumbprint /n "3dfx Voodoo KMDF Driver" package\voodoo_kmdf.cat
-
+        & $signtool sign /v /fd SHA256 /s My /sha1 $cert.Thumbprint package\voodoo_kmdf.cat
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } 
+        
+        & $signtool sign /v /fd SHA256 /s My /sha1 $cert.Thumbprint package\voodoo_idd.cat
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        
     - name: Build Glide2x (x32)
       run: |
         cmake -B build_win32_glide2 -A Win32 -DBUILD_32BIT=ON -DGLIDE_LIBRARIES=glide2x_voodoo3 -DGLIDE_WIN_KMDF=ON

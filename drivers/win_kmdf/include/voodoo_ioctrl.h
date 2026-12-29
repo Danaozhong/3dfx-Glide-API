@@ -8,14 +8,7 @@
 #include <winioctl.h>
 #endif
 
-// Device interface GUID (randomly generated)
-// {112d25fc-8230-47b6-a43e-2883a30f2905}
-DEFINE_GUID(GUID_DEVINTERFACE_Voodoo,
-    0x112d25fc,
-    0x8230,
-    0x47b6,
-    0xa4, 0x3e, 0x28, 0x83, 0xa3, 0x0f, 0x29, 0x05
-);
+#include "voodoo_guid.h"
 
 #define IOCTL_VOODOO_GET_DEVICE_INFO \
     CTL_CODE(FILE_DEVICE_UNKNOWN, 0x800, METHOD_BUFFERED, FILE_ANY_ACCESS)
