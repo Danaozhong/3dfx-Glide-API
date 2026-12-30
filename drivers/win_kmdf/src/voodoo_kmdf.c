@@ -15,10 +15,6 @@ EVT_WDF_DEVICE_FILE_CREATE VoodooEvtDeviceFileCreate;
 EVT_WDF_FILE_CLEANUP VoodooEvtFileCleanup;
 EVT_WDF_FILE_CLOSE VoodooEvtFileClose;
 
-// Helper functions
-NTSTATUS VoodooCreateQueue(_In_ WDFDEVICE Device);
-NTSTATUS VoodooCreateDisplayPdo(_In_ WDFDEVICE ParentDevice);
-
 typedef struct _BAR_MEMORY {
   PHYSICAL_ADDRESS PhysAddr;
   ULONG Length;
@@ -44,6 +40,17 @@ typedef struct _VOODOO_DEVICE_CONTEXT {
   ULONG IoLength;
   BUS_INTERFACE_STANDARD PciBus;
   BOOLEAN HasPciBus;
+
+  // The application that has exclusive access to the video card.
+  // NULL when the IDD driver (2D Windows) owns the cards, otherwise the file
+  // handle of the Glide application/game.
+  WDFFILEOBJECT ExclusiveOwner;
+
+  // Increment on every state change to handle super-fast acquire+release (i.e.
+  // user pressing Alt+Tab very quickly).
+  UINT32 ExclusiveGeneration;
+
+  WDFQUEUE StateWatchQueue;
 } VOODOO_DEVICE_CONTEXT;
 
 // Generate the GetVoodooDeviceContext() accessor function
@@ -61,13 +68,25 @@ static const ULONG kPciEnable = 0x80000000;
 static const PULONG kPciConfigAddressRegister = (PULONG)0xCF8;
 static const PUCHAR kPciConfigDataRegister = (PUCHAR)0xCFC;
 
-// The driver creates a virtual IDD (display) device for the IDD driver to attach to.
-// Below properties are used to create the virtual IDD device.
+// The driver creates a virtual IDD (display) device for the IDD driver to
+// attach to. Below properties are used to create the virtual IDD device.
 DECLARE_CONST_UNICODE_STRING(VoodooIddDeviceId, L"VOODOO\\Display");
 DECLARE_CONST_UNICODE_STRING(VoodooIddHardwareId, L"VOODOO\\Display");
 DECLARE_CONST_UNICODE_STRING(VoodooIddInstanceId, L"0");
-DECLARE_CONST_UNICODE_STRING(VoodooIddDeviceText, L"Voodoo Local Display Adapter");
-DECLARE_CONST_UNICODE_STRING(VoodooIddDeviceLocation, L"on 3dfx Voodoo PCI Adapter");
+DECLARE_CONST_UNICODE_STRING(VoodooIddDeviceText,
+                             L"Voodoo Local Display Adapter");
+DECLARE_CONST_UNICODE_STRING(VoodooIddDeviceLocation,
+                             L"on 3dfx Voodoo PCI Adapter");
+
+
+// Helper functions forward-declarations
+static VOID VoodooNotifyWatchers(_In_ VOODOO_DEVICE_CONTEXT *deviceContext,
+  _In_ UINT32 isExclusive,
+  _In_ UINT32 generation);
+
+NTSTATUS VoodooCreateQueue(_In_ WDFDEVICE Device);
+NTSTATUS VoodooCreateDisplayPdo(_In_ WDFDEVICE ParentDevice);
+
 
 NTSTATUS
 DriverEntry(_In_ PDRIVER_OBJECT DriverObject,
@@ -177,7 +196,8 @@ VoodooEvtDeviceAdd(_In_ WDFDRIVER Driver, _Inout_ PWDFDEVICE_INIT DeviceInit) {
   deviceContext->Slot = 0;
   deviceContext->Function = 0;
 
-  // Create a virtual display device object for our IDD driver (2D) to attach to.
+  // Create a virtual display device object for our IDD driver (2D) to attach
+  // to.
   status = VoodooCreateDisplayPdo(hDevice);
   if (!NT_SUCCESS(status)) {
     KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL,
@@ -360,15 +380,38 @@ VoodooEvtDevicePrepareHardware(_In_ WDFDEVICE Device,
 
 // 4. Handle cleanup (called when the last handle to the file object is closed)
 VOID VoodooEvtFileCleanup(_In_ WDFFILEOBJECT FileObject) {
-  FILE_OBJECT_CONTEXT *fileCtx = GetFileObjectContext(FileObject);
+  // Check if the cleanup is still owning the exclusive ownership of the video
+  // card. This can happen if a game using Glide crashes.
+  VOODOO_DEVICE_CONTEXT *deviceContext =
+      GetVoodooDeviceContext(WdfFileObjectGetDevice(FileObject));
+  if (deviceContext != NULL) {
+    UINT32 generation = 0;
+    BOOLEAN released = FALSE;
+    WdfSpinLockAcquire(deviceContext->IoLock);
+    if (deviceContext->ExclusiveOwner == FileObject) {
+      deviceContext->ExclusiveOwner = NULL;
+      deviceContext->ExclusiveGeneration++;
+      generation = deviceContext->ExclusiveGeneration;
+      released = TRUE;
+    }
+    WdfSpinLockRelease(deviceContext->IoLock);
+    if (released) {
+      // Notify waiting applications (usually the Windows IDD desktop driver)
+      // that the device is available again.
+      VoodooNotifyWatchers(deviceContext, 0, generation);
+    }
+  }
 
-  for (ULONG i = 0; i < 2; i++) {
-    if (fileCtx->UserSpacePtr[i] != NULL) {
-      MmUnmapLockedPages(fileCtx->UserSpacePtr[i],
-                         fileCtx->MemoryDescriptorList[i]);
-      fileCtx->UserSpacePtr[i] = NULL;
-      IoFreeMdl(fileCtx->MemoryDescriptorList[i]);
-      fileCtx->MemoryDescriptorList[i] = NULL;
+  FILE_OBJECT_CONTEXT *fileCtx = GetFileObjectContext(FileObject);
+  if (fileCtx != NULL) {
+    for (ULONG i = 0; i < 2; i++) {
+      if (fileCtx->UserSpacePtr[i] != NULL) {
+        MmUnmapLockedPages(fileCtx->UserSpacePtr[i],
+                           fileCtx->MemoryDescriptorList[i]);
+        fileCtx->UserSpacePtr[i] = NULL;
+        IoFreeMdl(fileCtx->MemoryDescriptorList[i]);
+        fileCtx->MemoryDescriptorList[i] = NULL;
+      }
     }
   }
 }
@@ -418,6 +461,36 @@ VoodooEvtDeviceReleaseHardware(_In_ WDFDEVICE Device,
   return STATUS_SUCCESS;
 }
 
+/**
+ * A small helper function to notify all watchers in user spacethat the
+ * exclusive ownership has changed.
+ * @param deviceContext The device context.
+ * @param isExclusive Whether the card is exclusive (1 = Glide owns card, 0 =
+ * IDD owns card)
+ * @param generation The generation of the exclusive ownership.
+ */
+static VOID VoodooNotifyWatchers(_In_ VOODOO_DEVICE_CONTEXT *deviceContext,
+                                 _In_ UINT32 isExclusive,
+                                 _In_ UINT32 generation) {
+  WDFREQUEST watchReq = NULL;
+  while (NT_SUCCESS(WdfIoQueueRetrieveNextRequest(
+      deviceContext->StateWatchQueue, &watchReq))) {
+    PVOID outBuf = NULL;
+    NTSTATUS st = WdfRequestRetrieveOutputBuffer(
+        watchReq, sizeof(VOODOO_WATCH_EXCLUSIVE_RESPONSE), &outBuf, NULL);
+    if (NT_SUCCESS(st) && outBuf != NULL) {
+      VOODOO_WATCH_EXCLUSIVE_RESPONSE *resp =
+          (VOODOO_WATCH_EXCLUSIVE_RESPONSE *)outBuf;
+      resp->IsExclusive = isExclusive;
+      resp->Generation = generation;
+      WdfRequestCompleteWithInformation(
+          watchReq, STATUS_SUCCESS, sizeof(VOODOO_WATCH_EXCLUSIVE_RESPONSE));
+    } else {
+      WdfRequestComplete(watchReq, st);
+    }
+  }
+}
+
 NTSTATUS
 VoodooCreateQueue(_In_ WDFDEVICE Device) {
   WDF_IO_QUEUE_CONFIG queueConfig;
@@ -433,94 +506,115 @@ VoodooCreateQueue(_In_ WDFDEVICE Device) {
   // Create the queue
   status =
       WdfIoQueueCreate(Device, &queueConfig, WDF_NO_OBJECT_ATTRIBUTES, &queue);
+  if (!NT_SUCCESS(status)) {
+    KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL,
+               "VoodooCreateQueue: WdfIoQueueCreate failed: 0x%lx\n", status));
+    return status;
+  }
 
+  // Retriebe the device context to store the Wdf IO queue (for exclusive
+  // ownership watch requests).
+  VOODOO_DEVICE_CONTEXT *deviceContext = GetVoodooDeviceContext(Device);
+  if (deviceContext == NULL) {
+    KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL,
+               "VoodooEvtIoDeviceControl: GetVoodooDeviceContext failed\n"));
+    return STATUS_UNSUCCESSFUL;
+  }
+
+  WDF_IO_QUEUE_CONFIG watchQueueConfig;
+  WDF_IO_QUEUE_CONFIG_INIT(&watchQueueConfig, WdfIoQueueDispatchManual);
+  status = WdfIoQueueCreate(Device, &watchQueueConfig, WDF_NO_OBJECT_ATTRIBUTES,
+                            &deviceContext->StateWatchQueue);
   return status;
 }
 
 NTSTATUS VoodooCreateDisplayPdo(_In_ WDFDEVICE ParentDevice) {
-    PWDFDEVICE_INIT pdoInit = WdfPdoInitAllocate(ParentDevice);
-    if (pdoInit == NULL) {
-        KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL,
-                   "VoodooCreateDisplayPdo: WdfPdoInitAllocate failed\n"));
-        return STATUS_UNSUCCESSFUL;
-    }
+  PWDFDEVICE_INIT pdoInit = WdfPdoInitAllocate(ParentDevice);
+  if (pdoInit == NULL) {
+    KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL,
+               "VoodooCreateDisplayPdo: WdfPdoInitAllocate failed\n"));
+    return STATUS_UNSUCCESSFUL;
+  }
 
-    WdfDeviceInitSetDeviceType(pdoInit, FILE_DEVICE_SCREEN);
+  WdfDeviceInitSetDeviceType(pdoInit, FILE_DEVICE_SCREEN);
 
-    NTSTATUS status = WdfPdoInitAssignDeviceID(pdoInit, &VoodooIddDeviceId);
-    if (!NT_SUCCESS(status)) {
-        KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL,
-                   "VoodooCreateDisplayPdo: WdfPdoInitAssignDeviceID failed: 0x%x\n",
-                   status));
-        WdfDeviceInitFree(pdoInit);
-        return status;
-    }
-    status = WdfPdoInitAddHardwareID(pdoInit, &VoodooIddHardwareId);
-    if (!NT_SUCCESS(status)) {
-        KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL,
-                   "VoodooCreateDisplayPdo: WdfPdoInitAddHardwareID failed: 0x%x\n",
-                   status));
-        WdfDeviceInitFree(pdoInit);
-        return status;
-    }
-    status = WdfPdoInitAssignInstanceID(pdoInit, &VoodooIddInstanceId);
-    if (!NT_SUCCESS(status)) {
-        KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL,
-                   "VoodooCreateDisplayPdo: WdfPdoInitAssignInstanceID failed: 0x%x\n",
-                   status));
-        WdfDeviceInitFree(pdoInit);
-        return status;
-    }
-    status = WdfPdoInitAddDeviceText(pdoInit, &VoodooIddDeviceText, &VoodooIddDeviceLocation, 0x409);
-    if (!NT_SUCCESS(status)) {
-        KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL,
-                   "VoodooCreateDisplayPdo: WdfPdoInitAddDeviceText failed: 0x%x\n",
-                   status));
-        WdfDeviceInitFree(pdoInit);
-        return status;
-    }
-    WdfPdoInitSetDefaultLocale(pdoInit, 0x409);
+  NTSTATUS status = WdfPdoInitAssignDeviceID(pdoInit, &VoodooIddDeviceId);
+  if (!NT_SUCCESS(status)) {
+    KdPrintEx(
+        (DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL,
+         "VoodooCreateDisplayPdo: WdfPdoInitAssignDeviceID failed: 0x%x\n",
+         status));
+    WdfDeviceInitFree(pdoInit);
+    return status;
+  }
+  status = WdfPdoInitAddHardwareID(pdoInit, &VoodooIddHardwareId);
+  if (!NT_SUCCESS(status)) {
+    KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL,
+               "VoodooCreateDisplayPdo: WdfPdoInitAddHardwareID failed: 0x%x\n",
+               status));
+    WdfDeviceInitFree(pdoInit);
+    return status;
+  }
+  status = WdfPdoInitAssignInstanceID(pdoInit, &VoodooIddInstanceId);
+  if (!NT_SUCCESS(status)) {
+    KdPrintEx(
+        (DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL,
+         "VoodooCreateDisplayPdo: WdfPdoInitAssignInstanceID failed: 0x%x\n",
+         status));
+    WdfDeviceInitFree(pdoInit);
+    return status;
+  }
+  status = WdfPdoInitAddDeviceText(pdoInit, &VoodooIddDeviceText,
+                                   &VoodooIddDeviceLocation, 0x409);
+  if (!NT_SUCCESS(status)) {
+    KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL,
+               "VoodooCreateDisplayPdo: WdfPdoInitAddDeviceText failed: 0x%x\n",
+               status));
+    WdfDeviceInitFree(pdoInit);
+    return status;
+  }
+  WdfPdoInitSetDefaultLocale(pdoInit, 0x409);
 
-    WDFDEVICE hChildDevice;
-    status = WdfDeviceCreate(&pdoInit, WDF_NO_OBJECT_ATTRIBUTES, &hChildDevice);
-    if (!NT_SUCCESS(status)) {
-        KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL,
-                   "VoodooCreateDisplayPdo: WdfDeviceCreate failed: 0x%x\n",
-                   status));
-        if (pdoInit != NULL) {
-            WdfDeviceInitFree(pdoInit);
-        }
-        return status;
+  WDFDEVICE hChildDevice;
+  status = WdfDeviceCreate(&pdoInit, WDF_NO_OBJECT_ATTRIBUTES, &hChildDevice);
+  if (!NT_SUCCESS(status)) {
+    KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL,
+               "VoodooCreateDisplayPdo: WdfDeviceCreate failed: 0x%x\n",
+               status));
+    if (pdoInit != NULL) {
+      WdfDeviceInitFree(pdoInit);
     }
+    return status;
+  }
 
-    // Device was created successfully, next, set the PnP capabilities.
-    WDF_DEVICE_PNP_CAPABILITIES capabilities;
-    WDF_DEVICE_PNP_CAPABILITIES_INIT(&capabilities);
-    capabilities.Removable = WdfFalse;
-    capabilities.SurpriseRemovalOK = WdfTrue;
-    capabilities.UniqueID = WdfFalse;
-    WdfDeviceSetPnpCapabilities(hChildDevice, &capabilities);
+  // Device was created successfully, next, set the PnP capabilities.
+  WDF_DEVICE_PNP_CAPABILITIES capabilities;
+  WDF_DEVICE_PNP_CAPABILITIES_INIT(&capabilities);
+  capabilities.Removable = WdfFalse;
+  capabilities.SurpriseRemovalOK = WdfTrue;
+  capabilities.UniqueID = WdfFalse;
+  WdfDeviceSetPnpCapabilities(hChildDevice, &capabilities);
 
-    WDF_DEVICE_POWER_CAPABILITIES powerCaps;
-    WDF_DEVICE_POWER_CAPABILITIES_INIT(&powerCaps);
-    powerCaps.DeviceState[PowerSystemWorking]   = PowerDeviceD0;
-    powerCaps.DeviceState[PowerSystemSleeping1] = PowerDeviceD3;
-    powerCaps.DeviceState[PowerSystemSleeping2] = PowerDeviceD3;
-    powerCaps.DeviceState[PowerSystemSleeping3] = PowerDeviceD3;
-    powerCaps.DeviceState[PowerSystemHibernate] = PowerDeviceD3;
-    powerCaps.DeviceState[PowerSystemShutdown]  = PowerDeviceD3;
-    WdfDeviceSetPowerCapabilities(hChildDevice, &powerCaps);
+  WDF_DEVICE_POWER_CAPABILITIES powerCaps;
+  WDF_DEVICE_POWER_CAPABILITIES_INIT(&powerCaps);
+  powerCaps.DeviceState[PowerSystemWorking] = PowerDeviceD0;
+  powerCaps.DeviceState[PowerSystemSleeping1] = PowerDeviceD3;
+  powerCaps.DeviceState[PowerSystemSleeping2] = PowerDeviceD3;
+  powerCaps.DeviceState[PowerSystemSleeping3] = PowerDeviceD3;
+  powerCaps.DeviceState[PowerSystemHibernate] = PowerDeviceD3;
+  powerCaps.DeviceState[PowerSystemShutdown] = PowerDeviceD3;
+  WdfDeviceSetPowerCapabilities(hChildDevice, &powerCaps);
 
-    status = WdfFdoAddStaticChild(ParentDevice, hChildDevice);
-    if (!NT_SUCCESS(status)) {
-        KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL,
-                   "VoodooCreateDisplayPdo: WdfFdoAddStaticChild failed: 0x%x\n",
-                   status));
-        WdfObjectDelete(hChildDevice);
-        return status;
-    }
+  status = WdfFdoAddStaticChild(ParentDevice, hChildDevice);
+  if (!NT_SUCCESS(status)) {
+    KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL,
+               "VoodooCreateDisplayPdo: WdfFdoAddStaticChild failed: 0x%x\n",
+               status));
+    WdfObjectDelete(hChildDevice);
+    return status;
+  }
 
-    return STATUS_SUCCESS;
+  return STATUS_SUCCESS;
 }
 
 VOID WritePort(PVOID port, ULONG value, ULONG length) {
@@ -586,6 +680,16 @@ VOID VoodooEvtIoDeviceControl(_In_ WDFQUEUE Queue, _In_ WDFREQUEST Request,
     outputBufferSize = sizeof(VOODOO_IO_RESPONSE);
     break;
   }
+  case IOCTL_VOODOO_ACQUIRE_EXCLUSIVE:
+  case IOCTL_VOODOO_RELEASE_EXCLUSIVE: {
+    // No response needed for these requests.
+    outputBufferSize = 0;
+    break;
+  }
+  case IOCTL_VOODOO_WATCH_EXCLUSIVE: {
+    outputBufferSize = sizeof(VOODOO_WATCH_EXCLUSIVE_RESPONSE);
+    break;
+  }
   default:
     KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL,
                "VoodooEvtIoDeviceControl: Invalid IO device request: 0x%lx\n",
@@ -594,23 +698,27 @@ VOID VoodooEvtIoDeviceControl(_In_ WDFQUEUE Queue, _In_ WDFREQUEST Request,
     return;
   }
 
-  // Get an output buffer large enough to hold a VOODOO_DEVICE_INFO structure
   PVOID outputBuffer = NULL;
-  NTSTATUS status = WdfRequestRetrieveOutputBuffer(Request, outputBufferSize,
-                                                   &outputBuffer, NULL);
-  if (!NT_SUCCESS(status)) {
-    KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL,
-               "VoodooEvtIoDeviceControl: RetrieveOutputBuffer failed: 0x%lx\n",
-               status));
-    WdfRequestComplete(Request, status);
-    return;
-  }
-  if (outputBuffer == NULL) {
-    KdPrintEx(
-        (DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL,
-         "VoodooEvtIoDeviceControl: RetrieveOutputBuffer returned NULL\n"));
-    WdfRequestComplete(Request, STATUS_UNSUCCESSFUL);
-    return;
+  NTSTATUS status = STATUS_SUCCESS;
+  if (outputBufferSize > 0) {
+    // Get an output buffer large enough to hold a the response structure.
+    status = WdfRequestRetrieveOutputBuffer(Request, outputBufferSize,
+                                            &outputBuffer, NULL);
+    if (!NT_SUCCESS(status)) {
+      KdPrintEx(
+          (DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL,
+           "VoodooEvtIoDeviceControl: RetrieveOutputBuffer failed: 0x%lx\n",
+           status));
+      WdfRequestComplete(Request, status);
+      return;
+    }
+    if (outputBuffer == NULL) {
+      KdPrintEx(
+          (DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL,
+           "VoodooEvtIoDeviceControl: RetrieveOutputBuffer returned NULL\n"));
+      WdfRequestComplete(Request, STATUS_UNSUCCESSFUL);
+      return;
+    }
   }
 
   switch (IoControlCode) {
@@ -882,8 +990,7 @@ VOID VoodooEvtIoDeviceControl(_In_ WDFQUEUE Queue, _In_ WDFREQUEST Request,
         WRITE_PORT_ULONG(kPciConfigAddressRegister, configAddress);
 
         // Do the actual read or write.
-        PVOID port =
-            kPciConfigDataRegister + (ioReadWriteRequest.Offset & 3);
+        PVOID port = kPciConfigDataRegister + (ioReadWriteRequest.Offset & 3);
         if (ioReadWriteRequest.RequestType == IOCTRL_TYPE_READ) {
           ULONG portValue = ReadPort(port, ioReadWriteRequest.Length);
           VOODOO_IO_RESPONSE *outputResponse =
@@ -897,7 +1004,7 @@ VOID VoodooEvtIoDeviceControl(_In_ WDFQUEUE Queue, _In_ WDFREQUEST Request,
     } else {
       // handle a Port I/O request (reading from BAR2)
       PVOID port = (PVOID)(deviceContext->IoPhysAddr.QuadPart +
-                                   ioReadWriteRequest.Offset);
+                           ioReadWriteRequest.Offset);
 
       if (ioReadWriteRequest.RequestType == IOCTRL_TYPE_READ) {
         // Read Port I/O Value.
@@ -913,6 +1020,109 @@ VOID VoodooEvtIoDeviceControl(_In_ WDFQUEUE Queue, _In_ WDFREQUEST Request,
     // for writes, the information is useless.
     WdfRequestCompleteWithInformation(Request, STATUS_SUCCESS,
                                       sizeof(VOODOO_IO_RESPONSE));
+    break;
+  }
+  case IOCTL_VOODOO_ACQUIRE_EXCLUSIVE: {
+    // Called if an application (e.g. a Glide game) requests exclusive access to
+    // the video card.
+    WDFFILEOBJECT fileObject = WdfRequestGetFileObject(Request);
+    if (fileObject == NULL) {
+      WdfRequestComplete(Request, STATUS_UNSUCCESSFUL);
+      return;
+    }
+
+    WdfSpinLockAcquire(deviceContext->IoLock);
+    if (deviceContext->ExclusiveOwner != NULL &&
+        deviceContext->ExclusiveOwner != fileObject) {
+      WdfSpinLockRelease(deviceContext->IoLock);
+      WdfRequestComplete(Request, STATUS_DEVICE_BUSY);
+      return;
+    }
+    // The Glide app can own the card!
+    deviceContext->ExclusiveOwner = fileObject;
+    deviceContext->ExclusiveGeneration++;
+
+    // Notify any waiting applications on the state change.
+    UINT32 generation = deviceContext->ExclusiveGeneration;
+    WdfSpinLockRelease(deviceContext->IoLock);
+    VoodooNotifyWatchers(deviceContext, 1, generation);
+    WdfRequestComplete(Request, STATUS_SUCCESS);
+    break;
+  }
+  case IOCTL_VOODOO_RELEASE_EXCLUSIVE: {
+    // Called if an application with exclusive ownership shuts down.
+    WDFFILEOBJECT fileObject = WdfRequestGetFileObject(Request);
+    if (fileObject == NULL) {
+      WdfRequestComplete(Request, STATUS_UNSUCCESSFUL);
+      return;
+    }
+
+    WdfSpinLockAcquire(deviceContext->IoLock);
+    if (deviceContext->ExclusiveOwner != fileObject) {
+      WdfSpinLockRelease(deviceContext->IoLock);
+      WdfRequestComplete(Request, STATUS_UNSUCCESSFUL);
+      return;
+    }
+
+    deviceContext->ExclusiveOwner = NULL;
+    deviceContext->ExclusiveGeneration++;
+
+    // Notify any waiting applications on the state change.
+    UINT32 generation = deviceContext->ExclusiveGeneration;
+    WdfSpinLockRelease(deviceContext->IoLock);
+    VoodooNotifyWatchers(deviceContext, 0, generation);
+    WdfRequestComplete(Request, STATUS_SUCCESS);
+    break;
+  }
+  case IOCTL_VOODOO_WATCH_EXCLUSIVE: {
+    // Called if an application wants to be notified when the exclusive
+    // ownership changes.
+    PVOID inputBuffer = NULL;
+    status = WdfRequestRetrieveInputBuffer(
+        Request, sizeof(VOODOO_WATCH_EXCLUSIVE_REQUEST), &inputBuffer, NULL);
+    if (!NT_SUCCESS(status)) {
+      KdPrintEx(
+          (DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL,
+           "VoodooEvtIoDeviceControl: RetrieveInputBuffer failed: 0x%lx\n",
+           status));
+      WdfRequestComplete(Request, status);
+      return;
+    }
+    if (inputBuffer == NULL) {
+      KdPrintEx(
+          (DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL,
+           "VoodooEvtIoDeviceControl: RetrieveInputBuffer returned NULL\n"));
+      WdfRequestComplete(Request, STATUS_UNSUCCESSFUL);
+      return;
+    }
+
+    VOODOO_WATCH_EXCLUSIVE_REQUEST *watchExclusiveRequest =
+        (VOODOO_WATCH_EXCLUSIVE_REQUEST *)inputBuffer;
+
+    WdfSpinLockAcquire(deviceContext->IoLock);
+    if (watchExclusiveRequest->LastSeenGeneration !=
+        deviceContext->ExclusiveGeneration) {
+      VOODOO_WATCH_EXCLUSIVE_RESPONSE *resp =
+          (VOODOO_WATCH_EXCLUSIVE_RESPONSE *)outputBuffer;
+      resp->IsExclusive = (deviceContext->ExclusiveOwner != NULL) ? 1 : 0;
+      resp->Generation = deviceContext->ExclusiveGeneration;
+      WdfSpinLockRelease(deviceContext->IoLock);
+      WdfRequestCompleteWithInformation(
+          Request, STATUS_SUCCESS, sizeof(VOODOO_WATCH_EXCLUSIVE_RESPONSE));
+      return;
+    }
+    status =
+        WdfRequestForwardToIoQueue(Request, deviceContext->StateWatchQueue);
+    if (!NT_SUCCESS(status)) {
+      KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL,
+                 "VoodooEvtIoDeviceControl: ForwardToIoQueue failed: 0x%lx\n",
+                 status));
+      WdfSpinLockRelease(deviceContext->IoLock);
+      WdfRequestComplete(Request, status);
+      return;
+    }
+    WdfSpinLockRelease(deviceContext->IoLock);
+    // The request is now owned by the queue, do not complete it here.
     break;
   }
   default:
