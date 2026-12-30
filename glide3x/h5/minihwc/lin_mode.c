@@ -899,11 +899,28 @@ void hwcSetSLIAAMode(hwcBoardInfo *bInfo,
                     break;
         }
 
-        temp = (aaColorBuffStart << SST_SECONDARY_BUFFER_BASE_SHIFT) |
-                SST_AA_LFB_CPU_WRITE_ENABLE | 
-                SST_AA_LFB_DISPATCH_WRITE_ENABLE |
-                format |
-                (aaSampleHigh ? SST_AA_LFB_RD_DIVIDE_BY_FOUR : 0x0);
+        /* cfgAALfbCtrl, AA LFB read-back (grLfbLock/grLfbReadRegion under AA):
+         * - READ_ENABLE: always set when AA is on, with or without SLI (as in the
+         *   Windows code). With it cleared, raw LFB reads hang the machine.
+         * - The secondary buffer base is a plain byte address (bits 4..25) like in
+         *   the Windows code, it is not shifted. Without a secondary buffer (two
+         *   chips, one sample each) colBuffStart1[0] is 0 and the read would be
+         *   averaged with unrelated memory (2D/video data), so use the primary
+         *   color buffer then; the average is the identity.
+         * - RD_DIVIDE_BY_FOUR is required for every AA mode, also for two samples,
+         *   otherwise read-back values are doubled. */
+        {
+          FxU32 aaBase = aaColorBuffStart;
+          if (aaBase == 0)
+            aaBase = bInfo->buffInfo.colBuffStart0[0];
+
+          temp = (aaBase & SST_SECONDARY_BUFFER_BASE) |
+                  SST_AA_LFB_CPU_WRITE_ENABLE | 
+                  SST_AA_LFB_DISPATCH_WRITE_ENABLE |
+                  SST_AA_LFB_READ_ENABLE |
+                  format |
+                  SST_AA_LFB_RD_DIVIDE_BY_FOUR;
+        }
         CFG_WRITE(chipNum, cfgAALfbCtrl, temp);
 
         temp = ((aaDepthBuffStart >> 12) << SST_AA_DEPTH_BUFFER_APERTURE_BEGIN_SHIFT) |

@@ -4903,9 +4903,8 @@ hwcInitVideo(hwcBoardInfo *bInfo, FxBool tiled, FxVideoTimingInfo *vidTiming,
         break;
       }
 
-      /* Perhaps this should change for 2-sample AA?  */
-      if (bInfo->h3pixelSample == 4)
-        ctxReq.optData.pciOpReq.Value |= SST_AA_LFB_RD_DIVIDE_BY_FOUR;
+      /* RD_DIVIDE_BY_FOUR is required for every AA mode, including 2-sample AA. */
+      ctxReq.optData.pciOpReq.Value |= SST_AA_LFB_RD_DIVIDE_BY_FOUR;
 
       retVal = ExtEscape((HDC)bInfo->hdc, HWCEXT_ESCAPE(bInfo->boardNum), 
                          sizeof(ctxReq), (LPSTR) &ctxReq,
@@ -5236,6 +5235,7 @@ hwcInitVideo(hwcBoardInfo *bInfo, FxBool tiled, FxVideoTimingInfo *vidTiming,
     value = SST_AA_LFB_CPU_WRITE_ENABLE |
             SST_AA_LFB_DISPATCH_WRITE_ENABLE |
             SST_AA_LFB_READ_ENABLE |
+            SST_AA_LFB_RD_DIVIDE_BY_FOUR | /* also needed for two samples */
             bInfo->buffInfo.colBuffStart1[0];
 
     pixFmt = (vidProcCfg & SST_OVERLAY_PIXEL_FORMAT);
@@ -5321,6 +5321,7 @@ hwcInitVideo(hwcBoardInfo *bInfo, FxBool tiled, FxVideoTimingInfo *vidTiming,
     value = SST_AA_LFB_CPU_WRITE_ENABLE |
             SST_AA_LFB_DISPATCH_WRITE_ENABLE |
             SST_AA_LFB_READ_ENABLE |
+            SST_AA_LFB_RD_DIVIDE_BY_FOUR | /* also needed for two samples */
             bInfo->buffInfo.colBuffStart1[0];
 
     pixFmt = (vidProcCfg & SST_OVERLAY_PIXEL_FORMAT);
