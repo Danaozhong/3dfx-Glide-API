@@ -42,8 +42,8 @@ set(GLIDE_SOURCES
     ${GLIDE_H5_DIR}/glide3/src/gstrip.c
     ${GLIDE_H5_DIR}/glide3/src/distrip.c
     ${GLIDE_H5_DIR}/glide3/src/diget.c
-    ${GLIDE_H5_DIR}/glide3/src/gsplash.c 
-    ${GLIDE_H5_DIR}/glide3/src/g3df.c  
+    ${GLIDE_H5_DIR}/glide3/src/gsplash.c
+    ${GLIDE_H5_DIR}/glide3/src/g3df.c
     ${GLIDE_H5_DIR}/glide3/src/gu.c 
     ${GLIDE_H5_DIR}/glide3/src/gpci.c 
     ${GLIDE_H5_DIR}/glide3/src/diglide.c 
