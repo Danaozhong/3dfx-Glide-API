@@ -178,10 +178,23 @@ FX_ENTRY FxU32 FX_CALL pciGetErrorCode(void) {
 
 /* Helper functions */
 
-void DestroyDevice() {
+void DestroyDevice() {  
   for (int index = 0; index < MAX_NUM_DEVICES; index++) {
     if (gDevices[index].hDevice != INVALID_HANDLE_VALUE &&
         gDevices[index].hDevice != NULL) {
+
+        // Release exclusive access to the device.
+        DWORD bytesReturned = 0;
+        BOOL success = DeviceIoControl(
+            gDevices[index].hDevice, IOCTL_VOODOO_RELEASE_EXCLUSIVE,
+            NULL, 0, NULL, 0, &bytesReturned, NULL);
+    
+        if (!success) {
+          // There's nothing else we can do about it, the kernel driver will cleanup anyway after
+          // our task ends.
+          printf("Device %d: Failed to release exclusive access. Error: %lu\n", index, GetLastError());
+        }
+
       CloseHandle(gDevices[index].hDevice);
     }
     memset(&gDevices[index], 0, sizeof(gDevices[index]));
@@ -310,7 +323,8 @@ FX_EXPORT FxBool FX_CSTYLE pciOpen(void) {
     HANDLE hDevice = CreateFileW(
         detailData->DevicePath,
         GENERIC_READ | GENERIC_WRITE, // Must match CTL_CODE access flags
-        0, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+        FILE_SHARE_READ | FILE_SHARE_WRITE, 
+        NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
 
     free(detailData);
 
@@ -341,6 +355,20 @@ FX_EXPORT FxBool FX_CSTYLE pciOpen(void) {
 
     if (bytesReturned != sizeof(gDevices[index].gDeviceInfo)) {
       printf("Failed to get device info. Invalid size: %lu\n", bytesReturned);
+      SetupDiDestroyDeviceInfoList(hDevInfo);
+      DestroyDevice();
+      return FXFALSE;
+    }
+
+    // Aquire exclusive access to the device. Access control is done by the KMDF driver.
+    bytesReturned = 0;
+    success = DeviceIoControl(
+        gDevices[index].hDevice, IOCTL_VOODOO_ACQUIRE_EXCLUSIVE,
+        NULL, 0, NULL, 0, &bytesReturned, NULL);
+
+    if (!success) {
+      // This happens if another Glide application is already running.
+      printf("Failed to acquire exclusive access. Error: %lu\n", GetLastError());
       SetupDiDestroyDeviceInfoList(hDevInfo);
       DestroyDevice();
       return FXFALSE;

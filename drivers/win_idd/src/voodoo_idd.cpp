@@ -9,9 +9,11 @@ https://msdn.microsoft.com/en-us/library/windows/hardware/mt761968(v=vs.85).aspx
 #include <algorithm>
 #include <string>
 
+// clang-format off
 #include "voodoo_idd.h"
 #include <initguid.h>
 #include "voodoo_guid.h"
+// clang-format on
 
 // #include "Driver.tmh"
 
@@ -64,47 +66,49 @@ constexpr uint32_t kRegVidOverlayStartCoords = 0x9C;
 constexpr uint32_t kRegVidOverlayEndCoords = 0xA0;
 constexpr uint32_t kRegVidDesktopStartAddr = 0xE4;
 constexpr uint32_t kRegVidDesktopOverlayStride = 0xE8;
+constexpr uint32_t kRegLfbMemoryConfig = 0x0C; // SstIORegs::lfbMemoryConfig
+constexpr uint32_t kRegCmdFifo0BaseSize =
+    0x080024; // SST_CMDAGP_OFFSET + cmdFifo0.baseSize
 
 constexpr uint32_t kNumVirtualDisplays = 1;
 
-
 /// Register values for the Video Processor Configuration Register (0x5C).
 namespace VidProcCfg {
-  constexpr uint32_t VideoProcessorOn = 1u;
-  constexpr uint32_t X11CursorMode = 1u << 1;
-  constexpr uint32_t UseAlphabitIn1555ColorMode = 1u << 2;
-  constexpr uint32_t HalfModeEnabled = 1u << 4;
-  constexpr uint32_t ChromaKeyEnabled = 1u << 5;
-  constexpr uint32_t ChromaKeyResultInversion = 1u << 6;
-  constexpr uint32_t DesktopSurfaceEnabled = 1u << 7;
-  constexpr uint32_t OverlaySurfaceEnabled = 1u << 8;
-  constexpr uint32_t VideoInDataOverlayEnabled = 1u << 9;
-  constexpr uint32_t DesktopClutBypassEnabled = 1u << 10;
-  constexpr uint32_t OverlayClutBypassEnabled = 1u << 11;
-  constexpr uint32_t DesktopClutSelect = 1u << 12;
-  constexpr uint32_t OverlayClutSelect = 1u << 13;
-  constexpr uint32_t OverlayHorizontalScalingEnabled = 1u << 14;
-  constexpr uint32_t OverlayVerticalScalingEnabled = 1u << 15;
-  // 00: point sampling, 01: 2x2 dither, 10: 4x4 dither, 11: bilinear scaling
-  constexpr uint32_t OverlayFilterModeBits = 0b11 << 16;
-  // 000: 8 bit palettized
-  // 001: RGB565
-  // 010: RGB24 packed
-  // 011: RGB32
-  // 100: RGB1555 undithered
-  constexpr uint32_t DesktopPixelFormat8Bit = 0b000 << 18;
-  constexpr uint32_t DesktopPixelFormat565 = 0b001 << 18;
-  constexpr uint32_t DesktopPixelFormat24Bit = 0b010 << 18;
-  constexpr uint32_t DesktopPixelFormat32Bit = 0b011 << 18;
-  constexpr uint32_t DesktopPixelFormat1555 = 0b100 << 18;
-  constexpr uint32_t DesktopTileSpaceEnabled = 1u << 24;
-  constexpr uint32_t OverlayTileSpaceEnabled = 1u << 25;
-  constexpr uint32_t Video2xModeEnabled = 1u << 26;
-  constexpr uint32_t HardwareCursorEnabled = 1u << 27;
-  constexpr uint32_t DisableMemoryOptimizationForDesktopRequests = 1u << 28;
-  constexpr uint32_t DisableMemoryOptimizationForOverlayRequests = 1u << 29;
-  constexpr uint32_t BackendDeinterlacingForVideoOverlay = 1u << 31;
-}
+constexpr uint32_t VideoProcessorOn = 1u;
+constexpr uint32_t X11CursorMode = 1u << 1;
+constexpr uint32_t UseAlphabitIn1555ColorMode = 1u << 2;
+constexpr uint32_t HalfModeEnabled = 1u << 4;
+constexpr uint32_t ChromaKeyEnabled = 1u << 5;
+constexpr uint32_t ChromaKeyResultInversion = 1u << 6;
+constexpr uint32_t DesktopSurfaceEnabled = 1u << 7;
+constexpr uint32_t OverlaySurfaceEnabled = 1u << 8;
+constexpr uint32_t VideoInDataOverlayEnabled = 1u << 9;
+constexpr uint32_t DesktopClutBypassEnabled = 1u << 10;
+constexpr uint32_t OverlayClutBypassEnabled = 1u << 11;
+constexpr uint32_t DesktopClutSelect = 1u << 12;
+constexpr uint32_t OverlayClutSelect = 1u << 13;
+constexpr uint32_t OverlayHorizontalScalingEnabled = 1u << 14;
+constexpr uint32_t OverlayVerticalScalingEnabled = 1u << 15;
+// 00: point sampling, 01: 2x2 dither, 10: 4x4 dither, 11: bilinear scaling
+constexpr uint32_t OverlayFilterModeBits = 0b11 << 16;
+// 000: 8 bit palettized
+// 001: RGB565
+// 010: RGB24 packed
+// 011: RGB32
+// 100: RGB1555 undithered
+constexpr uint32_t DesktopPixelFormat8Bit = 0b000 << 18;
+constexpr uint32_t DesktopPixelFormat565 = 0b001 << 18;
+constexpr uint32_t DesktopPixelFormat24Bit = 0b010 << 18;
+constexpr uint32_t DesktopPixelFormat32Bit = 0b011 << 18;
+constexpr uint32_t DesktopPixelFormat1555 = 0b100 << 18;
+constexpr uint32_t DesktopTileSpaceEnabled = 1u << 24;
+constexpr uint32_t OverlayTileSpaceEnabled = 1u << 25;
+constexpr uint32_t Video2xModeEnabled = 1u << 26;
+constexpr uint32_t HardwareCursorEnabled = 1u << 27;
+constexpr uint32_t DisableMemoryOptimizationForDesktopRequests = 1u << 28;
+constexpr uint32_t DisableMemoryOptimizationForOverlayRequests = 1u << 29;
+constexpr uint32_t BackendDeinterlacingForVideoOverlay = 1u << 31;
+} // namespace VidProcCfg
 
 /**
  * Finds the best video mode for the given width, height, and refresh rate.
@@ -116,13 +120,15 @@ namespace VidProcCfg {
  * @param refresh The refresh rate of the video mode.
  * @return The best video mode, or nullptr if no mode is found.
  */
-const uint16_t *FindVideoMode(uint32_t width, uint32_t height, uint32_t refresh) {
+const uint16_t *FindVideoMode(uint32_t width, uint32_t height,
+                              uint32_t refresh) {
   int32_t bestIndex = -1;
   uint32_t diff = UINT32_MAX;
   for (size_t i = 0; i < ARRAYSIZE(kModeTable); i++) {
-    const uint16_t* mode = kModeTable[i];
+    const uint16_t *mode = kModeTable[i];
     if (mode[0] == width && mode[1] == height) {
-      uint32_t currentDiff = static_cast<uint32_t>(std::abs(static_cast<int>(mode[2]) - static_cast<int>(refresh)));
+      uint32_t currentDiff = static_cast<uint32_t>(
+          std::abs(static_cast<int>(mode[2]) - static_cast<int>(refresh)));
       if (currentDiff < diff) {
         diff = currentDiff;
         bestIndex = static_cast<int32_t>(i);
@@ -248,7 +254,6 @@ _Use_decl_annotations_ NTSTATUS VoodooIddEvtDeviceD0Entry(
     WDFDEVICE Device, WDF_POWER_DEVICE_STATE PreviousState) {
   UNREFERENCED_PARAMETER(PreviousState);
 
-
   auto *pContext = WdfObjectGet_IndirectDeviceContextWrapper(Device);
   // Do not reinitialize when resuming from sleep/hibernate.
   if (!pContext->pContext->IsInitialized()) {
@@ -301,10 +306,10 @@ HRESULT Direct3DDevice::Init() {
 
 SwapChainProcessor::SwapChainProcessor(IDDCX_SWAPCHAIN hSwapChain,
                                        shared_ptr<Direct3DDevice> Device,
-                                       HANDLE NewFrameEvent, uint8_t *Lfb,
-                                       uint32_t LfbSize)
+                                       HANDLE NewFrameEvent,
+                                       IndirectDeviceContext *deviceContext)
     : m_hSwapChain(hSwapChain), m_Device(Device),
-      m_hAvailableBufferEvent(NewFrameEvent), m_Lfb(Lfb), m_LfbSize(LfbSize) {
+      m_hAvailableBufferEvent(NewFrameEvent), m_DeviceContext(deviceContext) {
   m_hTerminateEvent.Attach(CreateEvent(nullptr, FALSE, FALSE, nullptr));
 
   // Immediately create and run the swap-chain processing thread, passing 'this'
@@ -392,6 +397,22 @@ void SwapChainProcessor::RunCore() {
     } else if (SUCCEEDED(hr)) {
       AcquiredBuffer.Attach(Buffer.MetaData.pSurface);
 
+      if (m_DeviceContext->IsExclusivePaused()) {
+        // Pretend we processed the frame, but don't actually touch the VRAM.
+        AcquiredBuffer.Reset();
+        hr = IddCxSwapChainFinishedProcessingFrame(m_hSwapChain);
+        if (FAILED(hr)) {
+          break;
+        }
+        continue;
+      }
+
+      // Check if the video resolution needs to be restored.
+      bool restored = m_DeviceContext->ConsumeNeedsRestore();
+      if (restored) {
+        m_DeviceContext->RestoreVideoMode();
+      }
+
       // ==============================
       // This is the most performance-critical section of code in an IddCx
       // driver. It's important that whatever is done with the acquired surface
@@ -413,10 +434,12 @@ void SwapChainProcessor::RunCore() {
       acquiredTex->GetDesc(&srcDesc);
 
       // Create the full texture only once.
-      bool fullCopy = (!m_StagingTex || m_StagingWidth != srcDesc.Width ||
-                       m_StagingHeight != srcDesc.Height);
+      bool needToCreateTexture = !m_StagingTex ||
+                                 m_StagingWidth != srcDesc.Width ||
+                                 m_StagingHeight != srcDesc.Height;
+      bool needFullCopy = restored || needToCreateTexture;
 
-      if (fullCopy) {
+      if (needToCreateTexture) {
         // Create a temporary texture that is accesible by the CPU.
         D3D11_TEXTURE2D_DESC desc{};
         desc.Width = srcDesc.Width;
@@ -443,30 +466,31 @@ void SwapChainProcessor::RunCore() {
       // A lambda to copy either a full screen or a dirty region into the LFB.
       auto copyRect = [this](UINT32 xOffset, UINT32 yOffset, UINT32 rectWidth,
                              UINT32 rectHeight, UINT32 screenWidth,
-                             UINT32 srcRowPitch,
-                             const uint8_t *srcData) {
+                             UINT32 srcRowPitch, const uint8_t *srcData) {
         // Copy row-by-row into m_Lfb.
         // This is necessary because `mapped` may have padding bytes at the end
         // of each row.
-        if (!m_Lfb) {
+        uint8_t *lfb = m_DeviceContext->GetLfb();
+        if (lfb == nullptr) {
           return;
         }
         const UINT32 rowBytes = screenWidth * 4;
         const UINT32 rowRectBytes = rectWidth * 4;
 
         for (uint32_t y = 0; y < rectHeight; y++) {
-          uint64_t dstOffset = static_cast<uint64_t>(yOffset + y) * rowBytes + xOffset * 4;
-          if (dstOffset + rowRectBytes <= m_LfbSize) {
+          uint64_t dstOffset =
+              static_cast<uint64_t>(yOffset + y) * rowBytes + xOffset * 4;
+          if (dstOffset + rowRectBytes <= m_DeviceContext->GetLfbSize()) {
             const uint8_t *row =
                 srcData + (yOffset + y) * srcRowPitch + xOffset * 4;
-            memcpy(m_Lfb + dstOffset, row, rowRectBytes);
+            memcpy(lfb + dstOffset, row, rowRectBytes);
           }
         }
       };
 
       // check if a full screen copy is needed (e.g. the entire screen has
       // changed).
-      if (fullCopy || Buffer.MetaData.DirtyRectCount == 0 ||
+      if (needFullCopy || Buffer.MetaData.DirtyRectCount == 0 ||
           Buffer.MetaData.MoveRegionCount > 0) {
         // Copy the entire frame over the PCI bus (slow!)
         // TODO: The 2D performance can be optimized by using the moved region,
@@ -483,8 +507,7 @@ void SwapChainProcessor::RunCore() {
           break;
         }
         copyRect(0, 0, srcDesc.Width, srcDesc.Height, srcDesc.Width,
-                 mapped.RowPitch,
-                 static_cast<const uint8_t *>(mapped.pData));
+                 mapped.RowPitch, static_cast<const uint8_t *>(mapped.pData));
         m_Device->DeviceContext->Unmap(m_StagingTex.Get(), 0);
       } else if (Buffer.MetaData.DirtyRectCount > 0) {
         // Only update the dirty regions
@@ -564,23 +587,25 @@ void SwapChainProcessor::RunCore() {
 #pragma endregion
 #pragma region IndirectDeviceContext
 
-constexpr DISPLAYCONFIG_VIDEO_SIGNAL_INFO CreateDisplayInfo(uint32_t h, uint32_t v) {
-  const uint64_t clockRate = 60 * 
-    (static_cast<UINT64>(h) + 4) * 
-    (static_cast<UINT64>(v) + 4) + 1000;
-  return {
-    clockRate,          // pixel clock rate [Hz]
-      {static_cast<uint32_t>(clockRate), h + 4}, // fractional horizontal refresh rate [Hz]
-      {static_cast<uint32_t>(clockRate), (h + 4) * (v + 4)}, // fractional vertical refresh rate [Hz]
-      {h, v},         // (horizontal, vertical) active pixel resolution
-      {h + 4, v + 4}, // (horizontal, vertical) total pixel resolution
-      {{255, 0}},     // video standard and vsync divider
-      DISPLAYCONFIG_SCANLINE_ORDERING_PROGRESSIVE};
+constexpr DISPLAYCONFIG_VIDEO_SIGNAL_INFO CreateDisplayInfo(uint32_t h,
+                                                            uint32_t v) {
+  const uint64_t clockRate =
+      60 * (static_cast<UINT64>(h) + 4) * (static_cast<UINT64>(v) + 4) + 1000;
+  return {clockRate, // pixel clock rate [Hz]
+          {static_cast<uint32_t>(clockRate),
+           h + 4}, // fractional horizontal refresh rate [Hz]
+          {static_cast<uint32_t>(clockRate),
+           (h + 4) * (v + 4)}, // fractional vertical refresh rate [Hz]
+          {h, v},              // (horizontal, vertical) active pixel resolution
+          {h + 4, v + 4},      // (horizontal, vertical) total pixel resolution
+          {{255, 0}},          // video standard and vsync divider
+          DISPLAYCONFIG_SCANLINE_ORDERING_PROGRESSIVE};
 }
 // A list of modes exposed by the monitor.
 const DISPLAYCONFIG_VIDEO_SIGNAL_INFO
     IndirectDeviceContext::s_KnownMonitorModes[] = {
-        CreateDisplayInfo(1024, 768),  /* GR_RESOLUTION_1024x768, preferred mode */
+        CreateDisplayInfo(1024,
+                          768), /* GR_RESOLUTION_1024x768, preferred mode */
         CreateDisplayInfo(640, 480),   /* GR_RESOLUTION_640x480 */
         CreateDisplayInfo(800, 600),   /* GR_RESOLUTION_800x600 */
         CreateDisplayInfo(1280, 1024), /* GR_RESOLUTION_1280x1024 */
@@ -616,9 +641,7 @@ IndirectDeviceContext::IndirectDeviceContext(_In_ WDFDEVICE WdfDevice)
     : m_WdfDevice(WdfDevice), m_hVoodoo(INVALID_HANDLE_VALUE), m_Mmio(nullptr),
       m_Lfb(nullptr), m_DeviceInfo({}) {}
 
-IndirectDeviceContext::~IndirectDeviceContext() {
-  CloseVoodooDevice();
-}
+IndirectDeviceContext::~IndirectDeviceContext() { CloseVoodooDevice(); }
 
 void IndirectDeviceContext::InitAdapter() {
   // ==============================
@@ -643,7 +666,8 @@ void IndirectDeviceContext::InitAdapter() {
 
   // Declare your device strings for telemetry (required)
   AdapterCaps.EndPointDiagnostics.pEndPointFriendlyName = L"3dfx Voodoo IDD";
-  AdapterCaps.EndPointDiagnostics.pEndPointManufacturerName = L"3dfx Interactive, Inc.";
+  AdapterCaps.EndPointDiagnostics.pEndPointManufacturerName =
+      L"3dfx Interactive, Inc.";
   AdapterCaps.EndPointDiagnostics.pEndPointModelName = L"3dfx Voodoo IDD";
 
   // Declare your hardware and firmware versions (required)
@@ -745,10 +769,42 @@ CONFIGRET IndirectDeviceContext::OpenVoodooDevice() {
   }
   m_Lfb = reinterpret_cast<uint8_t *>(
       static_cast<uintptr_t>(mapBarResponse.UserAddress));
+
+  // Open a second handle for the watcher thread (to check if other apps own the
+  // card).
+  m_hWatch = CreateFileW(devicePath.c_str(), GENERIC_READ | GENERIC_WRITE,
+                         FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                         OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (m_hWatch == INVALID_HANDLE_VALUE) {
+    CloseVoodooDevice();
+    return CR_FAILURE;
+  }
+
+  m_WatchStop = false;
+  m_ExclusivePaused = false;
+  m_NeedsRestore = false;
+  m_hWatchThread.Attach(
+      CreateThread(nullptr, 0, WatchThreadProc, this, 0, nullptr));
   return CR_SUCCESS;
 }
 void IndirectDeviceContext::CloseVoodooDevice() {
   m_ProcessingThread.reset();
+
+  // First stop the watcher thread that monitors exclusive ownership of the
+  // card.
+  m_WatchStop.store(true, std::memory_order_release);
+  if (m_hWatch != INVALID_HANDLE_VALUE) {
+    // Cancel ongoing I/O requests so that the watcher thread becomes active.
+    CancelIoEx(m_hWatch, nullptr);
+
+    if (m_hWatchThread.IsValid()) {
+      WaitForSingleObject(m_hWatchThread.Get(), INFINITE);
+      m_hWatchThread.Close();
+    }
+    CloseHandle(m_hWatch);
+    m_hWatch = INVALID_HANDLE_VALUE;
+  }
+
   if (m_hVoodoo != INVALID_HANDLE_VALUE) {
     CloseHandle(m_hVoodoo);
     m_hVoodoo = INVALID_HANDLE_VALUE;
@@ -798,6 +854,17 @@ uint32_t IndirectDeviceContext::ReadIoPort(uint32_t offset, uint32_t len) {
 
 NTSTATUS IndirectDeviceContext::SetVideoMode(uint32_t xRes, uint32_t yRes,
                                              uint32_t refresh) {
+  // Store the video mode in case we need to restore it later.
+  m_ActiveWidth = xRes;
+  m_ActiveHeight = yRes;
+  m_ActiveRefresh = refresh;
+
+  if (IsExclusivePaused()) {
+    // Wait until we have ownership again before changing the resolution.
+    m_NeedsRestore.store(true, std::memory_order_release);
+    return STATUS_SUCCESS;
+  }
+
   const uint16_t *rs = FindVideoMode(xRes, yRes, refresh);
 
 #ifndef H3VDD
@@ -814,7 +881,6 @@ NTSTATUS IndirectDeviceContext::SetVideoMode(uint32_t xRes, uint32_t yRes,
   // Make sure VGA timing is enabled & SST_VGA0_EXTENSIONS are enabled.
   WriteReg32(kRegVgaInit0, (ReadReg32(kRegVgaInit0) & ~1u) | (1u << 6));
 
-    
 #ifndef H3VDD
   scanlinedouble = (yRes != /* vDispEnd */ ((((rs[15] << 8) & 0x400) |
                                              ((rs[7] << 3) & 0x200) |
@@ -904,7 +970,8 @@ NTSTATUS IndirectDeviceContext::SetVideoMode(uint32_t xRes, uint32_t yRes,
   //
   // make sure bit 5 == 0 (i.e., screen on)
   //
-  WriteIoPort(kVgaSequencerIndexRegister, ((rs[17] & static_cast<uint16_t>(~(1u << 5))) << 8) | 0x1, 2);
+  WriteIoPort(kVgaSequencerIndexRegister,
+              ((rs[17] & static_cast<uint16_t>(~(1u << 5))) << 8) | 0x1, 2);
   WriteIoPort(kVgaSequencerIndexRegister, (0x3 << 8) | 0x0, 2);
 
   //
@@ -967,12 +1034,11 @@ NTSTATUS IndirectDeviceContext::SetVideoMode(uint32_t xRes, uint32_t yRes,
   WriteReg32(kRegVidDesktopStartAddr, 0);
   WriteReg32(kRegVidDesktopOverlayStride, xRes * 4);
 
-  
-  uint32_t vidProcCfg = 
-    VidProcCfg::VideoProcessorOn | // Turn VGA out on
-    VidProcCfg::DesktopSurfaceEnabled | // Desktop mode
-    VidProcCfg::DesktopClutBypassEnabled | // Bypass the CLUT
-    VidProcCfg::DesktopPixelFormat32Bit; // 32-bit RGB
+  uint32_t vidProcCfg =
+      VidProcCfg::VideoProcessorOn |         // Turn VGA out on
+      VidProcCfg::DesktopSurfaceEnabled |    // Desktop mode
+      VidProcCfg::DesktopClutBypassEnabled | // Bypass the CLUT
+      VidProcCfg::DesktopPixelFormat32Bit;   // 32-bit RGB
 
   if (rs[20]) {
     vidProcCfg |= VidProcCfg::Video2xModeEnabled;
@@ -986,8 +1052,13 @@ NTSTATUS IndirectDeviceContext::SetVideoMode(uint32_t xRes, uint32_t yRes,
 }
 
 void IndirectDeviceContext::DisableVideoOutput() {
+  if (IsExclusivePaused()) {
+    return;
+  }
+
   // Disable the desktop surface.
-  WriteReg32(kRegVidProcCfg, ReadReg32(kRegVidProcCfg) & ~VidProcCfg::DesktopSurfaceEnabled);
+  WriteReg32(kRegVidProcCfg,
+             ReadReg32(kRegVidProcCfg) & ~VidProcCfg::DesktopSurfaceEnabled);
 }
 
 void IndirectDeviceContext::CreateMonitor(uint32_t index) {
@@ -1041,7 +1112,7 @@ void IndirectDeviceContext::AssignSwapChain(IDDCX_SWAPCHAIN SwapChain,
   } else {
     // Create a new swap-chain processing thread
     m_ProcessingThread = std::make_unique<SwapChainProcessor>(
-        SwapChain, Device, NewFrameEvent, m_Lfb, m_DeviceInfo.MemBarLength[1]);
+        SwapChain, Device, NewFrameEvent, this);
   }
 }
 
@@ -1050,6 +1121,51 @@ void IndirectDeviceContext::UnassignSwapChain() {
   m_ProcessingThread.reset();
 }
 
+void IndirectDeviceContext::RestoreVideoMode() {
+  if (m_ActiveWidth == 0 || m_ActiveHeight == 0 || m_ActiveRefresh == 0) {
+    return;
+  }
+  // Clean up Glide's 3D/tiled state (in case a game crashed without
+  // hwcRestoreVideo)
+  WriteReg32(kRegCmdFifo0BaseSize, 0);
+  WriteReg32(kRegLfbMemoryConfig, 0);
+  SetVideoMode(m_ActiveWidth, m_ActiveHeight, m_ActiveRefresh);
+}
+
+DWORD CALLBACK IndirectDeviceContext::WatchThreadProc(LPVOID Argument) {
+  reinterpret_cast<IndirectDeviceContext *>(Argument)->RunWatchLoop();
+  return 0;
+}
+
+void IndirectDeviceContext::RunWatchLoop() {
+  UINT32 lastSeenGen = UINT32_MAX; // Force immediate initial state query
+  while (!m_WatchStop.load(std::memory_order_acquire)) {
+    VOODOO_WATCH_EXCLUSIVE_REQUEST req{.LastSeenGeneration = lastSeenGen};
+    VOODOO_WATCH_EXCLUSIVE_RESPONSE resp{};
+    DWORD bytesReturned = 0;
+
+    BOOL ok = DeviceIoControl(m_hWatch, IOCTL_VOODOO_WATCH_EXCLUSIVE, &req,
+                              sizeof(req), &resp, sizeof(resp), &bytesReturned,
+                              nullptr);
+    if (!ok || bytesReturned != sizeof(resp)) {
+      break; // Canceled by CloseVoodooDevice() or device removed
+    }
+
+    lastSeenGen = resp.Generation;
+    if (resp.IsExclusive) {
+      // An other app owns the card, so we need to pause drawing the 2D desktop.
+      m_ExclusivePaused.store(true, std::memory_order_release);
+    } else {
+      // The other app has released the card, so we can resume drawing the 2D
+      // desktop.
+      bool wasPaused =
+          m_ExclusivePaused.exchange(false, std::memory_order_acq_rel);
+      if (wasPaused) {
+        m_NeedsRestore.store(true, std::memory_order_release);
+      }
+    }
+  }
+}
 #pragma endregion
 
 #pragma region DDI Callbacks
@@ -1148,10 +1264,8 @@ void CreateTargetMode(DISPLAYCONFIG_VIDEO_SIGNAL_INFO &Mode, uint32_t Width,
   Mode.vSyncFreq.Denominator = Mode.hSyncFreq.Denominator = 1;
   Mode.hSyncFreq.Numerator = VSync * Height;
   Mode.scanLineOrdering = DISPLAYCONFIG_SCANLINE_ORDERING_PROGRESSIVE;
-  Mode.pixelRate = 
-      static_cast<UINT64>(VSync) * 
-      static_cast<UINT64>(Width) * 
-      static_cast<UINT64>(Height);
+  Mode.pixelRate = static_cast<UINT64>(VSync) * static_cast<UINT64>(Width) *
+                   static_cast<UINT64>(Height);
 }
 
 void CreateTargetMode(IDDCX_TARGET_MODE &Mode, uint32_t Width, uint32_t Height,
