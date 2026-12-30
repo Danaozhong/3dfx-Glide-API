@@ -146,6 +146,15 @@ constexpr uint32_t DisableMemoryOptimizationForOverlayRequests = 1u << 29;
 constexpr uint32_t BackendDeinterlacingForVideoOverlay = 1u << 31;
 } // namespace VidProcCfg
 
+namespace LfbMemoryConfig {
+
+constexpr uint32_t kTileBeginPageShift = 0;
+constexpr uint32_t kTileBeginPage = (0x1FFFu << kTileBeginPageShift) | (0x3u << 23);
+constexpr uint32_t kLinearLfbNapalm = kTileBeginPage;            // 0x01801FFF (128 MB)
+constexpr uint32_t kLinearLfbVoodoo3 = kTileBeginPage & 0x1FFFu; // 0x00001FFF (32 MB)
+
+}
+
 /**
  * Finds the best video mode for the given width, height, and refresh rate.
  *
@@ -942,6 +951,12 @@ NTSTATUS IndirectDeviceContext::SetVideoMode(uint32_t xRes, uint32_t yRes,
     return STATUS_UNSUCCESSFUL;
   }
 
+  if (IsNapalm()) {
+    WriteReg32(kRegLfbMemoryConfig, LfbMemoryConfig::kLinearLfbNapalm);
+  } else {
+    WriteReg32(kRegLfbMemoryConfig, LfbMemoryConfig::kLinearLfbVoodoo3);
+  }
+
   // Make sure VGA timing is enabled & SST_VGA0_EXTENSIONS are enabled.
   WriteReg32(kRegVgaInit0, (ReadReg32(kRegVgaInit0) & ~1u) | (1u << 6));
 
@@ -1192,7 +1207,6 @@ void IndirectDeviceContext::RestoreVideoMode() {
   // Clean up Glide's 3D/tiled state (in case a game crashed without
   // hwcRestoreVideo)
   WriteReg32(kRegCmdFifo0BaseSize, 0);
-  WriteReg32(kRegLfbMemoryConfig, 0);
   SetVideoMode(m_ActiveWidth, m_ActiveHeight, m_ActiveRefresh);
 }
 
@@ -1261,6 +1275,10 @@ void IndirectDeviceContext::BitBlt2D(
     WriteReg32(kReg2dCommand,     Command2d::RopSrcCopy | dirFlags | Command2d::Blt | Command2d::Go);
 }
 
+
+bool IndirectDeviceContext::IsNapalm() const {
+  return m_DeviceInfo.DeviceId == 0x0009 || m_DeviceInfo.DeviceId == 0x000B;
+}
 
 DWORD CALLBACK IndirectDeviceContext::WatchThreadProc(LPVOID Argument) {
   reinterpret_cast<IndirectDeviceContext *>(Argument)->RunWatchLoop();

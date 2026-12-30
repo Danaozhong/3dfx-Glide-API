@@ -181,6 +181,8 @@ public:
     uint32_t screenWidth, 
     uint32_t screenHeight);
 
+  bool IsNapalm() const;
+
 protected:
   /// The hardware handle to the Voodoo device.
   HANDLE m_hVoodoo{INVALID_HANDLE_VALUE};
