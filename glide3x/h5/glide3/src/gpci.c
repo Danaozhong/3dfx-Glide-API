@@ -1924,8 +1924,12 @@ _GlideInitEnvironment(void)
     _GlideRoot.environment.bumpSize = 0x10000;
 #endif
   
+  /* The hole counting hardware needs a fence at least every 64K words, and
+   * only the C paths check for it: the assembly triangle procs write in
+   * between without one.  Fence every 16K words by default so that a draw
+   * call has 48K words of room before the limit is passed. */
   _GlideRoot.environment.fenceLimit =
-    GLIDE_GETENV("FX_GLIDE_FENCE_LIMIT", 0x10000);
+    GLIDE_GETENV("FX_GLIDE_FENCE_LIMIT", 0x4000);
     if (_GlideRoot.environment.fenceLimit > 0x10000)
       _GlideRoot.environment.fenceLimit = 0x10000;
   
