@@ -70,6 +70,42 @@ constexpr uint32_t kRegLfbMemoryConfig = 0x0C; // SstIORegs::lfbMemoryConfig
 constexpr uint32_t kRegCmdFifo0BaseSize =
     0x080024; // SST_CMDAGP_OFFSET + cmdFifo0.baseSize
 
+// 2D engine registers (SstGRegs) start at BAR0 + 0x100000
+constexpr uint32_t kReg2dStatus      = 0x100000;
+constexpr uint32_t kReg2dClip0Min    = 0x100008;
+constexpr uint32_t kReg2dClip0Max    = 0x10000C;
+constexpr uint32_t kReg2dDstBaseAddr = 0x100010;
+constexpr uint32_t kReg2dDstFormat   = 0x100014;
+constexpr uint32_t kReg2dSrcBaseAddr = 0x100034;
+constexpr uint32_t kReg2dCommandEx   = 0x100038;
+constexpr uint32_t kReg2dSrcFormat   = 0x100054;
+constexpr uint32_t kReg2dSrcXY       = 0x10005C;
+constexpr uint32_t kReg2dDstSize     = 0x100068;
+constexpr uint32_t kReg2dDstXY       = 0x10006C;
+constexpr uint32_t kReg2dCommand     = 0x100070;
+
+/// Register values for the 2D Status Register (0x100000).
+namespace Status2d {
+constexpr uint32_t PciFifoFreeMask = 0x1Fu; // SST_PCIFIFO_FREE
+constexpr uint32_t Busy = 1u << 9;          // SST_BUSY
+constexpr uint32_t GuiBusy = 1u << 10;      // SST_GUI_BUSY
+} // namespace Status2d
+
+/// Register values for the 2D Source / Destination Format Registers (0x100054 / 0x100014).
+namespace Format2d {
+constexpr uint32_t LinearStrideMask = 0x3FFFu; // SSTG_SRC/DST_LINEAR_STRIDE
+constexpr uint32_t PixFmt32Bpp = 5u << 16;     // SSTG_PIXFMT_32BPP
+} // namespace Format2d
+
+/// Register values for the 2D Command Register (0x100070).
+namespace Command2d {
+constexpr uint32_t Blt = 1u;               // SSTG_BLT
+constexpr uint32_t Go = 1u << 8;           // SSTG_GO
+constexpr uint32_t XDir = 1u << 14;        // SSTG_XDIR (right-to-left)
+constexpr uint32_t YDir = 1u << 15;        // SSTG_YDIR (bottom-to-top)
+constexpr uint32_t RopSrcCopy = 0xCCu << 24; // SSTG_ROP_SRCCOPY
+} // namespace Command2d
+
 constexpr uint32_t kNumVirtualDisplays = 1;
 
 /// Register values for the Video Processor Configuration Register (0x5C).
@@ -490,8 +526,7 @@ void SwapChainProcessor::RunCore() {
 
       // check if a full screen copy is needed (e.g. the entire screen has
       // changed).
-      if (needFullCopy || Buffer.MetaData.DirtyRectCount == 0 ||
-          Buffer.MetaData.MoveRegionCount > 0) {
+      if (needFullCopy || (Buffer.MetaData.DirtyRectCount == 0 && Buffer.MetaData.MoveRegionCount == 0)) {
         // Copy the entire frame over the PCI bus (slow!)
         // TODO: The 2D performance can be optimized by using the moved region,
         // and process them using the BitBLT function of the Voodoo 2D engine.
@@ -509,57 +544,86 @@ void SwapChainProcessor::RunCore() {
         copyRect(0, 0, srcDesc.Width, srcDesc.Height, srcDesc.Width,
                  mapped.RowPitch, static_cast<const uint8_t *>(mapped.pData));
         m_Device->DeviceContext->Unmap(m_StagingTex.Get(), 0);
-      } else if (Buffer.MetaData.DirtyRectCount > 0) {
-        // Only update the dirty regions
-        std::vector<RECT> dirtyRects(Buffer.MetaData.DirtyRectCount);
-        IDARG_IN_GETDIRTYRECTS inDirty = {};
-        inDirty.DirtyRectInCount = Buffer.MetaData.DirtyRectCount;
-        inDirty.pDirtyRects = dirtyRects.data();
-        IDARG_OUT_GETDIRTYRECTS outDirty = {};
-        hr = IddCxSwapChainGetDirtyRects(m_hSwapChain, &inDirty, &outDirty);
-        if (FAILED(hr)) {
-          AcquiredBuffer.Reset();
-          break;
+      } else {
+        // Only update the regions that have changed, these are:
+        // 1. moved regions
+        // 2. dirty regions
+        if (Buffer.MetaData.MoveRegionCount > 0) {
+          // For moved regions, we use the hardware accelerated BitBlt2D function
+          // to reduce the data transfer on the PCI bus.
+          std::vector<IDDCX_MOVEREGION> outMove(Buffer.MetaData.MoveRegionCount);
+          IDARG_IN_GETMOVEREGIONS inArgs = {};
+          inArgs.MoveRegionInCount = Buffer.MetaData.MoveRegionCount;
+          inArgs.pMoveRegions = outMove.data();
+          IDARG_OUT_GETMOVEREGIONS outArgs = {};
+          hr = IddCxSwapChainGetMoveRegions(m_hSwapChain, &inArgs, &outArgs);
+          if (FAILED(hr)) {
+            AcquiredBuffer.Reset();
+            break;
+          }
+          for (const IDDCX_MOVEREGION &r : outMove) {
+            m_DeviceContext->BitBlt2D(
+              r.SourcePoint.x, 
+              r.SourcePoint.y, 
+              r.DestRect.left, r.DestRect.top, 
+              r.DestRect.right - r.DestRect.left, r.DestRect.bottom - r.DestRect.top,
+              srcDesc.Width, srcDesc.Height
+            );
+          }
+          m_DeviceContext->WaitFor2DIdle();
         }
-        for (RECT &r : dirtyRects) {
-          // clamp to screen boundaries
-          r.left = std::max(0L, r.left);
-          r.top = std::max(0L, r.top);
-          r.right = std::min(static_cast<LONG>(srcDesc.Width), r.right);
-          r.bottom = std::min(static_cast<LONG>(srcDesc.Height), r.bottom);
+        if (Buffer.MetaData.DirtyRectCount > 0) {
+          
+          std::vector<RECT> dirtyRects(Buffer.MetaData.DirtyRectCount);
+          IDARG_IN_GETDIRTYRECTS inDirty = {};
+          inDirty.DirtyRectInCount = Buffer.MetaData.DirtyRectCount;
+          inDirty.pDirtyRects = dirtyRects.data();
+          IDARG_OUT_GETDIRTYRECTS outDirty = {};
+          hr = IddCxSwapChainGetDirtyRects(m_hSwapChain, &inDirty, &outDirty);
+          if (FAILED(hr)) {
+            AcquiredBuffer.Reset();
+            break;
+          }
+          for (RECT &r : dirtyRects) {
+            // clamp to screen boundaries
+            r.left = std::max(0L, r.left);
+            r.top = std::max(0L, r.top);
+            r.right = std::min(static_cast<LONG>(srcDesc.Width), r.right);
+            r.bottom = std::min(static_cast<LONG>(srcDesc.Height), r.bottom);
 
-          // skip empty rects
-          if (r.right <= r.left || r.bottom <= r.top) {
-            continue;
+            // skip empty rects
+            if (r.right <= r.left || r.bottom <= r.top) {
+              continue;
+            }
+
+            // Define which part of the source texture to copy.
+            D3D11_BOX srcBox{
+                static_cast<UINT>(r.left),  static_cast<UINT>(r.top),    0,
+                static_cast<UINT>(r.right), static_cast<UINT>(r.bottom), 1};
+            m_Device->DeviceContext->CopySubresourceRegion(
+                m_StagingTex.Get(), 0, r.left, r.top, 0, acquiredTex.Get(), 0,
+                &srcBox);
           }
 
-          // Define which part of the source texture to copy.
-          D3D11_BOX srcBox{
-              static_cast<UINT>(r.left),  static_cast<UINT>(r.top),    0,
-              static_cast<UINT>(r.right), static_cast<UINT>(r.bottom), 1};
-          m_Device->DeviceContext->CopySubresourceRegion(
-              m_StagingTex.Get(), 0, r.left, r.top, 0, acquiredTex.Get(), 0,
-              &srcBox);
-        }
-
-        // Map the texture, and then copy the dirty rects over the PCI bus into
-        // the LFB.
-        D3D11_MAPPED_SUBRESOURCE mapped{};
-        hr = m_Device->DeviceContext->Map(m_StagingTex.Get(), 0, D3D11_MAP_READ,
-                                          0, &mapped);
-        if (FAILED(hr)) {
-          AcquiredBuffer.Reset();
-          break;
-        }
-        for (const RECT &r : dirtyRects) {
-          if (r.right <= r.left || r.bottom <= r.top) {
-            continue;
+          // Map the texture, and then copy the dirty rects over the PCI bus into
+          // the LFB.
+          D3D11_MAPPED_SUBRESOURCE mapped{};
+          hr = m_Device->DeviceContext->Map(m_StagingTex.Get(), 0, D3D11_MAP_READ,
+                                            0, &mapped);
+          if (FAILED(hr)) {
+            AcquiredBuffer.Reset();
+            break;
           }
-          copyRect(r.left, r.top, r.right - r.left, r.bottom - r.top,
-                   srcDesc.Width, mapped.RowPitch,
-                   static_cast<const uint8_t *>(mapped.pData));
+          for (const RECT &r : dirtyRects) {
+            if (r.right <= r.left || r.bottom <= r.top) {
+              continue;
+            }
+            copyRect(r.left, r.top, r.right - r.left, r.bottom - r.top,
+                    srcDesc.Width, mapped.RowPitch,
+                    static_cast<const uint8_t *>(mapped.pData));
+          }
+          m_Device->DeviceContext->Unmap(m_StagingTex.Get(), 0);
         }
-        m_Device->DeviceContext->Unmap(m_StagingTex.Get(), 0);
       }
       AcquiredBuffer.Reset();
 
@@ -1131,6 +1195,72 @@ void IndirectDeviceContext::RestoreVideoMode() {
   WriteReg32(kRegLfbMemoryConfig, 0);
   SetVideoMode(m_ActiveWidth, m_ActiveHeight, m_ActiveRefresh);
 }
+
+void IndirectDeviceContext::WaitFor2DIdle() {
+  uint32_t safetyCounter = 1000000;
+  while (ReadReg32(kReg2dStatus) & (Status2d::Busy | Status2d::GuiBusy)) {
+    YieldProcessor();
+    safetyCounter--;
+    if (safetyCounter == 0) {
+      break;
+    }
+  }
+}
+
+void IndirectDeviceContext::BitBlt2D(
+  int32_t srcX, 
+  int32_t srcY, 
+  int32_t dstX, 
+  int32_t dstY, 
+  int32_t width, 
+  int32_t height, 
+  uint32_t screenWidth, 
+  uint32_t screenHeight) {
+
+    if (m_Mmio == nullptr || width <= 0 || height <= 0) {
+      return;
+    }
+
+    // Flush write-combined LFB writes first so taht all previous memcpy
+    // to m_Lfb have arrived in VRAM.
+    MemoryBarrier();
+
+    // Wait for the 2D engine to be idle.
+    WaitFor2DIdle();
+
+    uint32_t dirFlags = 0;
+    if (dstY > srcY) {
+      // moving down, so start copying from the bottom.
+      dirFlags |= Command2d::YDir;
+      srcY += height - 1;
+      dstY += height - 1;
+    }
+    if (dstX > srcX) {
+      // moving right, so start copying from the right.
+      dirFlags |= Command2d::XDir;
+      srcX += width - 1;
+      dstX += width - 1;
+    }
+
+    const uint32_t format = Format2d::PixFmt32Bpp | ((screenWidth * 4) & Format2d::LinearStrideMask);
+    // Clip at the screen boundaries.
+    WriteReg32(kReg2dClip0Min,    0);
+    WriteReg32(kReg2dClip0Max,    (screenHeight << 16) | screenWidth);
+
+    WriteReg32(kReg2dCommandEx,   0);
+    WriteReg32(kReg2dSrcBaseAddr, 0);
+    WriteReg32(kReg2dDstBaseAddr, 0);
+    WriteReg32(kReg2dSrcFormat,   format);
+    WriteReg32(kReg2dDstFormat,   format);
+    WriteReg32(kReg2dSrcXY,       ((static_cast<uint32_t>(srcY) & 0x1FFFu) << 16) |
+                                  (static_cast<uint32_t>(srcX) & 0x1FFFu));
+    WriteReg32(kReg2dDstXY,       ((static_cast<uint32_t>(dstY) & 0x1FFFu) << 16) |
+                                  (static_cast<uint32_t>(dstX) & 0x1FFFu));
+    WriteReg32(kReg2dDstSize,     ((static_cast<uint32_t>(height) & 0x1FFFu) << 16) |
+                                  (static_cast<uint32_t>(width) & 0x1FFFu));
+    WriteReg32(kReg2dCommand,     Command2d::RopSrcCopy | dirFlags | Command2d::Blt | Command2d::Go);
+}
+
 
 DWORD CALLBACK IndirectDeviceContext::WatchThreadProc(LPVOID Argument) {
   reinterpret_cast<IndirectDeviceContext *>(Argument)->RunWatchLoop();

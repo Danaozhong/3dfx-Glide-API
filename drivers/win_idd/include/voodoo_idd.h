@@ -166,6 +166,21 @@ public:
   /// Get the frame buffer size.
   uint64_t GetLfbSize() const { return m_DeviceInfo.MemBarLength[1]; }
 
+
+  /// Waits for the 2D engine to be idle.
+  void WaitFor2DIdle();
+
+  /// Copies a 2D rectangle in the frame buffer using hardware acceleration.
+  void BitBlt2D(
+    int32_t srcX, 
+    int32_t srcY, 
+    int32_t dstX, 
+    int32_t dstY, 
+    int32_t width, 
+    int32_t height, 
+    uint32_t screenWidth, 
+    uint32_t screenHeight);
+
 protected:
   /// The hardware handle to the Voodoo device.
   HANDLE m_hVoodoo{INVALID_HANDLE_VALUE};
