@@ -1033,6 +1033,49 @@ GR_ENTRY(grTexDownloadTable,
   GR_END();
 } /* grTexDownloadTable */
 
+/* The hole counting hardware loses count when more than 64K words are written
+ * between two fences (see GR_CHECK_FOR_FENCE in fxcmd.h): the chip then stays
+ * 64K words behind what was written, for good, and every frame after that
+ * reaches the screen late.  The download procs, the assembly ones above all,
+ * write whole mipmap levels without a fence, and one level can be far more
+ * than 64K words.  So fence around every download and split a big level into
+ * blocks of rows with a fence between them.
+ *
+ * Only the wide procs can be split: they take one row of max_s words for each
+ * t.  The narrow ones (fewer than 8 words in a row) pack rows differently, and
+ * a level that narrow is small anyway.
+ */
+#define TEX_DOWNLOAD_FENCE_WORDS 0x4000L
+
+static void
+_grTexDownloadFenced(GrGC* gc, GrTexDownloadProc proc, FxU32 baseAddress,
+                     FxI32 max_s, FxI32 t, FxI32 max_t, void* data)
+{
+  FxI32 rows = max_t - t + 1;
+
+  if (max_s >= 8) {
+    rows = TEX_DOWNLOAD_FENCE_WORDS / (max_s + 2);
+    if (rows < 1) rows = 1;
+  }
+
+  while (t <= max_t) {
+    FxI32 last = t + rows - 1;
+
+    if (last > max_t) last = max_t;
+
+    P6FENCE;
+    gc->cmdTransportInfo.lastFence = gc->cmdTransportInfo.fifoPtr;
+
+    (*proc)(gc, baseAddress, max_s, t, last, data);
+
+    data = (void*)((FxU8*)data + ((last - t + 1) * max_s * 4));
+    t = last + 1;
+  }
+
+  P6FENCE;
+  gc->cmdTransportInfo.lastFence = gc->cmdTransportInfo.fifoPtr;
+}
+
 /*-------------------------------------------------------------------
   Function: grTexDownloadMipMapLevelPartialTiled
   Date: 10-Dec-98
@@ -1640,8 +1683,8 @@ GR_ENTRY(grTexDownloadMipMapLevelPartial,
 
         gc->stats.texBytes += max_s * (max_t - t + 1) * 4;
 
-        (*((*gc->archDispatchProcs.texDownloadProcs)[formatSel][widthSel]))
-          (gc, baseAddress, max_s, t, max_t, data);
+        _grTexDownloadFenced(gc, (*gc->archDispatchProcs.texDownloadProcs)[formatSel][widthSel],
+                             baseAddress, max_s, t, max_t, data);
       }
     }
 
@@ -1979,8 +2022,8 @@ GR_EXT_ENTRY(grTexDownloadMipMapLevelPartialRowExt,
 
         gc->stats.texBytes += (max_s-min_s) * (max_t - t + 1) * 4;
 
-        (*((*gc->archDispatchProcs.texDownloadProcs)[formatSel][widthSel]))
-          (gc, baseAddress, max_s, t, max_t, data);
+        _grTexDownloadFenced(gc, (*gc->archDispatchProcs.texDownloadProcs)[formatSel][widthSel],
+                             baseAddress, max_s, t, max_t, data);
       }
     }
 
