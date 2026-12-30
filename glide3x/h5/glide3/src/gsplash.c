@@ -199,7 +199,10 @@ GR_DIENTRY(grSplash,void,(float x, float y,
   /*-----------------------------
     Macros
     -----------------------------*/
-  #define SNAP_BIAS     ((float)(3<<18))
+  /* Glide 3x on H3/H5 takes unsnapped floating-point window coordinates
+   * (gxdraw.c asserts fabs(x), fabs(y) < 2048.0f), unlike Voodoo1/2 which
+   * required adding (float)(3<<18) to pre-snap to 12.4 fixed point. */
+  #define SNAP_BIAS     0.0f
   #define SNAP_COORD(X) ((X)+SNAP_BIAS)
   
   /*-----------------------------
