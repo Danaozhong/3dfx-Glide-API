@@ -2513,14 +2513,19 @@ hwcAllocBuffers(hwcBoardInfo *bInfo, FxU32 nColBuffers, FxU32 nAuxBuffers)
 #undef FN_NAME
 } /* hwcAllocBuffers */
 
+/* The original value (1e9 status reads, several minutes) makes a wedged chip
+ * look like a hang of the whole machine. */
+#define HWC_IDLE_TIMEOUT 2000000UL
+
 void hwcIdleHardwareWithTimeout(hwcBoardInfo *bInfo)
 {
   FxU32 
-    miscInit0, miscInit1, status, statusSlave, idle, timeout, i;
+    miscInit0, miscInit1, status, statusSlave, idle, timeout, i, resets;
 
   /* Wait for hardware to idle. */
   idle = 0;
   timeout = 0;
+  resets = 0;
 
 checkforidle:
   do {
@@ -2540,13 +2545,13 @@ checkforidle:
     }
     timeout++;
     /* Nothing the hardware does should take as long as reading the
-     * status registers a billion times... */
-    if(timeout >= 1000000000) {
+     * status registers HWC_IDLE_TIMEOUT times... */
+    if(timeout >= HWC_IDLE_TIMEOUT) {
       break;
     }        
   } while(idle < 3);  
 
-  if(timeout >= 1000000000) {
+  if(timeout >= HWC_IDLE_TIMEOUT) {
     GDBG_INFO(80,"Hardware timeout on idle, resetting...\n");
     /* Reset FBI, 2D, and command streams. */
     HWC_IO_LOAD(bInfo->regInfo, miscInit0, miscInit0);
@@ -2568,7 +2573,19 @@ checkforidle:
       HWC_IO_LOAD(bInfo->regInfo, status, status);    
     }  
 
-    /* And make sure it's really idle... */
+    /* And make sure it's really idle... Start counting again, otherwise
+     * the very first status read would run into the timeout again and the
+     * reset would be repeated without ever waiting. */
+    timeout = 0;
+    idle = 0;
+    resets++;
+    if (resets >= 3) {
+      /* A chip that does not become idle after several resets will not do
+       * so later either. Return so the caller (e.g. video mode restore at
+       * shutdown) can carry on instead of hanging the machine. */
+      GDBG_INFO(80,"Hardware still busy after %d resets, giving up\n", resets);
+      return;
+    }
     goto checkforidle;
   }
 }
@@ -4914,9 +4931,8 @@ hwcInitVideo(hwcBoardInfo *bInfo, FxBool tiled, FxVideoTimingInfo *vidTiming,
         break;
       }
 
-      /* Perhaps this should change for 2-sample AA?  */
-      if (bInfo->h3pixelSample == 4)
-        ctxReq.optData.pciOpReq.Value |= SST_AA_LFB_RD_DIVIDE_BY_FOUR;
+      /* RD_DIVIDE_BY_FOUR is required for every AA mode, including 2-sample AA. */
+      ctxReq.optData.pciOpReq.Value |= SST_AA_LFB_RD_DIVIDE_BY_FOUR;
 
       retVal = ExtEscape((HDC)bInfo->hdc, HWCEXT_ESCAPE(bInfo->boardNum), 
                          sizeof(ctxReq), (LPSTR) &ctxReq,
@@ -5247,6 +5263,7 @@ hwcInitVideo(hwcBoardInfo *bInfo, FxBool tiled, FxVideoTimingInfo *vidTiming,
     value = SST_AA_LFB_CPU_WRITE_ENABLE |
             SST_AA_LFB_DISPATCH_WRITE_ENABLE |
             SST_AA_LFB_READ_ENABLE |
+            SST_AA_LFB_RD_DIVIDE_BY_FOUR | /* also needed for two samples */
             bInfo->buffInfo.colBuffStart1[0];
 
     pixFmt = (vidProcCfg & SST_OVERLAY_PIXEL_FORMAT);
@@ -5332,6 +5349,7 @@ hwcInitVideo(hwcBoardInfo *bInfo, FxBool tiled, FxVideoTimingInfo *vidTiming,
     value = SST_AA_LFB_CPU_WRITE_ENABLE |
             SST_AA_LFB_DISPATCH_WRITE_ENABLE |
             SST_AA_LFB_READ_ENABLE |
+            SST_AA_LFB_RD_DIVIDE_BY_FOUR | /* also needed for two samples */
             bInfo->buffInfo.colBuffStart1[0];
 
     pixFmt = (vidProcCfg & SST_OVERLAY_PIXEL_FORMAT);

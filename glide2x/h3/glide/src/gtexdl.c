@@ -482,6 +482,25 @@ GR_ENTRY(grTexDownloadTable,
     none
   -------------------------------------------------------------------*/
 
+/* The Voodoo1/2 used 8-byte texture alignment, so when Glide 2.x was
+ * implemented, developers were only required to align to 8 bytes.
+ * With the Voodoo3, the requirement changed so textures must be 16-byte
+ * aligned. The texture base address register on Voodoo3 and newer has a
+ * granularity of 16 bytes, so older games can pass an 8-byte-aligned address
+ * which the hardware automatically truncates to 16 bytes, causing texture reads
+ * to be off. For example, Shadow Warrior 3Dfx allocates textures on 8-byte
+ * boundaries.
+ *
+ * To fix this, we always truncate texture addresses to 16 bytes even if the
+ * application aligns them to 8 bytes. This resolves the artifacts, though
+ * there is a slim chance that an adjacent texture could be overwritten if a
+ * game packed two textures with only an 8-byte stride between them (e.g. 0x00
+ * and 0x08). In that case, H3/Napalm hardware can't distinguish the two
+ * addresses anyway.
+ */
+#define TEXDL_START_CHECK_MASK  0x7UL
+#define TEXDL_START(a)          ((a) & ~SST_TEXTURE_ALIGN_MASK)
+
 GR_ENTRY(grTexDownloadMipMapLevelPartial,
          void,
          (GrChipID_t tmu, FxU32 startAddress,
@@ -501,7 +520,7 @@ GR_ENTRY(grTexDownloadMipMapLevelPartial,
                startAddress + _grTexTextureMemRequired(thisLod, thisLod, aspectRatio, format, evenOdd, FXTRUE) > 
                gc->tmu_state[tmu].total_mem,
                "insufficient texture ram at startAddress");
-    GR_CHECK_F(myName, startAddress & SST_TEXTURE_ALIGN_MASK,
+    GR_CHECK_F(myName, startAddress & TEXDL_START_CHECK_MASK,
                "unaligned startAddress");
     GR_CHECK_F(myName, thisLod > G3_LOD_TRANSLATE(GR_LOD_1),
                "thisLod invalid");
@@ -597,7 +616,7 @@ GR_ENTRY(grTexDownloadMipMapLevelPartial,
        * offset that the texture 'surface' starts at.
        */
       baseAddress = (gc->tramOffset[tmu] + 
-                     startAddress +
+                     TEXDL_START(startAddress) +
                      texOffset);
     }
     {
@@ -793,7 +812,7 @@ GR_ENTRY(ConvertAndDownloadRle,
        * offset that the texture 'surface' starts at.
        */
       baseAddress = (gc->tramOffset[tmu] + 
-                     startAddress +
+                     TEXDL_START(startAddress) +
                      texOffset);
     }
 
