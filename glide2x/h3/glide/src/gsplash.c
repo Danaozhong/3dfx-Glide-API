@@ -109,8 +109,6 @@
 #include "fxglide.h"
 #include "fxinline.h"
 
-#if defined( DIAG_BUILD ) || defined( __linux__ )
-
 /*-----------------------------
   Constants
   -----------------------------*/
@@ -760,11 +758,9 @@ drawShadow(int frame, int shadow_object_index,
   
 }
 
-#ifdef __linux__
 FX_ENTRY void FX_CALL
 grSplashCb(float x, float y, float width, float height, FxU32 frame,
 	void (*fn)(int));
-#endif
 
 
 /*-------------------------------------------------------------------
@@ -785,6 +781,17 @@ grSplashCb(float x, float y, float width, float height, FxU32 frame,
 
 GR_DIENTRY(grSplash,void,(float x,float y,float w,float h,FxU32 _frame))
 {
+#if (GLIDE_PLATFORM & GLIDE_OS_WIN32)
+  GR_DCL_GC;
+  if (gc->pluginInfo.splashProc != NULL) {
+    GR_BEGIN_NOFIFOCHECK("grSplash", 85);
+    GDBG_INFO_MORE(gc->myLevel,"(%f,%f,%f,%f,%d)\n",
+                   x, y, w, h, _frame);
+    (*gc->pluginInfo.splashProc)(x, y, w, h, _frame);
+    GR_END();
+    return;
+  }
+#endif /* (GLIDE_PLATFORM & GLIDE_OS_WIN32) */
    grSplashCb(x,y,w,h,_frame,NULL);
 }
 
@@ -994,23 +1001,4 @@ GR_DIENTRY(grSplashCb,void,(float x,float y,float w,float h,FxU32 _frame,
 
   GR_END();
 }
-#else /* !DIAG_BUILD */
-GR_DIENTRY(grSplash,void,(float x, float y,
-                          float w, float h,
-                          FxU32 frameNumber))
-{
-  GR_BEGIN_NOFIFOCHECK("grSplash", 85);
-  GDBG_INFO_MORE(gc->myLevel,"(%f,%f,%f,%f,%d)\n",
-                 x, y, w, h, frameNumber);
-
-#if (GLIDE_PLATFORM & GLIDE_OS_WIN32)
-  if (gc->pluginInfo.splashProc != NULL) (*gc->pluginInfo.splashProc)(x, y,
-                                                                      w, h, 
-                                                                      frameNumber);
-#endif /* (GLIDE_PLATFORM & GLIDE_OS_WIN32) */
-
-  GR_END();
-}
-#endif /* !DIAG_BUILD */
-
 
