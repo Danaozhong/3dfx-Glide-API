@@ -482,6 +482,15 @@ GR_ENTRY(grTexDownloadTable,
     none
   -------------------------------------------------------------------*/
 
+/* Glide 2.x only guarantees 8 byte alignment of startAddress, while the
+ * texture base address register on H3/Napalm has a granularity of 16 bytes
+ * (low 4 bits are dropped). Texture data and the texture base address must
+ * therefore be truncated the same way, otherwise the data is 8 bytes off
+ * the sampled position (e.g. Shadow Warrior 3Dfx allocates textures on
+ * 8 byte boundaries). */
+#define TEXDL_START_CHECK_MASK  0x7UL
+#define TEXDL_START(a)          ((a) & ~SST_TEXTURE_ALIGN_MASK)
+
 GR_ENTRY(grTexDownloadMipMapLevelPartial,
          void,
          (GrChipID_t tmu, FxU32 startAddress,
@@ -501,7 +510,7 @@ GR_ENTRY(grTexDownloadMipMapLevelPartial,
                startAddress + _grTexTextureMemRequired(thisLod, thisLod, aspectRatio, format, evenOdd, FXTRUE) > 
                gc->tmu_state[tmu].total_mem,
                "insufficient texture ram at startAddress");
-    GR_CHECK_F(myName, startAddress & SST_TEXTURE_ALIGN_MASK,
+    GR_CHECK_F(myName, startAddress & TEXDL_START_CHECK_MASK,
                "unaligned startAddress");
     GR_CHECK_F(myName, thisLod > G3_LOD_TRANSLATE(GR_LOD_1),
                "thisLod invalid");
@@ -597,7 +606,7 @@ GR_ENTRY(grTexDownloadMipMapLevelPartial,
        * offset that the texture 'surface' starts at.
        */
       baseAddress = (gc->tramOffset[tmu] + 
-                     startAddress +
+                     TEXDL_START(startAddress) +
                      texOffset);
     }
     {
@@ -793,7 +802,7 @@ GR_ENTRY(ConvertAndDownloadRle,
        * offset that the texture 'surface' starts at.
        */
       baseAddress = (gc->tramOffset[tmu] + 
-                     startAddress +
+                     TEXDL_START(startAddress) +
                      texOffset);
     }
 

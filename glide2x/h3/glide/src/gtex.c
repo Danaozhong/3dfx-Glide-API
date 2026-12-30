@@ -944,7 +944,8 @@ GR_ENTRY(grTexSource, void,
                          "insufficient texture ram at startAddress");
   GR_CHECK_F(FN_NAME, evenOdd > 0x3 || evenOdd == 0, "evenOdd mask invalid");
   GR_CHECK_F(FN_NAME, !info, "invalid info pointer");
-  GR_ASSERT((startAddress & SST_TEXTURE_ALIGN_MASK) == 0x00UL);
+  /* Glide 2.x only guarantees 8-byte alignment (low 4 bits are truncated below). */
+  GR_ASSERT((startAddress & 0x7UL) == 0x00UL);
   
   /*-------------------------------------------------------------
     Update Texture Unit State
