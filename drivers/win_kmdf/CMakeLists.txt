@@ -8,6 +8,13 @@ find_package(WDK REQUIRED)
 wdk_add_driver(voodoo_kmdf
     KMDF 1.15
     src/voodoo_kmdf.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../swlibs/hwinit/hwcbios.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../swlibs/hwinit/hwcboot.c
 )
 
-target_include_directories(voodoo_kmdf PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_include_directories(voodoo_kmdf PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../swlibs/hwinit
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../swlibs/fxmisc
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../glide3x/h5/incsrc
+)

@@ -80,3 +80,96 @@ hwcBiosParseCfg(const FxU8 *rom, FxU32 romSize, FxBool isNapalm,
 
   return FXTRUE;
 }
+
+static void
+copyTrimmedAscii(char *dst, FxU32 dstSize, const FxU8 *src, FxU32 srcLen)
+{
+  FxU32 start = 0;
+  FxU32 end = srcLen;
+  FxU32 outLen, i;
+
+  if (dstSize == 0)
+    return;
+
+  while (start < end && (src[start] == ' ' || src[start] == '\0'))
+    start++;
+  while (end > start && (src[end - 1] == ' ' || src[end - 1] == '\0'))
+    end--;
+
+  outLen = end - start;
+  if (outLen >= dstSize)
+    outLen = dstSize - 1;
+
+  for (i = 0; i < outLen; i++) {
+    FxU8 c = src[start + i];
+    dst[i] = (c >= 0x20 && c < 0x7f) ? (char)c : '?';
+  }
+  dst[outLen] = '\0';
+}
+
+FxBool
+hwcBiosParseVpd(const FxU8 *rom, FxU32 romSize, hwcBiosVpd *vpd)
+{
+  FxU32 pcir, vpdOff, idLen, pos, i;
+  FxU8 *raw = (FxU8 *)vpd;
+
+  for (i = 0; i < sizeof(*vpd); i++)
+    raw[i] = 0;
+
+  if (romSize < HWC_BIOS_PCIR_PTR_OFFSET + 2 ||
+      rom[0] != HWC_BIOS_ROM_SIGNATURE0 || rom[1] != HWC_BIOS_ROM_SIGNATURE1)
+    return FXFALSE;
+
+  pcir = readLe16(rom + HWC_BIOS_PCIR_PTR_OFFSET);
+  if (pcir + HWC_BIOS_PCIR_VPD_OFFSET + 2 > romSize)
+    return FXFALSE;
+  if (rom[pcir] != 'P' || rom[pcir + 1] != 'C' ||
+      rom[pcir + 2] != 'I' || rom[pcir + 3] != 'R')
+    return FXFALSE;
+
+  vpdOff = readLe16(rom + pcir + HWC_BIOS_PCIR_VPD_OFFSET);
+  if (vpdOff == 0 || vpdOff == HWC_BIOS_NO_PTR || vpdOff + 3 > romSize)
+    return FXFALSE;
+
+  /* VPD must begin with the Large Resource Identifier String tag (0x82). */
+  if (rom[vpdOff] != HWC_BIOS_VPD_TAG_ID)
+    return FXFALSE;
+
+  idLen = readLe16(rom + vpdOff + 1);
+  if (vpdOff + 3 + idLen > romSize)
+    return FXFALSE;
+
+  copyTrimmedAscii(vpd->id, sizeof(vpd->id), rom + vpdOff + 3, idLen);
+
+  pos = vpdOff + 3 + idLen;
+  if (pos + 3 <= romSize && rom[pos] == HWC_BIOS_VPD_TAG_RO) {
+    FxU32 roLen = readLe16(rom + pos + 1);
+    FxU32 cur = pos + 3;
+    FxU32 end = cur + roLen;
+    if (end > romSize)
+      return FXFALSE;
+
+    while (cur + 3 <= end) {
+      FxU8 k0 = rom[cur];
+      FxU8 k1 = rom[cur + 1];
+      FxU8 len = rom[cur + 2];
+      const FxU8 *val = rom + cur + 3;
+
+      if (cur + 3 + len > end)
+        break;
+
+      if (k0 == 'P' && k1 == 'N')
+        copyTrimmedAscii(vpd->partNumber, sizeof(vpd->partNumber), val, len);
+      else if (k0 == 'E' && k1 == 'C')
+        copyTrimmedAscii(vpd->engChange, sizeof(vpd->engChange), val, len);
+      else if (k0 == 'S' && k1 == 'N')
+        copyTrimmedAscii(vpd->serialNumber, sizeof(vpd->serialNumber), val, len);
+      else if (k0 == 'R' && k1 == 'L')
+        copyTrimmedAscii(vpd->releaseLevel, sizeof(vpd->releaseLevel), val, len);
+
+      cur += 3 + len;
+    }
+  }
+
+  return FXTRUE;
+}

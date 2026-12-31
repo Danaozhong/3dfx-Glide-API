@@ -17,6 +17,17 @@
 /* Value of a table pointer in erased flash */
 #define HWC_BIOS_NO_PTR 0xffff
 
+/* PCI expansion ROM header offsets */
+#define HWC_BIOS_PCIR_PTR_OFFSET 0x18
+#define HWC_BIOS_PCIR_VPD_OFFSET 0x08
+
+/* PCI VPD resource tags */
+#define HWC_BIOS_VPD_TAG_ID      0x82
+#define HWC_BIOS_VPD_TAG_RO      0x90
+
+/* Maximum length of a parsed VPD string field, including NUL terminator */
+#define HWC_BIOS_VPD_STR_LEN     64
+
 /* ROM offset of the pointer to the ROM configuration table, whose first
  * entry points to the OEM configuration table. */
 #define HWC_BIOS_CFG_PTR_OFFSET 0x50
@@ -53,6 +64,14 @@ typedef struct hwcBiosCfg_s {
   FxU32 tmuGbeInit;
 } hwcBiosCfg;
 
+typedef struct hwcBiosVpd_s {
+  char id[HWC_BIOS_VPD_STR_LEN];           /* VPD identifier, e.g. "3Dfx VPD" */
+  char partNumber[HWC_BIOS_VPD_STR_LEN];   /* PN, e.g. "0846001" */
+  char engChange[HWC_BIOS_VPD_STR_LEN];    /* EC, e.g. "J00" */
+  char serialNumber[HWC_BIOS_VPD_STR_LEN]; /* SN, e.g. "F260971000007BMQRE" */
+  char releaseLevel[HWC_BIOS_VPD_STR_LEN]; /* RL, e.g. "1.05" */
+} hwcBiosVpd;
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -77,6 +96,20 @@ FxU32 hwcBiosPllToKHz(FxU32 pll);
  */
 FxBool hwcBiosParseCfg(const FxU8 *rom, FxU32 romSize, FxBool isNapalm,
                        hwcBiosCfg *cfg);
+
+/**
+ * @brief Reads the PCI Vital Product Data (VPD) block from a ROM image.
+ *
+ * Follows the PCI Data Structure ("PCIR") pointer at offset 0x18 and its VPD
+ * pointer at PCIR+0x08 to parse the 3dfx VPD identifier and read-only fields
+ * (PN, EC, SN, RL). Leading and trailing spaces are trimmed.
+ *
+ * @param[in] rom The ROM image.
+ * @param[in] romSize Size of @p rom in bytes.
+ * @param[out] vpd Parsed VPD fields (zero-initialized on entry).
+ * @return FXTRUE if a valid VPD block was found and parsed, FXFALSE otherwise.
+ */
+FxBool hwcBiosParseVpd(const FxU8 *rom, FxU32 romSize, hwcBiosVpd *vpd);
 
 #ifdef __cplusplus
 }
