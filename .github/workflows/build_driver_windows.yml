@@ -18,7 +18,7 @@ jobs:
     steps:
     - name: Install dependencies
       run: |
-        choco install windowsdriverkit11 -y
+        choco install windowsdriverkit11 innosetup -y
 
     - uses: ilammy/setup-nasm@v1
     
@@ -118,8 +118,27 @@ jobs:
         Copy-Item "build_win32_glide3_voodoo45/glide3x/h5/$cfg/glide3x.dll"   package/glide3x/voodoo45/x86/
         Copy-Item "build_win64_glide3_voodoo45/glide3x/h5/$cfg/glide3x.dll"   package/glide3x/voodoo45/x64/
 
+    - name: Build Windows Installer (Inno Setup)
+      run: |
+        $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+        if (-not (Test-Path $iscc)) {
+          $iscc = (Get-Command iscc.exe -ErrorAction Stop).Source
+        }
+        & $iscc `
+          "/DSourceDir=$((Resolve-Path package).Path)" `
+          "/DBuildConfig=${{ matrix.build_type }}" `
+          "/DOutputDir=$((Resolve-Path .).Path)\installer_out" `
+          "installer\voodoo_setup.iss"
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
     - name: Upload Built Driver
       uses: actions/upload-artifact@v4
       with:
         name: voodoo_win_kmdf_${{ matrix.build_type }}
         path: package
+
+    - name: Upload Windows Installer
+      uses: actions/upload-artifact@v4
+      with:
+        name: voodoo_win_installer_${{ matrix.build_type }}
+        path: installer_out/VoodooDriverSetup_${{ matrix.build_type }}.exe
