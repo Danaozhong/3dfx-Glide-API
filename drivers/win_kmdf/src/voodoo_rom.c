@@ -266,6 +266,16 @@ VOID VoodooBootFromRom(_In_ VOODOO_DEVICE_CONTEXT *deviceContext,
   SstIORegs *io = (SstIORegs *)deviceContext->MemBar[0].VirtualAddr;
   if (hwcBootNeeded(io, &cfg)) {
     hwcBootWithCfg(io, &cfg);
+    // Wake up the VGA subsystem via BAR2 + 0xC3 (legacy 0x3C3, selected by
+    // SST_WAKEUP_3C3 in vgaInit0). hwcBootWithCfg only takes MMIO BAR0, so
+    // without this write all VGA I/O port writes (CRTC/SEQ/ATTR/MISC) are
+    // ignored until Glide calls h3InitVga().
+    if (deviceContext->IoPhysAddr.QuadPart != 0 &&
+        deviceContext->IoLength > 0xC3) {
+      WRITE_PORT_UCHAR(
+          (PUCHAR)(ULONG_PTR)(deviceContext->IoPhysAddr.QuadPart + 0xC3),
+          0x01);
+    }
     KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_INFO_LEVEL,
                "voodoo_kmdf: Booted card (dev 0x%04x) using BIOS ROM "
                "configuration.\n",

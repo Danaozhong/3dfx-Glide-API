@@ -49,6 +49,7 @@ constexpr uint8_t vgaattr[20] = {0, 0, 0, 0, 0, 0, 0,    0,    0,    0,
 
 // BAR2 VGA I/O registers.
 constexpr uint32_t kVgaMiscOutputRegister = 0xC2;
+constexpr uint32_t kVgaWakeupRegister = 0xC3;
 constexpr uint32_t kVgaCrtControlIndexRegister = 0xD4;
 constexpr uint32_t kVgaAttrControllerRegister = 0xC0;
 constexpr uint32_t kVgaSequencerIndexRegister = 0xC4;
@@ -959,6 +960,10 @@ NTSTATUS IndirectDeviceContext::SetVideoMode(uint32_t xRes, uint32_t yRes,
 
   // Make sure VGA timing is enabled & SST_VGA0_EXTENSIONS are enabled.
   WriteReg32(kRegVgaInit0, (ReadReg32(kRegVgaInit0) & ~1u) | (1u << 6));
+
+  // Wake up the VGA subsystem (0x3C3) so subsequent VGA I/O writes take effect
+  // on a cold-booted card whose VGA BIOS never ran.
+  WriteIoPort(kVgaWakeupRegister, 0x01, 1);
 
 #ifndef H3VDD
   scanlinedouble = (yRes != /* vDispEnd */ ((((rs[15] << 8) & 0x400) |
