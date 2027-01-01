@@ -300,6 +300,8 @@ VOID VoodooEnsureCardBooted(_In_ VOODOO_DEVICE_CONTEXT *deviceContext) {
   }
 
   if (!deviceContext->HasBiosCfg) {
+    // This would mean we failed to read the BIOS ROM, or we run a BIOS system
+    // and don't have to care about booting the card.
     return;
   }
 

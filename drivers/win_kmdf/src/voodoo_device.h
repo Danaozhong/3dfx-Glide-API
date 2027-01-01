@@ -36,9 +36,9 @@ typedef struct _VOODOO_DEVICE_CONTEXT {
   BUS_INTERFACE_STANDARD PciBus;
   BOOLEAN HasPciBus;
 
-  // Cached BIOS OEM configuration parsed from the PCI Expansion ROM during
-  // PrepareHardware so EvtDeviceD0Entry can re-boot the card on every D0
-  // transition (initial boot, Windows Fast Startup / S4 resume, sleep/wake).
+  // Cached BIOS OEM configuration parsed from the PCI Expansion ROM.
+  // The configuration needs to be kept so that EvtDeviceD0Entry() can re-boot 
+  // the card on every D0 transition (initial boot, Windows Fast Startup).
   hwcBiosCfg BiosCfg;
   BOOLEAN HasBiosCfg;
 

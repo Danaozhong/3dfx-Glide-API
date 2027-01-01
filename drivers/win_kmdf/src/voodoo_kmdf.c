@@ -356,6 +356,12 @@ VoodooEvtDeviceD0Entry(_In_ WDFDEVICE Device,
 
   VOODOO_DEVICE_CONTEXT *deviceContext = GetVoodooDeviceContext(Device);
   if (deviceContext != NULL) {
+    // In case we come from a fast boot, the card was powered off,
+    // but the kernel driver was only hibernated. Therefore, the kernel
+    // driver may assume that the card is still initialized, when in fact
+    // the card was reset and requires re-initialization.
+    // Therefore, here we need to confirm that the car is indeed booted;
+    // and if not, re-run the initialization.
     VoodooEnsureCardBooted(deviceContext);
   }
   return STATUS_SUCCESS;
