@@ -263,6 +263,28 @@ VOID VoodooBootFromRom(_In_ VOODOO_DEVICE_CONTEXT *deviceContext,
                vpd.releaseLevel));
   }
 
+  // Ensure PCI I/O and Memory Space decoding are enabled. On UEFI systems where
+  // the VGA BIOS did not POST the card, Windows can leave PCI_COMMAND == 0x0000,
+  // causing all BAR0 MMIO and BAR2 I/O accesses to be ignored (reads return ~0).
+  {
+    USHORT pciCommand = 0;
+    deviceContext->PciBus.GetBusData(deviceContext->PciBus.Context,
+                                     PCI_WHICHSPACE_CONFIG, &pciCommand,
+                                     PCI_COMMAND_OFFSET, sizeof(pciCommand));
+    if ((pciCommand & (PCI_ENABLE_IO_SPACE | PCI_ENABLE_MEMORY_SPACE)) !=
+        (PCI_ENABLE_IO_SPACE | PCI_ENABLE_MEMORY_SPACE)) {
+      USHORT newCommand =
+          pciCommand | PCI_ENABLE_IO_SPACE | PCI_ENABLE_MEMORY_SPACE;
+      deviceContext->PciBus.SetBusData(deviceContext->PciBus.Context,
+                                       PCI_WHICHSPACE_CONFIG, &newCommand,
+                                       PCI_COMMAND_OFFSET, sizeof(newCommand));
+      KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_INFO_LEVEL,
+                 "voodoo_kmdf: Enabled PCI I/O + Memory decode (PCI_COMMAND: "
+                 "0x%04x -> 0x%04x)\n",
+                 pciCommand, newCommand));
+    }
+  }
+
   SstIORegs *io = (SstIORegs *)deviceContext->MemBar[0].VirtualAddr;
   if (hwcBootNeeded(io, &cfg)) {
     hwcBootWithCfg(io, &cfg);
