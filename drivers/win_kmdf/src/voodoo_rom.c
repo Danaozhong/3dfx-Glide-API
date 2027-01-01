@@ -216,8 +216,8 @@ VOID VoodooLoadRomConfig(_In_ VOODOO_DEVICE_CONTEXT *deviceContext,
     }
   }
 
-  isNapalm = (deviceContext->DeviceId == 0x0009 ||
-              deviceContext->DeviceId == 0x000B)
+  isNapalm = (deviceContext->DeviceId >= 0x0006 &&
+              deviceContext->DeviceId <= 0x000F)
                  ? FXTRUE
                  : FXFALSE;
 
