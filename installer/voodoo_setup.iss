@@ -71,7 +71,7 @@ Filename: "{sys}\pnputil.exe"; Parameters: "/add-driver ""{app}\drivers\voodoo_i
 
 [UninstallRun]
 ; Remove IDD and KMDF drivers from the Windows Driver Store (locale-independent)
-Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -Command ""Get-WindowsDriver -Online | Where-Object { $_.OriginalFileName -match 'voodoo_(idd|kmdf)\.inf$' } | Sort-Object OriginalFileName | ForEach-Object { pnputil /delete-driver $_.Driver /uninstall /force }"""; RunOnceId: "UninstallVoodooDrivers"; Flags: runhidden waituntilterminated
+Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -Command ""Get-WindowsDriver -Online | Where-Object {{ $_.OriginalFileName -match 'voodoo_(idd|kmdf)\.inf$' } | Sort-Object OriginalFileName | ForEach-Object {{ pnputil /delete-driver $_.Driver /uninstall /force }"""; RunOnceId: "UninstallVoodooDrivers"; Flags: runhidden waituntilterminated
 
 [Code]
 var
