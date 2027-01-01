@@ -15,4 +15,10 @@
 VOID VoodooBootFromRom(_In_ VOODOO_DEVICE_CONTEXT *deviceContext,
                        _In_ const PCI_COMMON_CONFIG *pciConfig);
 
+/**
+ * Logs PCI command, VGA wakeup (BAR2+0xC3), and key SstIORegs to KdPrintEx.
+ */
+VOID VoodooDumpIoRegs(_In_ const VOODOO_DEVICE_CONTEXT *deviceContext,
+                      _In_ const char *tag);
+
 #endif /* VOODOO_ROM_H */

@@ -276,6 +276,10 @@ VOID VoodooBootFromRom(_In_ VOODOO_DEVICE_CONTEXT *deviceContext,
           (PUCHAR)(ULONG_PTR)(deviceContext->IoPhysAddr.QuadPart + 0xC3),
           0x01);
     }
+    // Program the video pixel buffer low-watermark threshold (0x20820 =
+    // 32 | 32<<6 | 32<<12, matching Glide's hwcInitVideo). At reset this is 0,
+    // which prevents the display FIFO from fetching pixels from VRAM.
+    io->vidPixelBufThold = (32u | (32u << 6) | (32u << 12));
     KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_INFO_LEVEL,
                "voodoo_kmdf: Booted card (dev 0x%04x) using BIOS ROM "
                "configuration.\n",
@@ -286,4 +290,45 @@ VOID VoodooBootFromRom(_In_ VOODOO_DEVICE_CONTEXT *deviceContext,
   }
 
   ExFreePoolWithTag(romBuf, VOODOO_ROM_POOL_TAG);
+}
+
+VOID VoodooDumpIoRegs(_In_ const VOODOO_DEVICE_CONTEXT *deviceContext,
+                      _In_ const char *tag) {
+  if (deviceContext->MemBarCount < 1 ||
+      deviceContext->MemBar[0].VirtualAddr == NULL) {
+    return;
+  }
+
+  USHORT pciCmd = 0;
+  if (deviceContext->HasPciBus) {
+    deviceContext->PciBus.GetBusData(deviceContext->PciBus.Context,
+                                     PCI_WHICHSPACE_CONFIG, &pciCmd,
+                                     PCI_COMMAND_OFFSET, sizeof(pciCmd));
+  }
+
+  UCHAR vgaWakeup = 0xFF;
+  if (deviceContext->IoPhysAddr.QuadPart != 0 &&
+      deviceContext->IoLength > 0xC3) {
+    vgaWakeup = READ_PORT_UCHAR(
+        (PUCHAR)(ULONG_PTR)(deviceContext->IoPhysAddr.QuadPart + 0xC3));
+  }
+
+  const SstIORegs *io = (const SstIORegs *)deviceContext->MemBar[0].VirtualAddr;
+  KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_INFO_LEVEL,
+             "voodoo_kmdf: [%s] pciCmd=0x%04x wake3c3=0x%02x pciInit0=0x%08lx "
+             "lfbMemCfg=0x%08lx miscInit0=0x%08lx miscInit1=0x%08lx "
+             "dramInit0=0x%08lx dramInit1=0x%08lx vgaInit0=0x%08lx "
+             "vgaInit1=0x%08lx\n",
+             tag, pciCmd, vgaWakeup, io->pciInit0, io->lfbMemoryConfig,
+             io->miscInit0, io->miscInit1, io->dramInit0, io->dramInit1,
+             io->vgaInit0, io->vgaInit1));
+  KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_INFO_LEVEL,
+             "voodoo_kmdf: [%s] pllCtrl0=0x%08lx pllCtrl1=0x%08lx "
+             "pllCtrl2=0x%08lx dacMode=0x%08lx vidProcCfg=0x%08lx "
+             "vidSerPar=0x%08lx vidPixThold=0x%08lx vidScrSize=0x%08lx "
+             "vidDeskAddr=0x%08lx vidStride=0x%08lx\n",
+             tag, io->pllCtrl0, io->pllCtrl1, io->pllCtrl2, io->dacMode,
+             io->vidProcCfg, io->vidSerialParallelPort, io->vidPixelBufThold,
+             io->vidScreenSize, io->vidDesktopStartAddr,
+             io->vidDesktopOverlayStride));
 }

@@ -364,6 +364,7 @@ VOID VoodooEvtFileCleanup(_In_ WDFFILEOBJECT FileObject) {
     }
     WdfSpinLockRelease(deviceContext->IoLock);
     if (released) {
+      VoodooDumpIoRegs(deviceContext, "CLEANUP_RELEASE");
       // Notify waiting applications (usually the Windows IDD desktop driver)
       // that the device is available again.
       VoodooNotifyWatchers(deviceContext, 0, generation);
@@ -1013,6 +1014,7 @@ VOID VoodooEvtIoDeviceControl(_In_ WDFQUEUE Queue, _In_ WDFREQUEST Request,
     // Notify any waiting applications on the state change.
     UINT32 generation = deviceContext->ExclusiveGeneration;
     WdfSpinLockRelease(deviceContext->IoLock);
+    VoodooDumpIoRegs(deviceContext, "ACQUIRE_EXCLUSIVE");
     VoodooNotifyWatchers(deviceContext, 1, generation);
     WdfRequestComplete(Request, STATUS_SUCCESS);
     break;
@@ -1038,6 +1040,7 @@ VOID VoodooEvtIoDeviceControl(_In_ WDFQUEUE Queue, _In_ WDFREQUEST Request,
     // Notify any waiting applications on the state change.
     UINT32 generation = deviceContext->ExclusiveGeneration;
     WdfSpinLockRelease(deviceContext->IoLock);
+    VoodooDumpIoRegs(deviceContext, "RELEASE_EXCLUSIVE");
     VoodooNotifyWatchers(deviceContext, 0, generation);
     WdfRequestComplete(Request, STATUS_SUCCESS);
     break;

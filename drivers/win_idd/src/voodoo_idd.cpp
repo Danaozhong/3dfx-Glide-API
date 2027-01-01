@@ -62,6 +62,7 @@ constexpr uint32_t kRegDacMode = 0x4C;
 constexpr uint32_t kRegDacAddr = 0x50;
 constexpr uint32_t kRegDacData = 0x54;
 constexpr uint32_t kRegVidProcCfg = 0x5C;
+constexpr uint32_t kRegVidPixelBufThold = 0x88;
 constexpr uint32_t kRegVidScreenSize = 0x98;
 constexpr uint32_t kRegVidOverlayStartCoords = 0x9C;
 constexpr uint32_t kRegVidOverlayEndCoords = 0xA0;
@@ -1117,6 +1118,7 @@ NTSTATUS IndirectDeviceContext::SetVideoMode(uint32_t xRes, uint32_t yRes,
 
   WriteReg32(kRegVidDesktopStartAddr, 0);
   WriteReg32(kRegVidDesktopOverlayStride, xRes * 4);
+  WriteReg32(kRegVidPixelBufThold, 32u | (32u << 6) | (32u << 12));
 
   uint32_t vidProcCfg =
       VidProcCfg::VideoProcessorOn |         // Turn VGA out on
