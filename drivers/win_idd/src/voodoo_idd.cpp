@@ -785,15 +785,18 @@ void IndirectDeviceContext::FinishInit() {
 }
 
 CONFIGRET IndirectDeviceContext::OpenVoodooDevice() {
+  OutputDebugStringA("voodoo_idd: OpenVoodooDevice enter\n");
 
   ULONG length = 0;
   CONFIGRET result = CM_Get_Device_Interface_List_SizeW(
       &length, const_cast<LPGUID>(&GUID_DEVINTERFACE_Voodoo), nullptr,
       CM_GET_DEVICE_INTERFACE_LIST_PRESENT);
   if (result != CR_SUCCESS) {
+    OutputDebugStringA("voodoo_idd: CM_Get_Device_Interface_List_SizeW failed\n");
     return result;
   }
   if (length <= 1) {
+    OutputDebugStringA("voodoo_idd: GUID_DEVINTERFACE_Voodoo not found\n");
     return CR_NO_SUCH_DEVNODE;
   }
 
@@ -802,6 +805,7 @@ CONFIGRET IndirectDeviceContext::OpenVoodooDevice() {
       const_cast<LPGUID>(&GUID_DEVINTERFACE_Voodoo), nullptr, devicePath.data(),
       length, 0);
   if (result != CR_SUCCESS) {
+    OutputDebugStringA("voodoo_idd: CM_Get_Device_Interface_ListW failed\n");
     return result;
   }
 
@@ -809,6 +813,7 @@ CONFIGRET IndirectDeviceContext::OpenVoodooDevice() {
                           FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
                           OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
   if (m_hVoodoo == INVALID_HANDLE_VALUE) {
+    OutputDebugStringA("voodoo_idd: CreateFileW failed\n");
     return CR_FAILURE;
   }
 
@@ -816,6 +821,7 @@ CONFIGRET IndirectDeviceContext::OpenVoodooDevice() {
   if (!DeviceIoControl(m_hVoodoo, IOCTL_VOODOO_GET_DEVICE_INFO, nullptr, 0,
                        &m_DeviceInfo, sizeof(m_DeviceInfo), &length, nullptr) ||
       length != sizeof(m_DeviceInfo)) {
+    OutputDebugStringA("voodoo_idd: IOCTL_VOODOO_GET_DEVICE_INFO failed\n");
     CloseVoodooDevice();
     return CR_FAILURE;
   }
@@ -827,6 +833,7 @@ CONFIGRET IndirectDeviceContext::OpenVoodooDevice() {
                        sizeof(mapBarRequest), &mapBarResponse,
                        sizeof(mapBarResponse), &length, nullptr) ||
       length != sizeof(mapBarResponse)) {
+    OutputDebugStringA("voodoo_idd: IOCTL_VOODOO_MAP_BAR(0) failed\n");
     CloseVoodooDevice();
     return CR_FAILURE;
   }
@@ -839,6 +846,7 @@ CONFIGRET IndirectDeviceContext::OpenVoodooDevice() {
                        sizeof(mapBarRequest), &mapBarResponse,
                        sizeof(mapBarResponse), &length, nullptr) ||
       length != sizeof(mapBarResponse)) {
+    OutputDebugStringA("voodoo_idd: IOCTL_VOODOO_MAP_BAR(1) failed\n");
     CloseVoodooDevice();
     return CR_FAILURE;
   }
@@ -851,9 +859,12 @@ CONFIGRET IndirectDeviceContext::OpenVoodooDevice() {
                          FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
                          OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
   if (m_hWatch == INVALID_HANDLE_VALUE) {
+    OutputDebugStringA("voodoo_idd: CreateFileW(watch) failed\n");
     CloseVoodooDevice();
     return CR_FAILURE;
   }
+
+  OutputDebugStringA("voodoo_idd: OpenVoodooDevice succeeded\n");
 
   m_WatchStop = false;
   m_ExclusivePaused = false;

@@ -271,6 +271,8 @@ VOID VoodooBootFromRom(_In_ VOODOO_DEVICE_CONTEXT *deviceContext,
     deviceContext->PciBus.GetBusData(deviceContext->PciBus.Context,
                                      PCI_WHICHSPACE_CONFIG, &pciCommand,
                                      PCI_COMMAND_OFFSET, sizeof(pciCommand));
+    KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_INFO_LEVEL,
+               "voodoo_kmdf: PCI_COMMAND before boot = 0x%04x\n", pciCommand));
     if ((pciCommand & (PCI_ENABLE_IO_SPACE | PCI_ENABLE_MEMORY_SPACE)) !=
         (PCI_ENABLE_IO_SPACE | PCI_ENABLE_MEMORY_SPACE)) {
       USHORT newCommand =
@@ -306,6 +308,7 @@ VOID VoodooBootFromRom(_In_ VOODOO_DEVICE_CONTEXT *deviceContext,
                "voodoo_kmdf: Booted card (dev 0x%04x) using BIOS ROM "
                "configuration.\n",
                deviceContext->DeviceId));
+    VoodooDumpIoRegs(deviceContext, "AFTER_BOOT");
   } else {
     KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_INFO_LEVEL,
                "voodoo_kmdf: Booting the card is not needed\n"));
