@@ -1,11 +1,23 @@
+/**
+ * @file voodoo_kmdf.c
+ * @brief Windows 10/11 KMDF 3dfx Voodoo driver.
+ *
+ * This is the kernel code of the KMDF 3dfx Voodoo driver.
+ * It handles the following:
+ * - Mapping of BAR0 (MM I/O registers), BAR1 (local frame buffer) to user space.
+ * - Device ownership (e.g. if a Glide game is running).
+ * - SLI handling (sending commands to the slave chips).
+ * - On UEFI systems, the driver also reads the VGA BIOS ROM (Expansion ROM) and 
+ *   boots the card, if the Video card BIOS did not run.
+ */
 #include <initguid.h>
 #include <ntddk.h>
 #include <wdf.h>
 #include <wdmguid.h>
 
+#include "voodoo_device.h"
 #include "voodoo_ioctrl.h"
-#include "hwcboot.h"
-#include "h3defs.h"
+#include "voodoo_rom.h"
 
 // Forward declarations
 DRIVER_INITIALIZE DriverEntry;
@@ -16,55 +28,6 @@ EVT_WDF_IO_QUEUE_IO_DEVICE_CONTROL VoodooEvtIoDeviceControl;
 EVT_WDF_DEVICE_FILE_CREATE VoodooEvtDeviceFileCreate;
 EVT_WDF_FILE_CLEANUP VoodooEvtFileCleanup;
 EVT_WDF_FILE_CLOSE VoodooEvtFileClose;
-
-typedef struct _BAR_MEMORY {
-  PHYSICAL_ADDRESS PhysAddr;
-  ULONG Length;
-  PVOID VirtualAddr;
-} BAR_MEMORY;
-
-typedef struct _VOODOO_DEVICE_CONTEXT {
-  USHORT VendorId;
-  USHORT DeviceId;
-
-  // Direct PCI addressing is needed for SLI
-  ULONG Bus;
-  USHORT Slot;
-  USHORT Function;
-
-  // For the SLI slave chips, we use direct PCI access and bypass Windows,
-  // therefore a spinlock is needed to synchronize access to the I/O ports.
-  WDFSPINLOCK IoLock;
-
-  BAR_MEMORY MemBar[2]; // BAR0 is MMIO, BAR1 is the LFB (local frame buffer)
-  ULONG MemBarCount;
-  PHYSICAL_ADDRESS IoPhysAddr; // BAR2 is the I/O base
-  ULONG IoLength;
-  BUS_INTERFACE_STANDARD PciBus;
-  BOOLEAN HasPciBus;
-
-  // The application that has exclusive access to the video card.
-  // NULL when the IDD driver (2D Windows) owns the cards, otherwise the file
-  // handle of the Glide application/game.
-  WDFFILEOBJECT ExclusiveOwner;
-
-  // Increment on every state change to handle super-fast acquire+release (i.e.
-  // user pressing Alt+Tab very quickly).
-  UINT32 ExclusiveGeneration;
-
-  WDFQUEUE StateWatchQueue;
-} VOODOO_DEVICE_CONTEXT;
-
-// Generate the GetVoodooDeviceContext() accessor function
-WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(VOODOO_DEVICE_CONTEXT,
-                                   GetVoodooDeviceContext);
-
-/// The context per user of the driver (e.g. for each application)
-typedef struct _FILE_OBJECT_CONTEXT {
-  PVOID UserSpacePtr[2];
-  PMDL MemoryDescriptorList[2];
-} FILE_OBJECT_CONTEXT;
-WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(FILE_OBJECT_CONTEXT, GetFileObjectContext)
 
 static const ULONG kPciEnable = 0x80000000;
 static const PULONG kPciConfigAddressRegister = (PULONG)0xCF8;
@@ -79,7 +42,6 @@ DECLARE_CONST_UNICODE_STRING(VoodooIddDeviceText,
                              L"Voodoo Local Display Adapter");
 DECLARE_CONST_UNICODE_STRING(VoodooIddDeviceLocation,
                              L"on 3dfx Voodoo PCI Adapter");
-
 
 // Helper functions forward-declarations
 static VOID VoodooNotifyWatchers(_In_ VOODOO_DEVICE_CONTEXT *deviceContext,
@@ -251,164 +213,6 @@ void UnmapMemoryBars(_In_ VOODOO_DEVICE_CONTEXT *deviceContext) {
   }
 }
 
-#define VOODOO_ROM_POOL_TAG 'mooV'
-#define VOODOO_ROM_MIN_SIZE 512u
-#define VOODOO_ROM_MAX_SIZE (1024u * 1024u)
-
-/**
- * Un UEFI systems, the BIOS on the card did not run, and the cars is still unitialized.
- * This function reads the PCI expansion ROM (the ROM on the Voodoo card, at PCI offset
- * 0x30), and boots the card, if the Video card BIOS did not run.
- * In detail, this function performs the following:
- * 1. Probe the Expansion ROM BAR.
- * 2. If the address seems valid, attempts to read the ROM image from the card.
- * 3. Prints the BIOS configuration and VPD data.
- * 4. Boots the card, if the Video card BIOS did not run.
- */
-static VOID VoodooBootFromRom(_In_ VOODOO_DEVICE_CONTEXT *deviceContext,
-                              _In_ const PCI_COMMON_CONFIG *pciConfig) {
-  const ULONG romBarOffset =
-      FIELD_OFFSET(PCI_COMMON_CONFIG, u.type0.ROMBaseAddress);
-  ULONG origRomBar = pciConfig->u.type0.ROMBaseAddress;
-  ULONG probeVal = 0xFFFFF800u;
-  ULONG romMask = 0;
-  ULONG romSize = 0;
-  ULONG romPhysAddr = 0;
-  ULONG enableRom = 0;
-  PHYSICAL_ADDRESS romPhys = {0};
-  PVOID romVa = NULL;
-  PUCHAR romBuf = NULL;
-  FxBool isNapalm = FXFALSE;
-
-  if (!deviceContext->HasPciBus || deviceContext->MemBarCount < 1 ||
-      deviceContext->MemBar[0].VirtualAddr == NULL) {
-    return;
-  }
-
-  // Probe the Expansion ROM BAR size.
-  deviceContext->PciBus.SetBusData(deviceContext->PciBus.Context,
-                                   PCI_WHICHSPACE_CONFIG, &probeVal,
-                                   romBarOffset, sizeof(probeVal));
-  deviceContext->PciBus.GetBusData(deviceContext->PciBus.Context,
-                                   PCI_WHICHSPACE_CONFIG, &romMask,
-                                   romBarOffset, sizeof(romMask));
-  deviceContext->PciBus.SetBusData(deviceContext->PciBus.Context,
-                                   PCI_WHICHSPACE_CONFIG, &origRomBar,
-                                   romBarOffset, sizeof(origRomBar));
-
-  romSize = (~(romMask & ~0x7FFu)) + 1u;
-  romPhysAddr = origRomBar & ~0x7FFu;
-
-  KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_INFO_LEVEL,
-             "voodoo_kmdf: Expansion ROM BAR=0x%08lx mask=0x%08lx size=0x%lx\n",
-             origRomBar, romMask, romSize));
-
-  if (romPhysAddr == 0) {
-    KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_WARNING_LEVEL,
-               "voodoo_kmdf: Expansion ROM BAR is unassigned (0x0); skipping "
-               "kernel BIOS boot\n"));
-    return;
-  }
-
-  if (romSize < VOODOO_ROM_MIN_SIZE || romSize > VOODOO_ROM_MAX_SIZE) {
-    KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_WARNING_LEVEL,
-               "voodoo_kmdf: Unexpected Expansion ROM size 0x%lx; skipping\n",
-               romSize));
-    return;
-  }
-
-  romBuf = (PUCHAR)ExAllocatePoolWithTag(NonPagedPoolNx, romSize,
-                VOODOO_ROM_POOL_TAG);
-
-  if (romBuf == NULL) {
-    KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL,
-               "voodoo_kmdf: Failed to allocate %lu bytes for ROM image\n",
-               romSize));
-    return;
-  }
-
-  // Temporarily enable Expansion ROM decode and copy the ROM image.
-  enableRom = romPhysAddr | 0x1u;
-  deviceContext->PciBus.SetBusData(deviceContext->PciBus.Context,
-                                   PCI_WHICHSPACE_CONFIG, &enableRom,
-                                   romBarOffset, sizeof(enableRom));
-
-  romPhys.QuadPart = (LONGLONG)romPhysAddr;
-  romVa = MmMapIoSpace(romPhys, romSize, MmNonCached);
-  if (romVa != NULL) {
-    READ_REGISTER_BUFFER_UCHAR((volatile UCHAR *)romVa, romBuf, romSize);
-    MmUnmapIoSpace(romVa, romSize);
-  }
-
-  // Restore original ROM BAR (disables ROM decode again).
-  deviceContext->PciBus.SetBusData(deviceContext->PciBus.Context,
-                                   PCI_WHICHSPACE_CONFIG, &origRomBar,
-                                   romBarOffset, sizeof(origRomBar));
-
-  if (romVa == NULL) {
-    KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL,
-               "voodoo_kmdf: MmMapIoSpace failed for Expansion ROM at 0x%08lx\n",
-               romPhysAddr));
-    ExFreePoolWithTag(romBuf, VOODOO_ROM_POOL_TAG);
-    return;
-  }
-
-  isNapalm = (deviceContext->DeviceId == 0x0009 ||
-              deviceContext->DeviceId == 0x000B)
-                 ? FXTRUE
-                 : FXFALSE;
-
-  // Parse the BIOS data.
-  hwcBiosCfg cfg = {0};
-  if (!hwcBiosParseCfg(romBuf, romSize, isNapalm, &cfg)) {
-    KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_ERROR_LEVEL,
-               "voodoo_kmdf: Failed to parse BIOS data\n"));
-    ExFreePoolWithTag(romBuf, VOODOO_ROM_POOL_TAG);
-    return;
-  }
-
-  // Log the BIOS configuration.
-  KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_INFO_LEVEL,
-             "voodoo_kmdf: BIOS configuration: pciInit0=0x%08lx, miscInit0=0x%08lx, miscInit1=0x%08lx, dramInit0=0x%08lx, dramInit1=0x%08lx, agpInit0=0x%08lx, pllCtrl1=0x%08lx, pllCtrl2=0x%08lx, sgramMode=0x%08lx, hasTmuGbeInit=%d, tmuGbeInit=0x%08lx\n",
-             cfg.pciInit0, cfg.miscInit0, cfg.miscInit1, cfg.dramInit0, cfg.dramInit1, cfg.agpInit0, cfg.pllCtrl1, cfg.pllCtrl2, cfg.sgramMode, cfg.hasTmuGbeInit, cfg.tmuGbeInit));
-  
-  // Print the clocking rate for curious users.
-  FxU32 clkKHz = hwcBiosPllToKHz(cfg.pllCtrl1);
-  KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_INFO_LEVEL,
-            "voodoo_kmdf: Clocking rate: %lu.%03lu MHz (%lu kHz)\n",
-            (ULONG)(clkKHz / 1000), (ULONG)(clkKHz % 1000), (ULONG)clkKHz));
-
-  // Print the memory timings.
-  FxU32 tRRD = (cfg.dramInit0 & SST_SGRAM_RRD) >> SST_SGRAM_RRD_SHIFT;
-  FxU32 tRCD = (cfg.dramInit0 & SST_SGRAM_RCD) >> SST_SGRAM_RCD_SHIFT;
-  FxU32 tRP = (cfg.dramInit0 & SST_SGRAM_RP) >> SST_SGRAM_RP_SHIFT;
-  FxU32 tRAS = (cfg.dramInit0 & SST_SGRAM_RAS) >> SST_SGRAM_RAS_SHIFT;
-  FxU32 tRC = (cfg.dramInit0 & SST_SGRAM_RC) >> SST_SGRAM_RC_SHIFT;
-  FxU32 CAS = (cfg.dramInit0 & SST_SGRAM_CAS) >> SST_SGRAM_CAS_SHIFT;
-  KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_INFO_LEVEL,
-            "voodoo_kmdf: Memory timings: tRRD=%lu, tRCD=%lu, tRP=%lu, tRAS=%lu, tRC=%lu, CAS=%lu\n",
-            tRRD, tRCD, tRP, tRAS, tRC, CAS));
-
-  // Additionally, if available, print the VPD (Vital Product Data) content.
-  hwcBiosVpd vpd = {0};
-  if (hwcBiosParseVpd(romBuf, romSize, &vpd)) {
-    KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_INFO_LEVEL,
-                "voodoo_kmdf: BIOS VPD [%s] PN=%s EC=%s SN=%s RL=%s\n",
-                vpd.id, vpd.partNumber, vpd.engChange, vpd.serialNumber,
-                vpd.releaseLevel));
-  }
-  
-  if (hwcBootNeeded((SstIORegs *)deviceContext->MemBar[0].VirtualAddr, &cfg)) {
-    hwcBootWithCfg((SstIORegs *)deviceContext->MemBar[0].VirtualAddr, &cfg);
-    KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_INFO_LEVEL,
-      "voodoo_kmdf: Booted card (dev 0x%04x) using BIOS ROM configuration.\n",
-      deviceContext->DeviceId));
-  } else {
-    KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_INFO_LEVEL,
-      "voodoo_kmdf: Booting the card is not needed\n"));
-  }
-  ExFreePoolWithTag(romBuf, VOODOO_ROM_POOL_TAG);
-}
 
 NTSTATUS
 VoodooEvtDevicePrepareHardware(_In_ WDFDEVICE Device,
