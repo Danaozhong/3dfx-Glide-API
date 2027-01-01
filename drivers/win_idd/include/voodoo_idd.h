@@ -158,6 +158,9 @@ public:
 
   /// Restore the video mode (resolution, refresh rate) after re-owning the
   /// hardware.
+  void RequestVideoModeRestore() {
+    m_NeedsRestore.store(true, std::memory_order_release);
+  }
   void RestoreVideoMode();
 
   /// Get the frame buffer pointer.

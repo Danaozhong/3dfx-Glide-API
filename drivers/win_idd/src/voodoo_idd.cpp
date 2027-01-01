@@ -302,12 +302,17 @@ _Use_decl_annotations_ NTSTATUS VoodooIddEvtDeviceD0Entry(
   UNREFERENCED_PARAMETER(PreviousState);
 
   auto *pContext = WdfObjectGet_IndirectDeviceContextWrapper(Device);
-  // Do not reinitialize when resuming from sleep/hibernate.
+  // Do not reinitialize the adapter when resuming from sleep/hibernate/Fast
+  // Startup, but do restore the hardware video mode and trigger a full LFB
+  // refresh since the card lost power while in S3/S4.
   if (!pContext->pContext->IsInitialized()) {
     if (pContext->pContext->OpenVoodooDevice() != CR_SUCCESS) {
       return STATUS_UNSUCCESSFUL;
     }
     pContext->pContext->InitAdapter();
+  } else {
+    pContext->pContext->RestoreVideoMode();
+    pContext->pContext->RequestVideoModeRestore();
   }
   return STATUS_SUCCESS;
 }

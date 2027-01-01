@@ -8,17 +8,19 @@
 #include "voodoo_device.h"
 
 /**
- * On UEFI systems where the video BIOS did not POST the card, reads the card's
- * PCI Expansion ROM (offset 0x30), logs the parsed BIOS configuration & VPD,
- * and boots the card via hwcBootWithCfg() if needed.
+ * Reads and parses the card's PCI Expansion ROM (offset 0x30) during
+ * PrepareHardware, logs the BIOS configuration & VPD, and caches the parsed
+ * hwcBiosCfg in deviceContext so EvtDeviceD0Entry can boot the card on every
+ * power-on (initial boot, Fast Startup / S4 resume, sleep/hibernate wake).
  */
-VOID VoodooBootFromRom(_In_ VOODOO_DEVICE_CONTEXT *deviceContext,
-                       _In_ const PCI_COMMON_CONFIG *pciConfig);
+VOID VoodooLoadRomConfig(_In_ VOODOO_DEVICE_CONTEXT *deviceContext,
+                         _In_ const PCI_COMMON_CONFIG *pciConfig);
 
 /**
- * Logs PCI command, VGA wakeup (BAR2+0xC3), and key SstIORegs to KdPrintEx.
+ * Called from EvtDeviceD0Entry on every transition to D0. Ensures PCI I/O and
+ * Memory Space decoding are enabled and cold-boots the card from the cached
+ * BIOS ROM configuration if it has not been POSTed (or lost power in S3/S4).
  */
-VOID VoodooDumpIoRegs(_In_ const VOODOO_DEVICE_CONTEXT *deviceContext,
-                      _In_ const char *tag);
+VOID VoodooEnsureCardBooted(_In_ VOODOO_DEVICE_CONTEXT *deviceContext);
 
 #endif /* VOODOO_ROM_H */

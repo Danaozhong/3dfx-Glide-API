@@ -8,6 +8,8 @@
 #include <ntddk.h>
 #include <wdf.h>
 
+#include "hwcbios.h"
+
 typedef struct _BAR_MEMORY {
   PHYSICAL_ADDRESS PhysAddr;
   ULONG Length;
@@ -33,6 +35,12 @@ typedef struct _VOODOO_DEVICE_CONTEXT {
   ULONG IoLength;
   BUS_INTERFACE_STANDARD PciBus;
   BOOLEAN HasPciBus;
+
+  // Cached BIOS OEM configuration parsed from the PCI Expansion ROM during
+  // PrepareHardware so EvtDeviceD0Entry can re-boot the card on every D0
+  // transition (initial boot, Windows Fast Startup / S4 resume, sleep/wake).
+  hwcBiosCfg BiosCfg;
+  BOOLEAN HasBiosCfg;
 
   // The application that has exclusive access to the video card.
   // NULL when the IDD driver (2D Windows) owns the cards, otherwise the file

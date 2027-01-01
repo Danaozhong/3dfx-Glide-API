@@ -24,6 +24,7 @@ DRIVER_INITIALIZE DriverEntry;
 EVT_WDF_DRIVER_DEVICE_ADD VoodooEvtDeviceAdd;
 EVT_WDF_DEVICE_PREPARE_HARDWARE VoodooEvtDevicePrepareHardware;
 EVT_WDF_DEVICE_RELEASE_HARDWARE VoodooEvtDeviceReleaseHardware;
+EVT_WDF_DEVICE_D0_ENTRY VoodooEvtDeviceD0Entry;
 EVT_WDF_IO_QUEUE_IO_DEVICE_CONTROL VoodooEvtIoDeviceControl;
 EVT_WDF_DEVICE_FILE_CREATE VoodooEvtDeviceFileCreate;
 EVT_WDF_FILE_CLEANUP VoodooEvtFileCleanup;
@@ -87,6 +88,7 @@ VoodooEvtDeviceAdd(_In_ WDFDRIVER Driver, _Inout_ PWDFDEVICE_INIT DeviceInit) {
   WDF_PNPPOWER_EVENT_CALLBACKS_INIT(&callbacks);
   callbacks.EvtDevicePrepareHardware = &VoodooEvtDevicePrepareHardware;
   callbacks.EvtDeviceReleaseHardware = &VoodooEvtDeviceReleaseHardware;
+  callbacks.EvtDeviceD0Entry = &VoodooEvtDeviceD0Entry;
   WdfDeviceInitSetPnpPowerEventCallbacks(DeviceInit, &callbacks);
 
   // Initialize object attributes and associate DEVICE_CONTEXT with the device
@@ -340,9 +342,22 @@ VoodooEvtDevicePrepareHardware(_In_ WDFDEVICE Device,
     return status;
   }
 
-  // Boot the card from its PCI Expansion ROM if UEFI/BIOS did not POST it.
-  VoodooBootFromRom(deviceContext, &pciConfig);
+  // Read and cache the card's PCI Expansion ROM configuration so D0Entry can
+  // cold-boot the card on initial boot as well as S3/S4 (Fast Startup) resume.
+  VoodooLoadRomConfig(deviceContext, &pciConfig);
 
+  return STATUS_SUCCESS;
+}
+
+NTSTATUS
+VoodooEvtDeviceD0Entry(_In_ WDFDEVICE Device,
+                       _In_ WDF_POWER_DEVICE_STATE PreviousState) {
+  UNREFERENCED_PARAMETER(PreviousState);
+
+  VOODOO_DEVICE_CONTEXT *deviceContext = GetVoodooDeviceContext(Device);
+  if (deviceContext != NULL) {
+    VoodooEnsureCardBooted(deviceContext);
+  }
   return STATUS_SUCCESS;
 }
 
@@ -364,7 +379,6 @@ VOID VoodooEvtFileCleanup(_In_ WDFFILEOBJECT FileObject) {
     }
     WdfSpinLockRelease(deviceContext->IoLock);
     if (released) {
-      VoodooDumpIoRegs(deviceContext, "CLEANUP_RELEASE");
       // Notify waiting applications (usually the Windows IDD desktop driver)
       // that the device is available again.
       VoodooNotifyWatchers(deviceContext, 0, generation);
@@ -1014,7 +1028,6 @@ VOID VoodooEvtIoDeviceControl(_In_ WDFQUEUE Queue, _In_ WDFREQUEST Request,
     // Notify any waiting applications on the state change.
     UINT32 generation = deviceContext->ExclusiveGeneration;
     WdfSpinLockRelease(deviceContext->IoLock);
-    VoodooDumpIoRegs(deviceContext, "ACQUIRE_EXCLUSIVE");
     VoodooNotifyWatchers(deviceContext, 1, generation);
     WdfRequestComplete(Request, STATUS_SUCCESS);
     break;
@@ -1040,7 +1053,6 @@ VOID VoodooEvtIoDeviceControl(_In_ WDFQUEUE Queue, _In_ WDFREQUEST Request,
     // Notify any waiting applications on the state change.
     UINT32 generation = deviceContext->ExclusiveGeneration;
     WdfSpinLockRelease(deviceContext->IoLock);
-    VoodooDumpIoRegs(deviceContext, "RELEASE_EXCLUSIVE");
     VoodooNotifyWatchers(deviceContext, 0, generation);
     WdfRequestComplete(Request, STATUS_SUCCESS);
     break;
