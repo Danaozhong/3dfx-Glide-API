@@ -1,6 +1,17 @@
 CMAKE_MINIMUM_REQUIRED(VERSION 3.13)
 
+if(POLICY CMP0091)
+    cmake_policy(SET CMP0091 NEW)
+endif()
+
 PROJECT(Glide VERSION 1.0 DESCRIPTION "3dfx Glide2x and Glide3x APIs" LANGUAGES C CXX)
+
+if(MSVC AND GLIDE_WIN_KMDF)
+    # Statically link the CRT (/MT for Release, /MTd for Debug) so glide2x.dll
+    # and glide3x.dll do not depend on VCRUNTIME140[D].dll / ucrtbased.dll on
+    # machines without Visual Studio or the VC++ Redistributable installed.
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+endif()
 
 list(APPEND CMAKE_MODULE_PATH ${CMAKE_SOURCE_DIR}/cmake)
 include(GlideArch)

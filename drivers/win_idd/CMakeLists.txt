@@ -50,3 +50,8 @@ target_compile_definitions(voodoo_idd PRIVATE
 
 target_compile_features(voodoo_idd PRIVATE cxx_std_20)
 target_compile_options(voodoo_idd PRIVATE /Zc:strictStrings-)
+# Statically link the CRT (/MT for Release, /MTd for Debug) so WUDFHost.exe
+# does not fail to load voodoo_idd.dll due to missing VCRUNTIME140D.dll /
+# MSVCP140D.dll / ucrtbased.dll on machines without Visual Studio installed.
+set_property(TARGET voodoo_idd PROPERTY
+    MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")

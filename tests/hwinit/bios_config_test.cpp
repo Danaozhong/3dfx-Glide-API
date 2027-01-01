@@ -124,3 +124,76 @@ TEST(BiosConfig, RejectsTablesWithoutMemoryTimings)
     hwcBiosCfg cfg;
     EXPECT_FALSE(parse(rom, false, &cfg));
 }
+
+namespace {
+
+std::vector<FxU8> makeRomWithVpd()
+{
+    auto rom = makeRom();
+    rom.resize(0x200, 0);
+
+    // PCIR header at 0x180 pointing to VPD at 0x0A0
+    const FxU32 kPcir = 0x180;
+    const FxU32 kVpd = 0x0A0;
+    putLe16(rom, HWC_BIOS_PCIR_PTR_OFFSET, kPcir);
+    rom[kPcir + 0] = 'P';
+    rom[kPcir + 1] = 'C';
+    rom[kPcir + 2] = 'I';
+    rom[kPcir + 3] = 'R';
+    putLe16(rom, kPcir + HWC_BIOS_PCIR_VPD_OFFSET, kVpd);
+
+    // Exact 3dfx Voodoo5 VPD layout
+    const FxU8 vpdBytes[] = {
+        0x82, 0x08, 0x00, '3', 'D', 'f', 'x', ' ', 'V', 'P', 'D',
+        0x90, 0x3D, 0x00,
+        'P', 'N', 0x07, '0', '8', '4', '6', '0', '0', '1',
+        'E', 'C', 0x03, 'J', '0', '0',
+        'S', 'N', 0x1E, ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ',
+        'F', '2', '6', '0', '9', '7', '1', '0', '0', '0', '0', '0', '7', 'B', 'M', 'Q', 'R', 'E',
+        'R', 'L', 0x07, '1', '.', '0', '5', ' ', ' ', ' ',
+        0x79
+    };
+    std::memcpy(rom.data() + kVpd, vpdBytes, sizeof(vpdBytes));
+    return rom;
+}
+
+} // namespace
+
+TEST(BiosVpd, Parses3dfxVpdFieldsAndTrimsSpaces)
+{
+    auto rom = makeRomWithVpd();
+    hwcBiosVpd vpd;
+    ASSERT_TRUE(hwcBiosParseVpd(rom.data(), static_cast<FxU32>(rom.size()), &vpd));
+
+    EXPECT_STREQ(vpd.id, "3Dfx VPD");
+    EXPECT_STREQ(vpd.partNumber, "0846001");
+    EXPECT_STREQ(vpd.engChange, "J00");
+    EXPECT_STREQ(vpd.serialNumber, "F260971000007BMQRE");
+    EXPECT_STREQ(vpd.releaseLevel, "1.05");
+}
+
+TEST(BiosVpd, RejectsMissingOrInvalidPcirAndVpd)
+{
+    hwcBiosVpd vpd;
+
+    // Missing PCIR signature
+    auto noPcir = makeRomWithVpd();
+    noPcir[0x180] = 'X';
+    EXPECT_FALSE(hwcBiosParseVpd(noPcir.data(), static_cast<FxU32>(noPcir.size()), &vpd));
+
+    // Zero VPD pointer
+    auto zeroVpd = makeRomWithVpd();
+    putLe16(zeroVpd, 0x180 + HWC_BIOS_PCIR_VPD_OFFSET, 0);
+    EXPECT_FALSE(hwcBiosParseVpd(zeroVpd.data(), static_cast<FxU32>(zeroVpd.size()), &vpd));
+
+    // Truncated VPD-R block
+    auto truncated = makeRomWithVpd();
+    truncated.resize(0x0C0);
+    putLe16(truncated, HWC_BIOS_PCIR_PTR_OFFSET, 0x080);
+    truncated[0x080] = 'P';
+    truncated[0x081] = 'C';
+    truncated[0x082] = 'I';
+    truncated[0x083] = 'R';
+    putLe16(truncated, 0x080 + HWC_BIOS_PCIR_VPD_OFFSET, 0x0A0);
+    EXPECT_FALSE(hwcBiosParseVpd(truncated.data(), static_cast<FxU32>(truncated.size()), &vpd));
+}

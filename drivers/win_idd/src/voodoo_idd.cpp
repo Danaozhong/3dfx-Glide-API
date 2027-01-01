@@ -49,6 +49,7 @@ constexpr uint8_t vgaattr[20] = {0, 0, 0, 0, 0, 0, 0,    0,    0,    0,
 
 // BAR2 VGA I/O registers.
 constexpr uint32_t kVgaMiscOutputRegister = 0xC2;
+constexpr uint32_t kVgaWakeupRegister = 0xC3;
 constexpr uint32_t kVgaCrtControlIndexRegister = 0xD4;
 constexpr uint32_t kVgaAttrControllerRegister = 0xC0;
 constexpr uint32_t kVgaSequencerIndexRegister = 0xC4;
@@ -61,6 +62,7 @@ constexpr uint32_t kRegDacMode = 0x4C;
 constexpr uint32_t kRegDacAddr = 0x50;
 constexpr uint32_t kRegDacData = 0x54;
 constexpr uint32_t kRegVidProcCfg = 0x5C;
+constexpr uint32_t kRegVidPixelBufThold = 0x88;
 constexpr uint32_t kRegVidScreenSize = 0x98;
 constexpr uint32_t kRegVidOverlayStartCoords = 0x9C;
 constexpr uint32_t kRegVidOverlayEndCoords = 0xA0;
@@ -153,7 +155,20 @@ constexpr uint32_t kTileBeginPage = (0x1FFFu << kTileBeginPageShift) | (0x3u << 
 constexpr uint32_t kLinearLfbNapalm = kTileBeginPage;            // 0x01801FFF (128 MB)
 constexpr uint32_t kLinearLfbVoodoo3 = kTileBeginPage & 0x1FFFu; // 0x00001FFF (32 MB)
 
-}
+} // namespace LfbMemoryConfig
+
+/// Register values for vidPixelBufThold (0x88), matching h3defs.h.
+/// Each field is a 6-bit (0..63) low-watermark threshold for the display FIFOs.
+namespace VidPixelBufThold {
+constexpr uint32_t kPrimaryLowWatermarkShift = 0;
+constexpr uint32_t kSecond0LowWatermarkShift = 6;
+constexpr uint32_t kSecond1LowWatermarkShift = 12;
+constexpr uint32_t kDefaultWatermark = 32u;
+constexpr uint32_t kDefault =
+    (kDefaultWatermark << kPrimaryLowWatermarkShift) |
+    (kDefaultWatermark << kSecond0LowWatermarkShift) |
+    (kDefaultWatermark << kSecond1LowWatermarkShift);
+} // namespace VidPixelBufThold
 
 /**
  * Finds the best video mode for the given width, height, and refresh rate.
@@ -300,12 +315,17 @@ _Use_decl_annotations_ NTSTATUS VoodooIddEvtDeviceD0Entry(
   UNREFERENCED_PARAMETER(PreviousState);
 
   auto *pContext = WdfObjectGet_IndirectDeviceContextWrapper(Device);
-  // Do not reinitialize when resuming from sleep/hibernate.
+  // Do not reinitialize the adapter when resuming from sleep/hibernate/Fast
+  // Startup, but do restore the hardware video mode and trigger a full LFB
+  // refresh since the card lost power while in S3/S4.
   if (!pContext->pContext->IsInitialized()) {
     if (pContext->pContext->OpenVoodooDevice() != CR_SUCCESS) {
       return STATUS_UNSUCCESSFUL;
     }
     pContext->pContext->InitAdapter();
+  } else {
+    pContext->pContext->RestoreVideoMode();
+    pContext->pContext->RequestVideoModeRestore();
   }
   return STATUS_SUCCESS;
 }
@@ -783,15 +803,18 @@ void IndirectDeviceContext::FinishInit() {
 }
 
 CONFIGRET IndirectDeviceContext::OpenVoodooDevice() {
+  OutputDebugStringA("voodoo_idd: OpenVoodooDevice enter\n");
 
   ULONG length = 0;
   CONFIGRET result = CM_Get_Device_Interface_List_SizeW(
       &length, const_cast<LPGUID>(&GUID_DEVINTERFACE_Voodoo), nullptr,
       CM_GET_DEVICE_INTERFACE_LIST_PRESENT);
   if (result != CR_SUCCESS) {
+    OutputDebugStringA("voodoo_idd: CM_Get_Device_Interface_List_SizeW failed\n");
     return result;
   }
   if (length <= 1) {
+    OutputDebugStringA("voodoo_idd: GUID_DEVINTERFACE_Voodoo not found\n");
     return CR_NO_SUCH_DEVNODE;
   }
 
@@ -800,6 +823,7 @@ CONFIGRET IndirectDeviceContext::OpenVoodooDevice() {
       const_cast<LPGUID>(&GUID_DEVINTERFACE_Voodoo), nullptr, devicePath.data(),
       length, 0);
   if (result != CR_SUCCESS) {
+    OutputDebugStringA("voodoo_idd: CM_Get_Device_Interface_ListW failed\n");
     return result;
   }
 
@@ -807,6 +831,7 @@ CONFIGRET IndirectDeviceContext::OpenVoodooDevice() {
                           FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
                           OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
   if (m_hVoodoo == INVALID_HANDLE_VALUE) {
+    OutputDebugStringA("voodoo_idd: CreateFileW failed\n");
     return CR_FAILURE;
   }
 
@@ -814,6 +839,7 @@ CONFIGRET IndirectDeviceContext::OpenVoodooDevice() {
   if (!DeviceIoControl(m_hVoodoo, IOCTL_VOODOO_GET_DEVICE_INFO, nullptr, 0,
                        &m_DeviceInfo, sizeof(m_DeviceInfo), &length, nullptr) ||
       length != sizeof(m_DeviceInfo)) {
+    OutputDebugStringA("voodoo_idd: IOCTL_VOODOO_GET_DEVICE_INFO failed\n");
     CloseVoodooDevice();
     return CR_FAILURE;
   }
@@ -825,6 +851,7 @@ CONFIGRET IndirectDeviceContext::OpenVoodooDevice() {
                        sizeof(mapBarRequest), &mapBarResponse,
                        sizeof(mapBarResponse), &length, nullptr) ||
       length != sizeof(mapBarResponse)) {
+    OutputDebugStringA("voodoo_idd: IOCTL_VOODOO_MAP_BAR(0) failed\n");
     CloseVoodooDevice();
     return CR_FAILURE;
   }
@@ -837,6 +864,7 @@ CONFIGRET IndirectDeviceContext::OpenVoodooDevice() {
                        sizeof(mapBarRequest), &mapBarResponse,
                        sizeof(mapBarResponse), &length, nullptr) ||
       length != sizeof(mapBarResponse)) {
+    OutputDebugStringA("voodoo_idd: IOCTL_VOODOO_MAP_BAR(1) failed\n");
     CloseVoodooDevice();
     return CR_FAILURE;
   }
@@ -849,9 +877,12 @@ CONFIGRET IndirectDeviceContext::OpenVoodooDevice() {
                          FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
                          OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
   if (m_hWatch == INVALID_HANDLE_VALUE) {
+    OutputDebugStringA("voodoo_idd: CreateFileW(watch) failed\n");
     CloseVoodooDevice();
     return CR_FAILURE;
   }
+
+  OutputDebugStringA("voodoo_idd: OpenVoodooDevice succeeded\n");
 
   m_WatchStop = false;
   m_ExclusivePaused = false;
@@ -959,6 +990,10 @@ NTSTATUS IndirectDeviceContext::SetVideoMode(uint32_t xRes, uint32_t yRes,
 
   // Make sure VGA timing is enabled & SST_VGA0_EXTENSIONS are enabled.
   WriteReg32(kRegVgaInit0, (ReadReg32(kRegVgaInit0) & ~1u) | (1u << 6));
+
+  // Wake up the VGA subsystem (0x3C3) so subsequent VGA I/O writes take effect
+  // on a cold-booted card whose VGA BIOS never ran.
+  WriteIoPort(kVgaWakeupRegister, 0x01, 1);
 
 #ifndef H3VDD
   scanlinedouble = (yRes != /* vDispEnd */ ((((rs[15] << 8) & 0x400) |
@@ -1112,6 +1147,7 @@ NTSTATUS IndirectDeviceContext::SetVideoMode(uint32_t xRes, uint32_t yRes,
 
   WriteReg32(kRegVidDesktopStartAddr, 0);
   WriteReg32(kRegVidDesktopOverlayStride, xRes * 4);
+  WriteReg32(kRegVidPixelBufThold, VidPixelBufThold::kDefault);
 
   uint32_t vidProcCfg =
       VidProcCfg::VideoProcessorOn |         // Turn VGA out on

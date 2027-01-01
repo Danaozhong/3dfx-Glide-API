@@ -6,7 +6,12 @@
 
 #include "hwcboot.h"
 
-#ifdef _WIN32
+#ifdef _KERNEL_MODE
+#include <ntddk.h>
+static void sleepUs(unsigned int us) {
+  KeStallExecutionProcessor(us);
+}
+#elif defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 static void sleepUs(unsigned int us) {

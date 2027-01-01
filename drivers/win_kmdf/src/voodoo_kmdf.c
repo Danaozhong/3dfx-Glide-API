@@ -1,68 +1,34 @@
+/**
+ * @file voodoo_kmdf.c
+ * @brief Windows 10/11 KMDF 3dfx Voodoo driver.
+ *
+ * This is the kernel code of the KMDF 3dfx Voodoo driver.
+ * It handles the following:
+ * - Mapping of BAR0 (MM I/O registers), BAR1 (local frame buffer) to user space.
+ * - Device ownership (e.g. if a Glide game is running).
+ * - SLI handling (sending commands to the slave chips).
+ * - On UEFI systems, the driver also reads the VGA BIOS ROM (Expansion ROM) and 
+ *   boots the card, if the Video card BIOS did not run.
+ */
 #include <initguid.h>
 #include <ntddk.h>
 #include <wdf.h>
 #include <wdmguid.h>
 
+#include "voodoo_device.h"
 #include "voodoo_ioctrl.h"
+#include "voodoo_rom.h"
 
 // Forward declarations
 DRIVER_INITIALIZE DriverEntry;
 EVT_WDF_DRIVER_DEVICE_ADD VoodooEvtDeviceAdd;
 EVT_WDF_DEVICE_PREPARE_HARDWARE VoodooEvtDevicePrepareHardware;
 EVT_WDF_DEVICE_RELEASE_HARDWARE VoodooEvtDeviceReleaseHardware;
+EVT_WDF_DEVICE_D0_ENTRY VoodooEvtDeviceD0Entry;
 EVT_WDF_IO_QUEUE_IO_DEVICE_CONTROL VoodooEvtIoDeviceControl;
 EVT_WDF_DEVICE_FILE_CREATE VoodooEvtDeviceFileCreate;
 EVT_WDF_FILE_CLEANUP VoodooEvtFileCleanup;
 EVT_WDF_FILE_CLOSE VoodooEvtFileClose;
-
-typedef struct _BAR_MEMORY {
-  PHYSICAL_ADDRESS PhysAddr;
-  ULONG Length;
-  PVOID VirtualAddr;
-} BAR_MEMORY;
-
-typedef struct _VOODOO_DEVICE_CONTEXT {
-  USHORT VendorId;
-  USHORT DeviceId;
-
-  // Direct PCI addressing is needed for SLI
-  ULONG Bus;
-  USHORT Slot;
-  USHORT Function;
-
-  // For the SLI slave chips, we use direct PCI access and bypass Windows,
-  // therefore a spinlock is needed to synchronize access to the I/O ports.
-  WDFSPINLOCK IoLock;
-
-  BAR_MEMORY MemBar[2]; // BAR0 is MMIO, BAR1 is the LFB (local frame buffer)
-  ULONG MemBarCount;
-  PHYSICAL_ADDRESS IoPhysAddr; // BAR2 is the I/O base
-  ULONG IoLength;
-  BUS_INTERFACE_STANDARD PciBus;
-  BOOLEAN HasPciBus;
-
-  // The application that has exclusive access to the video card.
-  // NULL when the IDD driver (2D Windows) owns the cards, otherwise the file
-  // handle of the Glide application/game.
-  WDFFILEOBJECT ExclusiveOwner;
-
-  // Increment on every state change to handle super-fast acquire+release (i.e.
-  // user pressing Alt+Tab very quickly).
-  UINT32 ExclusiveGeneration;
-
-  WDFQUEUE StateWatchQueue;
-} VOODOO_DEVICE_CONTEXT;
-
-// Generate the GetVoodooDeviceContext() accessor function
-WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(VOODOO_DEVICE_CONTEXT,
-                                   GetVoodooDeviceContext);
-
-/// The context per user of the driver (e.g. for each application)
-typedef struct _FILE_OBJECT_CONTEXT {
-  PVOID UserSpacePtr[2];
-  PMDL MemoryDescriptorList[2];
-} FILE_OBJECT_CONTEXT;
-WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(FILE_OBJECT_CONTEXT, GetFileObjectContext)
 
 static const ULONG kPciEnable = 0x80000000;
 static const PULONG kPciConfigAddressRegister = (PULONG)0xCF8;
@@ -77,7 +43,6 @@ DECLARE_CONST_UNICODE_STRING(VoodooIddDeviceText,
                              L"Voodoo Local Display Adapter");
 DECLARE_CONST_UNICODE_STRING(VoodooIddDeviceLocation,
                              L"on 3dfx Voodoo PCI Adapter");
-
 
 // Helper functions forward-declarations
 static VOID VoodooNotifyWatchers(_In_ VOODOO_DEVICE_CONTEXT *deviceContext,
@@ -123,6 +88,7 @@ VoodooEvtDeviceAdd(_In_ WDFDRIVER Driver, _Inout_ PWDFDEVICE_INIT DeviceInit) {
   WDF_PNPPOWER_EVENT_CALLBACKS_INIT(&callbacks);
   callbacks.EvtDevicePrepareHardware = &VoodooEvtDevicePrepareHardware;
   callbacks.EvtDeviceReleaseHardware = &VoodooEvtDeviceReleaseHardware;
+  callbacks.EvtDeviceD0Entry = &VoodooEvtDeviceD0Entry;
   WdfDeviceInitSetPnpPowerEventCallbacks(DeviceInit, &callbacks);
 
   // Initialize object attributes and associate DEVICE_CONTEXT with the device
@@ -248,6 +214,7 @@ void UnmapMemoryBars(_In_ VOODOO_DEVICE_CONTEXT *deviceContext) {
     }
   }
 }
+
 
 NTSTATUS
 VoodooEvtDevicePrepareHardware(_In_ WDFDEVICE Device,
@@ -375,6 +342,28 @@ VoodooEvtDevicePrepareHardware(_In_ WDFDEVICE Device,
     return status;
   }
 
+  // Read and cache the card's PCI Expansion ROM configuration so D0Entry can
+  // cold-boot the card on initial boot as well as S3/S4 (Fast Startup) resume.
+  VoodooLoadRomConfig(deviceContext, &pciConfig);
+
+  return STATUS_SUCCESS;
+}
+
+NTSTATUS
+VoodooEvtDeviceD0Entry(_In_ WDFDEVICE Device,
+                       _In_ WDF_POWER_DEVICE_STATE PreviousState) {
+  UNREFERENCED_PARAMETER(PreviousState);
+
+  VOODOO_DEVICE_CONTEXT *deviceContext = GetVoodooDeviceContext(Device);
+  if (deviceContext != NULL) {
+    // In case we come from a fast boot, the card was powered off,
+    // but the kernel driver was only hibernated. Therefore, the kernel
+    // driver may assume that the card is still initialized, when in fact
+    // the card was reset and requires re-initialization.
+    // Therefore, here we need to confirm that the car is indeed booted;
+    // and if not, re-run the initialization.
+    VoodooEnsureCardBooted(deviceContext);
+  }
   return STATUS_SUCCESS;
 }
 
