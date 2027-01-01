@@ -318,10 +318,15 @@ VOID VoodooEnsureCardBooted(_In_ VOODOO_DEVICE_CONTEXT *deviceContext) {
           (PUCHAR)(ULONG_PTR)(deviceContext->IoPhysAddr.QuadPart + 0xC3),
           0x01);
     }
-    // Program the video pixel buffer low-watermark threshold (0x20820 =
-    // 32 | 32<<6 | 32<<12, matching Glide's hwcInitVideo). At reset this is 0,
-    // which prevents the display FIFO from fetching pixels from VRAM.
-    io->vidPixelBufThold = (32u | (32u << 6) | (32u << 12));
+    // Program the video pixel buffer low-watermark threshold (0x20820,
+    // matching Glide's hwcInitVideo default of 32 for all three display FIFOs).
+    // At reset this is 0, which prevents the display FIFO from fetching pixels
+    // from VRAM.
+    const FxU32 thold = 32u;
+    io->vidPixelBufThold =
+        (thold << SST_PRIMARY_PIXBUF_LOW_WATERMARK_SHIFT) |
+        (thold << SST_SECOND0_PIXBUF_LOW_WATERMARK_SHIFT) |
+        (thold << SST_SECOND1_PIXBUF_LOW_WATERMARK_SHIFT);
     KdPrintEx((DPFLTR_IHVDRIVER_ID, DPFLTR_INFO_LEVEL,
                "voodoo_kmdf: Booted card (dev 0x%04x) using BIOS ROM "
                "configuration.\n",

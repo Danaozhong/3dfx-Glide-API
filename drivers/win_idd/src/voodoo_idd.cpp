@@ -155,7 +155,20 @@ constexpr uint32_t kTileBeginPage = (0x1FFFu << kTileBeginPageShift) | (0x3u << 
 constexpr uint32_t kLinearLfbNapalm = kTileBeginPage;            // 0x01801FFF (128 MB)
 constexpr uint32_t kLinearLfbVoodoo3 = kTileBeginPage & 0x1FFFu; // 0x00001FFF (32 MB)
 
-}
+} // namespace LfbMemoryConfig
+
+/// Register values for vidPixelBufThold (0x88), matching h3defs.h.
+/// Each field is a 6-bit (0..63) low-watermark threshold for the display FIFOs.
+namespace VidPixelBufThold {
+constexpr uint32_t kPrimaryLowWatermarkShift = 0;
+constexpr uint32_t kSecond0LowWatermarkShift = 6;
+constexpr uint32_t kSecond1LowWatermarkShift = 12;
+constexpr uint32_t kDefaultWatermark = 32u;
+constexpr uint32_t kDefault =
+    (kDefaultWatermark << kPrimaryLowWatermarkShift) |
+    (kDefaultWatermark << kSecond0LowWatermarkShift) |
+    (kDefaultWatermark << kSecond1LowWatermarkShift);
+} // namespace VidPixelBufThold
 
 /**
  * Finds the best video mode for the given width, height, and refresh rate.
@@ -1134,7 +1147,7 @@ NTSTATUS IndirectDeviceContext::SetVideoMode(uint32_t xRes, uint32_t yRes,
 
   WriteReg32(kRegVidDesktopStartAddr, 0);
   WriteReg32(kRegVidDesktopOverlayStride, xRes * 4);
-  WriteReg32(kRegVidPixelBufThold, 32u | (32u << 6) | (32u << 12));
+  WriteReg32(kRegVidPixelBufThold, VidPixelBufThold::kDefault);
 
   uint32_t vidProcCfg =
       VidProcCfg::VideoProcessorOn |         // Turn VGA out on
