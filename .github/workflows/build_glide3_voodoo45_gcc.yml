@@ -1,4 +1,4 @@
-name: Build Glide3x for Voodoo3/4/5 Library (GCC)
+name: Build Glide3x for Voodoo Banshee/3 Library (GCC)
 
 on:
   push:
