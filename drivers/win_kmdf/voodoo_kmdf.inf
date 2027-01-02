@@ -28,9 +28,20 @@ voodoo_kmdf.sys = 1,,
 %ManufacturerName% = Standard,NTamd64.10.0...16299
 
 [Standard.NTamd64.10.0...16299]
-%VoodooBanshee.DeviceDesc% = voodoo_kmdf_Device, PCI\VEN_121A&DEV_0003
-%Voodoo3.DeviceDesc%       = voodoo_kmdf_Device, PCI\VEN_121A&DEV_0005
-%Voodoo45.DeviceDesc%      = voodoo_kmdf_Device, PCI\VEN_121A&DEV_0009
+%VoodooBanshee.DeviceDesc%     = voodoo_kmdf_Device, PCI\VEN_121A&DEV_0003
+%Voodoo3.DeviceDesc%           = voodoo_kmdf_Device, PCI\VEN_121A&DEV_0004
+%Velocity100.DeviceDesc%       = voodoo_kmdf_Device, PCI\VEN_121A&DEV_0005&SUBSYS_004B121A
+%Velocity200.DeviceDesc%       = voodoo_kmdf_Device, PCI\VEN_121A&DEV_0005&SUBSYS_004C121A
+%Voodoo3.DeviceDesc%           = voodoo_kmdf_Device, PCI\VEN_121A&DEV_0005
+%Voodoo45.DeviceDesc%          = voodoo_kmdf_Device, PCI\VEN_121A&DEV_0007
+%Voodoo56000.DeviceDesc%       = voodoo_kmdf_Device, PCI\VEN_121A&DEV_0009&SUBSYS_0001121A
+%Voodoo55500Agp.DeviceDesc%    = voodoo_kmdf_Device, PCI\VEN_121A&DEV_0009&SUBSYS_0002121A
+%Voodoo55500Pci.DeviceDesc%    = voodoo_kmdf_Device, PCI\VEN_121A&DEV_0009&SUBSYS_0003121A
+%Voodoo44500Agp.DeviceDesc%    = voodoo_kmdf_Device, PCI\VEN_121A&DEV_0009&SUBSYS_0004121A
+%Voodoo44500Pci.DeviceDesc%    = voodoo_kmdf_Device, PCI\VEN_121A&DEV_0009&SUBSYS_0005121A
+%Voodoo5.DeviceDesc%           = voodoo_kmdf_Device, PCI\VEN_121A&DEV_0009&SUBSYS_0009121A
+%Voodoo45.DeviceDesc%          = voodoo_kmdf_Device, PCI\VEN_121A&DEV_0009
+%Voodoo44200.DeviceDesc%       = voodoo_kmdf_Device, PCI\VEN_121A&DEV_000B
 
 [voodoo_kmdf_Device.NT]
 CopyFiles = File_Copy
@@ -58,9 +69,18 @@ KmdfLibraryVersion = 1.15
 
 [Strings]
 SPSVCINST_ASSOCSERVICE   = 0x00000002
-ManufacturerName         = "3dfx"
+ManufacturerName         = "3dfx Interactive, Inc."
 DiskName                 = "3dfx Glide API GitHub Repository"
 voodoo_kmdf.SVCDESC      = "Voodoo Banshee/3/4/5 Service"
-VoodooBanshee.DeviceDesc = "Voodoo Banshee"
-Voodoo3.DeviceDesc       = "Voodoo3"
-Voodoo45.DeviceDesc      = "Voodoo4/5"
+VoodooBanshee.DeviceDesc  = "Voodoo Banshee"
+Velocity100.DeviceDesc    = "Voodoo3 Velocity 100"
+Velocity200.DeviceDesc    = "Voodoo3 Velocity 200"
+Voodoo3.DeviceDesc        = "Voodoo3"
+Voodoo44200.DeviceDesc    = "Voodoo4-2 4200"
+Voodoo44500Agp.DeviceDesc = "Voodoo4 4500 AGP"
+Voodoo44500Pci.DeviceDesc = "Voodoo4 4500 PCI"
+Voodoo55500Agp.DeviceDesc = "Voodoo5 5500 AGP"
+Voodoo55500Pci.DeviceDesc = "Voodoo5 5500 PCI"
+Voodoo56000.DeviceDesc    = "Voodoo5 6000 AGP"
+Voodoo5.DeviceDesc        = "Voodoo5"
+Voodoo45.DeviceDesc       = "Voodoo4/5"
