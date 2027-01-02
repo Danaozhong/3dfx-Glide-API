@@ -104,12 +104,12 @@ All variants are built by the CI, which should be the main reference on how to b
 The CMake project in the repository root builds all libraries, except the sst1 ones (not implemented yet). `GLIDE_LIBRARIES` selects which ones, as a `;`-separated list of:
 * `glide2x_voodoo2` (`glide2x/cvg`)
 * `glide2x_voodoo3` (`glide2x/h3`)
-* `glide2x_voodoo45` (`glide2x/h3`, with the Napalm support)
+* `glide2x_voodoo45` (`glide2x/h3`)
 * `glide3x_voodoo2` (`glide3x/cvg`)
 * `glide3x_voodoo3` (`glide3x/h5`)
-* `glide3x_voodoo45` (`glide3x/h5`, with the Napalm support)
+* `glide3x_voodoo45` (`glide3x/h5`)
 
-By default all of them are built. With `-DBUILD_HAL_CSIM=ON`, `-DUSE_DRI=ON`, or on ARM, only `glide3x_voodoo45` is built, as the others only exist for x86 hardware. For example, to build only the Glide2x libraries:
+By default all of them are built. On macOS (ARM), or with `-DBUILD_HAL_CSIM=ON`, `-DUSE_DRI=ON` only `glide3x_voodoo45` is built, as the others only exist for x86 hardware. For example, to build only the Glide2x libraries:
 ```sh
 cmake "-DGLIDE_LIBRARIES=glide2x_voodoo2;glide2x_voodoo3" ..
 ```
