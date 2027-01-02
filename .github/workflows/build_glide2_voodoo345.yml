@@ -1,4 +1,4 @@
-name: Build Glide2x for Voodoo3/4/5 Libraries
+name: Build Glide2x for Voodoo3/4/5 Libraries (GCC)
 
 on:
   push:
@@ -28,21 +28,21 @@ jobs:
       run: |
         mkdir -p ${{ github.workspace }}/artifacts
         
-    - name: Generate Glide2x Dynamic Link Library (Linux, x64)
+    - name: Generate Glide2x for Voodoo3/4/5 (Linux, x64)
       run: |
         mkdir bin_x64
         cd bin_x64
         cmake -DGLIDE_LIBRARIES="glide2x_voodoo3;glide2x_voodoo45" ..
         cmake --build .
         
-    - name: Generate Glide2x Dynamic Link Library (Linux, x32)
+    - name: Generate Glide2x for Voodoo3/4/5 (Linux, x32)
       run: |
         mkdir bin_x32
         cd bin_x32
         cmake -DGLIDE_LIBRARIES="glide2x_voodoo3;glide2x_voodoo45" -DBUILD_32BIT=ON ..
         cmake --build .
         
-    - name: Generate Glide2x Dynamic Link Library (Windows, x64)
+    - name: Generate Glide2x for Voodoo3/4/5 (Windows, x64)
       run: |
         mkdir bin_win_x64
         cd bin_win_x64
@@ -55,7 +55,7 @@ jobs:
           x86_64-w64-mingw32-objdump -p "$dll"
         done
 
-    - name: Generate Glide2x Dynamic Link Library (Windows, x32)
+    - name: Generate Glide2x for Voodoo3/4/5 (Windows, x32)
       run: |
         mkdir bin_win_x32
         cd bin_win_x32

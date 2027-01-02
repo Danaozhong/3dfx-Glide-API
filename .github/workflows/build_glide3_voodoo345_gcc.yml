@@ -1,4 +1,4 @@
-name: Build Glide3x for Voodoo Banshee/3 Library (GCC)
+name: Build Glide3x for Voodoo3/4/5 Libraries (GCC)
 
 on:
   push:
@@ -27,14 +27,14 @@ jobs:
       run: |
         mkdir -p ${{ github.workspace }}/artifacts
         
-    - name: Generate Glide3x Dynamic Link Library (Linux, x64)
+    - name: Generate Glide3x for Voodoo3/4/5 (Linux, x64)
       run: |
         mkdir bin_x64
         cd bin_x64
         cmake -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} ..
         cmake --build .
         
-    - name: Generate Glide3x Dynamic Link Library (Linux, x32)
+    - name: Generate Glide3x for Voodoo3/4/5 (Linux, x32)
       run: |
         mkdir bin_x32
         cd bin_x32
@@ -55,7 +55,7 @@ jobs:
           fi
         done
 
-    - name: Generate Glide3x Dynamic Link Library (Windows, GCC cross compile), x64)
+    - name: Generate Glide3x for Voodoo3/4/5 (Windows, GCC cross compile, x64)
       run: |
         mkdir bin_win_x64
         cd bin_win_x64
@@ -68,7 +68,7 @@ jobs:
           x86_64-w64-mingw32-objdump -p "$dll"
         done
 
-    - name: Generate Glide3x Dynamic Link Library (Windows, GCC cross compile), x32)
+    - name: Generate Glide3x for Voodoo3/4/5 (Windows, GCC cross compile, x32)
       run: |
         mkdir bin_win_x32
         cd bin_win_x32
