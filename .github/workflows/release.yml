@@ -1,0 +1,254 @@
+name: Release 3dfx Glide & Windows Drivers
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+jobs:
+  build_windows_installer:
+    name: Build Windows 10/11 Driver Installer (Release)
+    runs-on: windows-latest
+    steps:
+      - name: Install dependencies
+        run: |
+          choco install windowsdriverkit11 innosetup -y
+
+      - uses: ilammy/setup-nasm@v1
+
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Generate Windows KMDF Driver (Windows, x64)
+        run: |
+          mkdir bin_win_x64
+          cd bin_win_x64
+          cmake -A x64 ../drivers/win_kmdf
+          cmake --build . --config Release
+
+      - name: Generate Windows IDD Display Driver (Windows, x64)
+        run: |
+          mkdir bin_idd_win_x64
+          cd bin_idd_win_x64
+          cmake -A x64 ../drivers/win_idd
+          cmake --build . --config Release
+
+      - name: Package and Test-Sign Driver
+        run: |
+          $inf2cat  = (Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -Recurse -Filter "Inf2Cat.exe" | Select-Object -Last 1).FullName
+          $signtool = (Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -Recurse -Filter "signtool.exe" | Where-Object { $_.FullName -like "*\x64\*" } | Select-Object -Last 1).FullName
+
+          mkdir package
+          cp bin_win_x64/Release/*.sys package
+          cp bin_win_x64/voodoo_kmdf.inf package
+
+          cp bin_idd_win_x64/Release/*.dll package
+          cp bin_idd_win_x64/voodoo_idd.inf package
+
+          $cert = New-SelfSignedCertificate `
+            -Type CodeSigningCert `
+            -Subject "CN=3dfx Voodoo KMDF Driver" `
+            -CertStoreLocation "Cert:\CurrentUser\My"
+          Export-Certificate -Cert $cert -FilePath "package\voodoo_test.cer" | Out-Null
+
+          & $signtool sign /v /fd SHA256 /s My /sha1 $cert.Thumbprint package\voodoo_kmdf.sys
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          & $signtool sign /v /fd SHA256 /s My /sha1 $cert.Thumbprint package\voodoo_idd.dll
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          & $inf2cat /driver:"$((Resolve-Path package).Path)" /os:10_X64 /verbose
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          & $signtool sign /v /fd SHA256 /s My /sha1 $cert.Thumbprint package\voodoo_kmdf.cat
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          & $signtool sign /v /fd SHA256 /s My /sha1 $cert.Thumbprint package\voodoo_idd.cat
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build Glide2x & Glide3x (x32)
+        run: |
+          cmake -B build_win32_glide -A Win32 -DBUILD_32BIT=ON "-DGLIDE_LIBRARIES=glide2x_voodoo3;glide2x_voodoo45;glide3x_voodoo3;glide3x_voodoo45" -DGLIDE_WIN_KMDF=ON
+          cmake --build build_win32_glide --config Release --target glide2x_voodoo3 glide2x_voodoo45 glide3x_voodoo3 glide3x_voodoo45
+
+      - name: Build Glide2x & Glide3x (x64)
+        run: |
+          cmake -B build_win64_glide -A x64 "-DGLIDE_LIBRARIES=glide2x_voodoo3;glide2x_voodoo45;glide3x_voodoo3;glide3x_voodoo45" -DGLIDE_WIN_KMDF=ON
+          cmake --build build_win64_glide --config Release --target glide2x_voodoo3 glide2x_voodoo45 glide3x_voodoo3 glide3x_voodoo45
+
+      - name: Stage Glide DLLs
+        run: |
+          New-Item -ItemType Directory -Force `
+            package/glide2x/voodoo3/x86, package/glide2x/voodoo3/x64, `
+            package/glide2x/voodoo45/x86, package/glide2x/voodoo45/x64, `
+            package/glide3x/voodoo3/x86, package/glide3x/voodoo3/x64, `
+            package/glide3x/voodoo45/x86, package/glide3x/voodoo45/x64 | Out-Null
+
+          Copy-Item "build_win32_glide/glide2x/voodoo3/Release/glide2x.dll"     package/glide2x/voodoo3/x86/
+          Copy-Item "build_win64_glide/glide2x/voodoo3/Release/glide2x.dll"     package/glide2x/voodoo3/x64/
+          Copy-Item "build_win32_glide/glide2x/voodoo45/Release/glide2x.dll"    package/glide2x/voodoo45/x86/
+          Copy-Item "build_win64_glide/glide2x/voodoo45/Release/glide2x.dll"    package/glide2x/voodoo45/x64/
+          Copy-Item "build_win32_glide/glide3x/voodoo3/Release/glide3x.dll"     package/glide3x/voodoo3/x86/
+          Copy-Item "build_win64_glide/glide3x/voodoo3/Release/glide3x.dll"     package/glide3x/voodoo3/x64/
+          Copy-Item "build_win32_glide/glide3x/voodoo45/Release/glide3x.dll"    package/glide3x/voodoo45/x86/
+          Copy-Item "build_win64_glide/glide3x/voodoo45/Release/glide3x.dll"    package/glide3x/voodoo45/x64/
+
+      - name: Build Windows Installer (Inno Setup)
+        run: |
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            $iscc = (Get-Command iscc.exe -ErrorAction Stop).Source
+          }
+          $appVersion = (Get-Content "bin_win_x64/driver_version.txt" -Raw).Trim()
+          if ("${{ github.ref }}" -like "refs/tags/v*") {
+            $appVersion = "${{ github.ref_name }}".TrimStart("v")
+          }
+          & $iscc `
+            "/DSourceDir=$((Resolve-Path package).Path)" `
+            "/DBuildConfig=Release" `
+            "/DAppVersion=$appVersion" `
+            "/DOutputDir=$((Resolve-Path .).Path)\installer_out" `
+            "installer\voodoo_setup.iss"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload Release Installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: release_windows_installer
+          path: installer_out/VoodooDriverSetup_Release.exe
+
+  build_glide_libraries:
+    name: Build Win9x, Linux & DOS Glide Libraries (Release)
+    runs-on: ubuntu-latest
+    container:
+      image: 'ghcr.io/danaozhong/3dfx_glide_dev_env_linux_x64:latest'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build All Glide2x & Glide3x Libraries (Linux x64 & x86)
+        run: |
+          cmake -S . -B build/linux_x64 -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/linux_x64 --target glide2x_voodoo2 glide2x_voodoo3 glide2x_voodoo45 glide3x_voodoo2 glide3x_voodoo3 glide3x_voodoo45 -j
+
+          cmake -S . -B build/linux_x86 -DCMAKE_BUILD_TYPE=Release -DBUILD_32BIT=ON
+          cmake --build build/linux_x86 --target glide2x_voodoo2 glide2x_voodoo3 glide2x_voodoo45 glide3x_voodoo2 glide3x_voodoo3 glide3x_voodoo45 -j
+
+      - name: Build All Glide2x & Glide3x Libraries (Win9x x64 & x86)
+        run: |
+          cmake -S . -B build/win_x64 -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE=mingw-w64-x86_64.cmake
+          cmake --build build/win_x64 --target glide2x_voodoo2 glide2x_voodoo3 glide2x_voodoo45 glide3x_voodoo2 glide3x_voodoo3 glide3x_voodoo45 -j
+
+          cmake -S . -B build/win_x86 -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE=mingw-w64-x86_32.cmake -DBUILD_32BIT=ON
+          cmake --build build/win_x86 --target glide2x_voodoo2 glide2x_voodoo3 glide2x_voodoo45 glide3x_voodoo2 glide3x_voodoo3 glide3x_voodoo45 -j
+
+      - name: Build Glide2x Voodoo2 (DOS DJGPP)
+        run: |
+          cmake -S glide2x/cvg -B build/dos -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE="$PWD/cmake/djgpp-i586.cmake"
+          cmake --build build/dos -j
+
+      - name: Stage Release Libraries
+        run: |
+          mkdir -p \
+            stage/win9x/glide2x/voodoo2/x86  stage/win9x/glide2x/voodoo2/x64 \
+            stage/win9x/glide2x/voodoo3/x86  stage/win9x/glide2x/voodoo3/x64 \
+            stage/win9x/glide2x/voodoo45/x86 stage/win9x/glide2x/voodoo45/x64 \
+            stage/win9x/glide3x/voodoo2/x86  stage/win9x/glide3x/voodoo2/x64 \
+            stage/win9x/glide3x/voodoo3/x86  stage/win9x/glide3x/voodoo3/x64 \
+            stage/win9x/glide3x/voodoo45/x86 stage/win9x/glide3x/voodoo45/x64 \
+            stage/linux/glide2x/voodoo2/x86  stage/linux/glide2x/voodoo2/x64 \
+            stage/linux/glide2x/voodoo3/x86  stage/linux/glide2x/voodoo3/x64 \
+            stage/linux/glide2x/voodoo45/x86 stage/linux/glide2x/voodoo45/x64 \
+            stage/linux/glide3x/voodoo2/x86  stage/linux/glide3x/voodoo2/x64 \
+            stage/linux/glide3x/voodoo3/x86  stage/linux/glide3x/voodoo3/x64 \
+            stage/linux/glide3x/voodoo45/x86 stage/linux/glide3x/voodoo45/x64 \
+            stage/dos/glide2x/voodoo2
+
+          # Win9x / direct-HW MinGW DLLs
+          cp build/win_x86/glide2x/cvg/*.dll       stage/win9x/glide2x/voodoo2/x86/
+          cp build/win_x64/glide2x/cvg/*.dll       stage/win9x/glide2x/voodoo2/x64/
+          cp build/win_x86/glide2x/voodoo3/*.dll   stage/win9x/glide2x/voodoo3/x86/
+          cp build/win_x64/glide2x/voodoo3/*.dll   stage/win9x/glide2x/voodoo3/x64/
+          cp build/win_x86/glide2x/voodoo45/*.dll  stage/win9x/glide2x/voodoo45/x86/
+          cp build/win_x64/glide2x/voodoo45/*.dll  stage/win9x/glide2x/voodoo45/x64/
+          cp build/win_x86/glide3x/cvg/*.dll       stage/win9x/glide3x/voodoo2/x86/
+          cp build/win_x64/glide3x/cvg/*.dll       stage/win9x/glide3x/voodoo2/x64/
+          cp build/win_x86/glide3x/voodoo3/*.dll   stage/win9x/glide3x/voodoo3/x86/
+          cp build/win_x64/glide3x/voodoo3/*.dll   stage/win9x/glide3x/voodoo3/x64/
+          cp build/win_x86/glide3x/voodoo45/*.dll  stage/win9x/glide3x/voodoo45/x86/
+          cp build/win_x64/glide3x/voodoo45/*.dll  stage/win9x/glide3x/voodoo45/x64/
+
+          # Linux direct-access .so libraries
+          cp build/linux_x86/glide2x/cvg/*.so      stage/linux/glide2x/voodoo2/x86/
+          cp build/linux_x64/glide2x/cvg/*.so      stage/linux/glide2x/voodoo2/x64/
+          cp build/linux_x86/glide2x/voodoo3/*.so  stage/linux/glide2x/voodoo3/x86/
+          cp build/linux_x64/glide2x/voodoo3/*.so  stage/linux/glide2x/voodoo3/x64/
+          cp build/linux_x86/glide2x/voodoo45/*.so stage/linux/glide2x/voodoo45/x86/
+          cp build/linux_x64/glide2x/voodoo45/*.so stage/linux/glide2x/voodoo45/x64/
+          cp build/linux_x86/glide3x/cvg/*.so      stage/linux/glide3x/voodoo2/x86/
+          cp build/linux_x64/glide3x/cvg/*.so      stage/linux/glide3x/voodoo2/x64/
+          cp build/linux_x86/glide3x/voodoo3/*.so  stage/linux/glide3x/voodoo3/x86/
+          cp build/linux_x64/glide3x/voodoo3/*.so  stage/linux/glide3x/voodoo3/x64/
+          cp build/linux_x86/glide3x/voodoo45/*.so stage/linux/glide3x/voodoo45/x86/
+          cp build/linux_x64/glide3x/voodoo45/*.so stage/linux/glide3x/voodoo45/x64/
+
+          # DOS DJGPP Glide2x for Voodoo2
+          cp build/dos/glide2x.dxe build/dos/libglide2x.a build/dos/libglide2i.a \
+            stage/dos/glide2x/voodoo2/
+
+      - name: Upload Staged Glide Libraries
+        uses: actions/upload-artifact@v4
+        with:
+          name: release_glide_libraries
+          path: stage
+
+  publish_release:
+    name: Publish GitHub Release
+    needs: [build_windows_installer, build_glide_libraries]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download Release Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Package Release Assets & Checksums
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          mkdir -p release
+
+          cp artifacts/release_windows_installer/VoodooDriverSetup_Release.exe \
+            "release/VoodooDriverSetup-${TAG}.exe"
+
+          (cd artifacts/release_glide_libraries/win9x && zip -r "${GITHUB_WORKSPACE}/release/glide-win9x-${TAG}.zip" .)
+          (cd artifacts/release_glide_libraries/linux && tar -czf "${GITHUB_WORKSPACE}/release/glide-linux-${TAG}.tar.gz" .)
+          (cd artifacts/release_glide_libraries/dos   && zip -r "${GITHUB_WORKSPACE}/release/glide-dos-${TAG}.zip" .)
+
+          (
+            cd release
+            sha256sum \
+              "VoodooDriverSetup-${TAG}.exe" \
+              "glide-win9x-${TAG}.zip" \
+              "glide-linux-${TAG}.tar.gz" \
+              "glide-dos-${TAG}.zip" \
+              > SHA256SUMS.txt
+          )
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          files: |
+            release/VoodooDriverSetup-${{ github.ref_name }}.exe
+            release/glide-win9x-${{ github.ref_name }}.zip
+            release/glide-linux-${{ github.ref_name }}.tar.gz
+            release/glide-dos-${{ github.ref_name }}.zip
+            release/SHA256SUMS.txt

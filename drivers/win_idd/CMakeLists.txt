@@ -4,6 +4,13 @@ project(voodoo_idd LANGUAGES C CXX)
 
 list(APPEND CMAKE_MODULE_PATH ${CMAKE_CURRENT_SOURCE_DIR}/../../cmake)
 find_package(WDK REQUIRED)
+include(VoodooDriverVersion)
+
+configure_file(
+    ${CMAKE_CURRENT_SOURCE_DIR}/voodoo_idd.inf.in
+    ${CMAKE_CURRENT_BINARY_DIR}/voodoo_idd.inf
+    @ONLY
+)
 
 # 2. Specify UMDF & IddCx Versions (adjust to match your target Windows build)
 set(UMDF_VERSION "2.15")
