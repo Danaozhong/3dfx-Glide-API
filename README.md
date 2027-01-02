@@ -41,9 +41,15 @@ This library does not intend to change the original 3dfx Glide API or its behavi
 - **SourceForge, 64-bit, and MinGW fixes** ([#39](https://github.com/Danaozhong/3dfx-Glide-API/pull/39), [#43](https://github.com/Danaozhong/3dfx-Glide-API/pull/43)): Fixes an out-of-bounds loop in `_grBufferNumPending` and incorrect pointer arithmetic in 32-bit MinGW builds. These bugs were introduced by the community in ~2003 and do not affect the original Glide releases.
 - **Command FIFO stall when the FIFO is empty** ([#69](https://github.com/Danaozhong/3dfx-Glide-API/pull/69)): Glide2/3 could wait forever on the FIFO when the writer had come exactly one full lap around (the chip had consumed everything in one cycle). The bug and the fix were found by **gtxe** in [voodoo5_glide2x.ovl](https://codeberg.org/gtxe/voodoo5_glide2x.ovl).
 
-## 3dfx Windows 10/11 Driver
+## Windows 10/11 Driver for Voodoo Banshee/3/4/5
 
-This repository also contains a basic display driver for Windows 10 or newer. It supports 2D desktop rendering and 3dfx Glide applications. OpenGL and DirectX are not supported yet.
+- Glide2x and 3x support (both x86 and x64)
+- Windows 2D desktop rendering (as a secondary display only)
+- VGA initialization on UEFI systems
+
+**No time?** [**Download the driver here.**](https://github.com/Danaozhong/3dfx-Glide-API/releases)
+
+OpenGL and DirectX are not supported yet. 3dfx Tools don't work with this driver. PRs are welcome!
 
 For more details, please read [the documentation](drivers/win_kmdf/README.md).
 
