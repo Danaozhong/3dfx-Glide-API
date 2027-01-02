@@ -28,7 +28,7 @@ jobs:
       run: |
         mkdir bin_win_x64
         cd bin_win_x64
-        cmake -DCMAKE_GENERATOR_PLATFORM=Win32 "-DGLIDE_LIBRARIES=glide3x_voodoo3;glide3x_voodoo45" ..
+        cmake -A x64 "-DGLIDE_LIBRARIES=glide3x_voodoo3;glide3x_voodoo45" ..
         cmake --build . --config ${{ matrix.build_type }}
 
     - name: Generate Glide3x for Voodoo3/4/5 (Windows, x32)
