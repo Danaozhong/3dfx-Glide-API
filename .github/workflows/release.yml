@@ -196,7 +196,7 @@ jobs:
           cp build/linux_x64/glide3x/voodoo45/*.so stage/linux/glide3x/voodoo45/x64/
 
           # DOS DJGPP Glide2x for Voodoo2
-          cp build/dos/glide2x.dxe build/dos/libglide2x.a build/dos/libglide2i.a \
+          cp build/dos/glide2x.dxe build/dos/libglide2x.a \
             stage/dos/glide2x/voodoo2/
 
       - name: Upload Staged Glide Libraries
