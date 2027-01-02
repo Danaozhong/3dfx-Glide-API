@@ -3,8 +3,20 @@ name: Build Glide2x Library (Linux X64)
 on:
   push:
     branches: [ master ]
+    paths:
+      - 'cmake/**'
+      - 'common/**'
+      - 'swlibs/**'
+      - 'glide2x/cvg/**'
+      - .github/workflows/build_glide2_linux.yml
   pull_request:
     branches: [ master ]
+    paths:
+      - 'cmake/**'
+      - 'common/**'
+      - 'swlibs/**'
+      - 'glide2x/cvg/**'
+      - .github/workflows/build_glide2_linux.yml
 
 jobs:
   build:

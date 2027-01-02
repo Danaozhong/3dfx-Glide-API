@@ -8,8 +8,26 @@ name: Build Glide3x for Voodoo4/5 Library (Linux DRI)
 on:
   push:
     branches: [ master ]
+    paths:
+      - CMakeLists.txt
+      - 'cmake/**'
+      - 'common/**'
+      - 'swlibs/**'
+      - 'glide3x/h5/**'
+      - 'examples/**'
+      - 'tools/memtest/**'
+      - .github/workflows/build_glide3_voodoo45_dri.yml
   pull_request:
     branches: [ master ]
+    paths:
+      - CMakeLists.txt
+      - 'cmake/**'
+      - 'common/**'
+      - 'swlibs/**'
+      - 'glide3x/h5/**'
+      - 'examples/**'
+      - 'tools/memtest/**'
+      - .github/workflows/build_glide3_voodoo45_dri.yml
 
 jobs:
   build_dri:

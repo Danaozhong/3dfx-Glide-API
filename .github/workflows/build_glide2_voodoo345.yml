@@ -3,8 +3,26 @@ name: Build Glide2x for Voodoo3/4/5 Libraries (GCC)
 on:
   push:
     branches: [ master ]
+    paths:
+      - CMakeLists.txt
+      - 'mingw-w64-*.cmake'
+      - 'cmake/**'
+      - 'common/**'
+      - 'swlibs/**'
+      - 'glide2x/h3/**'
+      - 'glide3x/h5/**'
+      - .github/workflows/build_glide2_voodoo345.yml
   pull_request:
     branches: [ master ]
+    paths:
+      - CMakeLists.txt
+      - 'mingw-w64-*.cmake'
+      - 'cmake/**'
+      - 'common/**'
+      - 'swlibs/**'
+      - 'glide2x/h3/**'
+      - 'glide3x/h5/**'
+      - .github/workflows/build_glide2_voodoo345.yml
 
 jobs:
   build:

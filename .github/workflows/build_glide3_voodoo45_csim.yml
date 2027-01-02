@@ -15,8 +15,30 @@ name: Build Glide3x for Voodoo4/5 Library (HAL_CSIM, chip simulator)
 on:
   push:
     branches: [ master ]
+    paths:
+      - CMakeLists.txt
+      - 'mingw-w64-*.cmake'
+      - 'cmake/**'
+      - 'common/**'
+      - 'swlibs/**'
+      - 'glide3x/h5/**'
+      - 'examples/**'
+      - 'tools/**'
+      - 'tests/**'
+      - .github/workflows/build_glide3_voodoo45_csim.yml
   pull_request:
     branches: [ master ]
+    paths:
+      - CMakeLists.txt
+      - 'mingw-w64-*.cmake'
+      - 'cmake/**'
+      - 'common/**'
+      - 'swlibs/**'
+      - 'glide3x/h5/**'
+      - 'examples/**'
+      - 'tools/**'
+      - 'tests/**'
+      - .github/workflows/build_glide3_voodoo45_csim.yml
 
 jobs:
   build_csim:
