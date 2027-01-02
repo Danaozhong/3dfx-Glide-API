@@ -10,7 +10,7 @@ Class = Display
 ClassVer = 2.0
 Provider=%ManufacturerName%
 CatalogFile=voodoo_idd.cat
-DriverVer=01/01/2027,1.0.3.0
+DriverVer=@VOODOO_DRIVER_DATE@,@VOODOO_DRIVER_VERSION@
 
 [Manufacturer]
 %ManufacturerName%=Standard,NTamd64.10.0...16299

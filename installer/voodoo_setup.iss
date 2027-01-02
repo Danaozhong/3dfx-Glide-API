@@ -46,9 +46,13 @@ Source: "{#SourceDir}\voodoo_idd.dll"; DestDir: "{app}\drivers"; Flags: ignoreve
 Source: "{#SourceDir}\voodoo_idd.inf"; DestDir: "{app}\drivers"; Flags: ignoreversion
 Source: "{#SourceDir}\voodoo_idd.cat"; DestDir: "{app}\drivers"; Flags: ignoreversion
 
-; Glide 2.x DLLs (64-bit -> System32, 32-bit -> SysWOW64)
-Source: "{#SourceDir}\glide2x\voodoo3\x64\glide2x.dll"; DestDir: "{sys}"; Flags: ignoreversion
-Source: "{#SourceDir}\glide2x\voodoo3\x86\glide2x.dll"; DestDir: "{syswow64}"; Flags: ignoreversion
+; Glide 2.x DLLs — Voodoo4/5 (64-bit -> System32, 32-bit -> SysWOW64)
+Source: "{#SourceDir}\glide2x\voodoo45\x64\glide2x.dll"; DestDir: "{sys}"; Check: IsVoodoo45OrDefault; Flags: ignoreversion
+Source: "{#SourceDir}\glide2x\voodoo45\x86\glide2x.dll"; DestDir: "{syswow64}"; Check: IsVoodoo45OrDefault; Flags: ignoreversion
+
+; Glide 2.x DLLs — Voodoo Banshee / Voodoo3 (64-bit -> System32, 32-bit -> SysWOW64)
+Source: "{#SourceDir}\glide2x\voodoo3\x64\glide2x.dll"; DestDir: "{sys}"; Check: IsVoodoo3Only; Flags: ignoreversion
+Source: "{#SourceDir}\glide2x\voodoo3\x86\glide2x.dll"; DestDir: "{syswow64}"; Check: IsVoodoo3Only; Flags: ignoreversion
 
 ; Glide 3.x DLLs — Voodoo4/5 (64-bit -> System32, 32-bit -> SysWOW64)
 Source: "{#SourceDir}\glide3x\voodoo45\x64\glide3x.dll"; DestDir: "{sys}"; Check: IsVoodoo45OrDefault; Flags: ignoreversion

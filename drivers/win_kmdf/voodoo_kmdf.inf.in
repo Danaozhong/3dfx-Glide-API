@@ -8,7 +8,7 @@ Class       = System
 ClassGuid   = {4d36e97d-e325-11ce-bfc1-08002be10318}
 Provider    = %ManufacturerName%
 CatalogFile = voodoo_kmdf.cat
-DriverVer   = 01/01/2027,1.0.2.0
+DriverVer   = @VOODOO_DRIVER_DATE@,@VOODOO_DRIVER_VERSION@
 PnpLockdown = 1
 
 [DestinationDirs]
