@@ -34,7 +34,7 @@ jobs:
         cmake --build . -j4
 
     - name: Check the Symbols of the Library
-      working-directory: bin_dri/glide3x/h5
+      working-directory: bin_dri/glide3x/voodoo45
       run: |
         # Everything apart from the C library must be resolved within Glide.
         unresolved=$(nm -D --undefined-only libGlide3x.so | grep -v GLIBC | grep -v ' w ' || true)
@@ -52,4 +52,4 @@ jobs:
       uses: actions/upload-artifact@v4
       with:
         name: glide3x_h5_dri_linux_x64
-        path: bin_dri/glide3x/h5/libGlide3x.so
+        path: bin_dri/glide3x/voodoo45/libGlide3x.so

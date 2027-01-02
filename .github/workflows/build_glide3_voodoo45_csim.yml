@@ -89,7 +89,7 @@ jobs:
 
     - name: Check that the simulator interface is used
       run: |
-        for lib in bin_csim_x64/glide3x/h5/libglide3x_csim.so bin_csim_x32/glide3x/h5/libglide3x_csim.so; do
+        for lib in bin_csim_x64/glide3x/voodoo45/libglide3x_csim.so bin_csim_x32/glide3x/voodoo45/libglide3x_csim.so; do
           test -f "$lib"
           nm -D "$lib" | grep -w csimInit
           nm -D "$lib" | grep -w fxHalInit
@@ -101,10 +101,10 @@ jobs:
       with:
         name: gcc_glide3x_voodoo45_csim_${{ matrix.build_type }}
         path: |
-            bin_csim_x32/glide3x/h5/*.so
-            bin_csim_x64/glide3x/h5/*.so
-            bin_csim_win_x64/glide3x/h5/*.dll
-            bin_csim_win_x32/glide3x/h5/*.dll
+            bin_csim_x32/glide3x/voodoo45/*.so
+            bin_csim_x64/glide3x/voodoo45/*.so
+            bin_csim_win_x64/glide3x/voodoo45/*.dll
+            bin_csim_win_x32/glide3x/voodoo45/*.dll
 
   test_csim_msvc:
     runs-on: windows-latest

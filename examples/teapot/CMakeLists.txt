@@ -5,7 +5,7 @@ add_library(teapot_scene STATIC
 )
 target_compile_features(teapot_scene PUBLIC cxx_std_17)
 target_include_directories(teapot_scene PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(teapot_scene PUBLIC glide3x_voodoo345)
+target_link_libraries(teapot_scene PUBLIC glide3x_voodoo45)
 
 add_executable(teapot main.cpp)
 target_link_libraries(teapot PRIVATE teapot_scene example_common)
@@ -14,6 +14,6 @@ target_link_libraries(teapot PRIVATE teapot_scene example_common)
 if(WIN32)
     add_custom_command(TARGET teapot POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                $<TARGET_FILE:glide3x_voodoo345> $<TARGET_FILE_DIR:teapot>
+                $<TARGET_FILE:glide3x_voodoo45> $<TARGET_FILE_DIR:teapot>
         VERBATIM)
 endif()

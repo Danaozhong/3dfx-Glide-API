@@ -1,3 +1,16 @@
+if(NOT DEFINED GLIDE3X_NAPALM)
+    message(FATAL_ERROR "glide3x/h5 is only built from the root CMakeLists.txt")
+endif()
+if(GLIDE3X_NAPALM)
+    set(GLIDE3X_NAME glide3x_voodoo45)
+    set(GLIDE3X_DESCRIPTION "Glide3x API for Voodoo4/5")
+else()
+    set(GLIDE3X_NAME glide3x_voodoo3)
+    set(GLIDE3X_DESCRIPTION "Glide3x API for Voodoo Banshee/Voodoo3")
+endif()
+
+project(${GLIDE3X_NAME} VERSION 1.0 DESCRIPTION "${GLIDE3X_DESCRIPTION}" LANGUAGES C)
+
 include(GlideDll)
 include(GlideFxGasm)
 include(GlideWin9x)
@@ -168,9 +181,9 @@ endif()
 
 # Compile configuration shared by the DLL and the fxgasm header generator,
 # both have to see the same structure layouts.
-add_library(glide_config INTERFACE)
+add_library(${PROJECT_NAME}_config INTERFACE)
 
-target_include_directories(glide_config INTERFACE
+target_include_directories(${PROJECT_NAME}_config INTERFACE
     ${GLIDE_H5_DIR}/glide3/src
     ${GLIDE_H5_DIR}/incsrc
     ${GLIDE_H5_DIR}/init
@@ -180,13 +193,13 @@ target_include_directories(glide_config INTERFACE
     ${GENERATED_DIR}
 )
 
-target_link_libraries(glide_config INTERFACE
+target_link_libraries(${PROJECT_NAME}_config INTERFACE
     glide_common
     fxmisc
     fxmemmap
 )
 
-target_compile_definitions(glide_config INTERFACE
+target_compile_definitions(${PROJECT_NAME}_config INTERFACE
     # general
     -DGLIDE3 
     -DGLIDE3_ALPHA 
@@ -205,17 +218,17 @@ target_compile_definitions(glide_config INTERFACE
     -DGLIDE_SPLASH
 )
 
-# Without GLIDE_NAPALM (root CMakeLists.txt) this is the Glide3x of the Voodoo
+# Without GLIDE3X_NAPALM (root CMakeLists.txt) this is the Glide3x of the Voodoo
 # Banshee and Voodoo3, the former glide3x/h3.
-if(GLIDE_NAPALM)
-    target_compile_definitions(glide_config INTERFACE -DFX_GLIDE_NAPALM=1)
+if(GLIDE3X_NAPALM)
+    target_compile_definitions(${PROJECT_NAME}_config INTERFACE -DFX_GLIDE_NAPALM=1)
 endif()
 
 if(GLIDE_X86_ASM)
     # Each assembler source is built once per variant, selected by only one
     # of these defines (see glide_x86_asm_variant below).
     set(not_asm $<NOT:$<COMPILE_LANGUAGE:ASM_NASM>>)
-    target_compile_definitions(glide_config INTERFACE
+    target_compile_definitions(${PROJECT_NAME}_config INTERFACE
         $<${not_asm}:GL_X86>
         $<${not_asm}:GL_AMD3D>
         $<${not_asm}:GL_MMX>
@@ -223,14 +236,14 @@ if(GLIDE_X86_ASM)
         $<${not_asm}:GL_SSE2>
     )
 else()
-    target_compile_definitions(glide_config INTERFACE
+    target_compile_definitions(${PROJECT_NAME}_config INTERFACE
         -DGLIDE_USE_C_TRISETUP
     )
 endif()
 
 
 if (NOT ${BUILD_32BIT})
-    target_compile_definitions(glide_config INTERFACE
+    target_compile_definitions(${PROJECT_NAME}_config INTERFACE
         -DGLIDE_BUILD_64BIT
     )
 endif()
@@ -238,18 +251,18 @@ endif()
 if(BUILD_HAL_CSIM)
     # The hardware is accessed through the simulator hooks of the HAL
     # (fxHal*, halLoad*/halStore*), see swlibs/csim.
-    target_compile_definitions(glide_config INTERFACE
+    target_compile_definitions(${PROJECT_NAME}_config INTERFACE
         -DHAL_CSIM=1
         -DGLIDE_INIT_HAL=1
     )
     # Only the headers: the fake board is linked into the library below, so
     # that programs linking the library share its single instance.
-    target_include_directories(glide_config INTERFACE
+    target_include_directories(${PROJECT_NAME}_config INTERFACE
         $<TARGET_PROPERTY:csim,INTERFACE_INCLUDE_DIRECTORIES>
     )
 else()
     # The hardware is accessed through minihwc.
-    target_compile_definitions(glide_config INTERFACE
+    target_compile_definitions(${PROJECT_NAME}_config INTERFACE
         -DGLIDE_INIT_HWC
     )
 endif()
@@ -258,12 +271,12 @@ endif()
 if(WIN32)
     if (GLIDE_WIN_KMDF)
         # Windows 10 and newer are using the KMDF driver.
-        target_compile_definitions(glide_config INTERFACE
+        target_compile_definitions(${PROJECT_NAME}_config INTERFACE
             -DGLIDE_WIN_KMDF=1
         )
     else() 
         # Windows 9x-XP Glide3
-        target_compile_definitions(glide_config INTERFACE
+        target_compile_definitions(${PROJECT_NAME}_config INTERFACE
             -DHWC_ACCESS_DDRAW=1
             -DHWC_EXT_INIT=1
             -DHWC_MINIVDD_HACK=1
@@ -275,7 +288,7 @@ if(WIN32)
         )
     endif()
     # Windows-only defines
-    target_compile_definitions(glide_config INTERFACE
+    target_compile_definitions(${PROJECT_NAME}_config INTERFACE
         -D__WIN32__
         -DFX_DLL_ENABLE
         -DNEED_MSGFILE_ASSIGN
@@ -283,17 +296,17 @@ if(WIN32)
     if(NOT MSVC)
         # MinGW predefines WINNT, which the Glide sources use for Windows NT
         # specific code.
-        target_compile_options(glide_config INTERFACE $<$<COMPILE_LANGUAGE:C>:-UWINNT>)
+        target_compile_options(${PROJECT_NAME}_config INTERFACE $<$<COMPILE_LANGUAGE:C>:-UWINNT>)
     endif()
 else()
     # Linux defines
-    target_compile_definitions(glide_config INTERFACE
+    target_compile_definitions(${PROJECT_NAME}_config INTERFACE
         -D__linux__
     )
     if (${USE_DRI})
         # linhwc.c talks to the tdfx kernel module and the X server through
         # the DRI, instead of programming the hardware itself (minihwc).
-        target_compile_definitions(glide_config INTERFACE
+        target_compile_definitions(${PROJECT_NAME}_config INTERFACE
             -DDRI_BUILD
         )
     endif()
@@ -302,14 +315,14 @@ endif()
 # Checks whether the display driver took the context away (hwcShareContextData
 # of minihwc), which the DRI build does not have.
 if (NOT ${USE_DRI} AND NOT GLIDE_WIN_KMDF)
-    target_compile_definitions(glide_config INTERFACE
+    target_compile_definitions(${PROJECT_NAME}_config INTERFACE
         -DGLIDE_CHECK_CONTEXT
     )
 endif()
 
 # See lin_boot.c, only when Glide programs the card itself on Linux.
 if (GLIDE_BIOS_BOOT)
-    target_compile_definitions(glide_config INTERFACE
+    target_compile_definitions(${PROJECT_NAME}_config INTERFACE
         -DHWC_BIOS_BOOT=1
     )
 endif()
@@ -317,7 +330,7 @@ endif()
 
 # Additional debug logs when building debug variant
 # $<CONFIG:Debug> is case insensitive and also works with multi-config generators.
-target_compile_definitions(glide_config INTERFACE
+target_compile_definitions(${PROJECT_NAME}_config INTERFACE
     $<$<CONFIG:Debug>:GDBG_INFO_ON>
     $<$<CONFIG:Debug>:GLIDE_DEBUG>
     $<$<CONFIG:Debug>:GLIDE_SANITY_ASSERT>
@@ -330,12 +343,12 @@ if(WIN32)
     # All attributes starting with "_NASM" are needed to be able to build the asm sources correctly.
     # The *.asm files contain os-specific sections, that are switched using the defines below.
     # NASM does not provide any _WIN32 or unix defines, so we have to add them ourselves.
-    target_compile_definitions(glide_config INTERFACE
+    target_compile_definitions(${PROJECT_NAME}_config INTERFACE
         _NASM_BUILD_FOR_WIN32
     )
     
 else()
-    target_compile_definitions(glide_config INTERFACE
+    target_compile_definitions(${PROJECT_NAME}_config INTERFACE
         _NASM_BUILD_FOR_LINUX
     )
 endif()
@@ -381,78 +394,78 @@ if(GLIDE_X86_ASM)
     list(APPEND GLIDE_ASM_SOURCES $<$<NOT:$<CONFIG:Debug>>:${wrapper}>)
 endif()
 
-glide_add_fxgasm_headers(fxgasm_headers
+glide_add_fxgasm_headers(${PROJECT_NAME}_fxgasm
     SOURCE ${GLIDE_H5_DIR}/glide3/src/fxgasm_tool/src/fxgasm.c
-    CONFIG glide_config
+    CONFIG ${PROJECT_NAME}_config
     OUTPUT_DIR ${GENERATED_DIR}
     GLIDE_SOURCE_DIR ${GLIDE_H5_DIR}/glide3/src
 )
 
-add_library(glide_objects OBJECT
+add_library(${PROJECT_NAME}_objects OBJECT
     ${GLIDE_SOURCES}
     ${GLIDE_OUTSIDE_SOURCES}
     ${GLIDE_ASM_SOURCES}
     )
-target_link_libraries(glide_objects PRIVATE
-    glide_config
+target_link_libraries(${PROJECT_NAME}_objects PRIVATE
+    ${PROJECT_NAME}_config
     pcilib
 )
-add_dependencies(glide_objects fxgasm_headers)
+add_dependencies(${PROJECT_NAME}_objects ${PROJECT_NAME}_fxgasm)
 if(GLIDE_BIOS_BOOT)
-    target_link_libraries(glide_objects PRIVATE voodoo_hwinit)
+    target_link_libraries(${PROJECT_NAME}_objects PRIVATE voodoo_hwinit)
 endif()
 
 # Create a shared library 
 if(BUILD_HAL_CSIM)
     # Do not mix it up with the library for real hardware.
-    glide_add_dll(glide3x_voodoo345 OBJECTS glide_objects OUTPUT_NAME glide3x_csim)
-    set_target_properties(glide3x_voodoo345 PROPERTIES OUTPUT_NAME glide3x_csim)
+    glide_add_dll(${PROJECT_NAME} OBJECTS ${PROJECT_NAME}_objects OUTPUT_NAME glide3x_csim)
+    set_target_properties(${PROJECT_NAME} PROPERTIES OUTPUT_NAME glide3x_csim)
 else()
-    glide_add_dll(glide3x_voodoo345 OBJECTS glide_objects OUTPUT_NAME glide3x)
+    glide_add_dll(${PROJECT_NAME} OBJECTS ${PROJECT_NAME}_objects OUTPUT_NAME glide3x)
 endif()
 
-target_link_libraries(glide3x_voodoo345 PUBLIC
-    glide_config
+target_link_libraries(${PROJECT_NAME} PUBLIC
+    ${PROJECT_NAME}_config
     pcilib
 )
 if(BUILD_HAL_CSIM)
-    target_link_libraries(glide3x_voodoo345 PRIVATE csim)
+    target_link_libraries(${PROJECT_NAME} PRIVATE csim)
 endif()
 if(GLIDE_BIOS_BOOT)
-    target_link_libraries(glide3x_voodoo345 PRIVATE voodoo_hwinit)
+    target_link_libraries(${PROJECT_NAME} PRIVATE voodoo_hwinit)
 endif()
 if(UNIX)
     # exp() and pow() of the fog and gamma tables.
-    target_link_libraries(glide3x_voodoo345 PRIVATE m)
+    target_link_libraries(${PROJECT_NAME} PRIVATE m)
 endif()
-glide_check_win9x_compatibility(glide3x_voodoo345)
+glide_check_win9x_compatibility(${PROJECT_NAME})
 
 if (${EMBED_TEXUS2})
-    target_link_libraries(glide3x_voodoo345 PUBLIC
+    target_link_libraries(${PROJECT_NAME} PUBLIC
         texus2
     )
     # HAVE_TEXUS2 of texus2 for diget.c.
-    target_link_libraries(glide_objects PRIVATE texus2)
+    target_link_libraries(${PROJECT_NAME}_objects PRIVATE texus2)
 endif()
 
 #if(MSVC)
 #  # disable all warnings for now (too many)
-#  target_compile_options(glide_objects PRIVATE /W0)
+#  target_compile_options(${PROJECT_NAME}_objects PRIVATE /W0)
 #else()
-#  target_compile_options(glide_objects PRIVATE -Wall -Wextra -Wpedantic)
+#  target_compile_options(${PROJECT_NAME}_objects PRIVATE -Wall -Wextra -Wpedantic)
 #endif()
 
 if(WIN32)
     if (GLIDE_WIN_KMDF)
         # Windows 10 and newer are using the KMDF driver.
-        target_link_libraries(glide3x_voodoo345 PUBLIC
+        target_link_libraries(${PROJECT_NAME} PUBLIC
             pcilib
         )
     else()
         # Windows 9x-XP Glide3
         # Windows build uses DirectDraw to detect possible screen resolutions and prepare
         # the context, therefore we need to link the DirectDraw libs.
-        target_link_libraries(glide3x_voodoo345 PUBLIC
+        target_link_libraries(${PROJECT_NAME} PUBLIC
             dxguid.lib
             ddraw.lib
         )

@@ -17,18 +17,25 @@ list(APPEND CMAKE_MODULE_PATH ${CMAKE_SOURCE_DIR}/cmake)
 include(GlideArch)
 
 # The Glide libraries, the names are also the names of their targets:
-#   glide2x_voodoo2    glide2x/cvg  glide2x.dll
-#   glide2x_voodoo3    glide2x/h3   glide2x.dll for Voodoo Banshee/3
-#   glide3x_voodoo2    glide3x/cvg  glide3x.dll
-#   glide3x_voodoo345  glide3x/h5   glide3x.dll for Voodoo Banshee/3/4/5,
-#                                   also with the chip simulator and for DRI
+#   glide2x_voodoo2   glide2x/cvg  glide2x.dll
+#   glide2x_voodoo3   glide2x/h3   glide2x.dll for Voodoo Banshee/3
+#   glide2x_voodoo45  glide2x/h3   glide2x.dll for Voodoo4/5, the same sources
+#                                  with the Napalm support (FX_GLIDE_NAPALM),
+#                                  both on the hardware layer of glide3x/h5
+#   glide3x_voodoo2   glide3x/cvg  glide3x.dll
+#   glide3x_voodoo3   glide3x/h5   glide3x.dll for Voodoo Banshee/3
+#   glide3x_voodoo45  glide3x/h5   glide3x.dll for Voodoo4/5 (Napalm), also
+#                                  with the chip simulator and for DRI
 # The single libraries can also be built from their directories, except
-# glide3x_voodoo345, which only is built from here.
-set(GLIDE_ALL_LIBRARIES glide2x_voodoo2 glide2x_voodoo3 glide3x_voodoo2 glide3x_voodoo345)
+# glide2x_voodoo3, glide2x_voodoo45, glide3x_voodoo3 and glide3x_voodoo45,
+# which only are built from here.
+set(GLIDE_ALL_LIBRARIES glide2x_voodoo2 glide2x_voodoo3 glide2x_voodoo45 glide3x_voodoo2 glide3x_voodoo3 glide3x_voodoo45)
 set(GLIDE_DIR_glide2x_voodoo2 glide2x/cvg)
 set(GLIDE_DIR_glide2x_voodoo3 glide2x/h3)
+set(GLIDE_DIR_glide2x_voodoo45 glide2x/h3)
 set(GLIDE_DIR_glide3x_voodoo2 glide3x/cvg)
-set(GLIDE_DIR_glide3x_voodoo345 glide3x/h5)
+set(GLIDE_DIR_glide3x_voodoo3 glide3x/h5)
+set(GLIDE_DIR_glide3x_voodoo45 glide3x/h5)
 
 # DRI (Direct Rendering Infrastructure, here the original DRI1) builds Glide3x
 # as the backend of Mesa's tdfx OpenGL driver on Linux. It needs the tdfx DRI
@@ -44,10 +51,6 @@ OPTION(BUILD_HAL_CSIM
        "Build Glide3x for Voodoo4/5 against the chip simulator (HAL_CSIM) instead of real hardware. Uses the stub in swlibs/csim."
        OFF)
 
-OPTION(GLIDE_NAPALM
-       "Build Glide3x with the Voodoo4/5 (Napalm) support, FX_GLIDE_NAPALM. OFF builds the Glide3x of the Voodoo Banshee and Voodoo3, which has none of the Napalm registers, state and packets."
-       ON)
-
 OPTION(GLIDE_BUILD_TESTS
        "Build the tests in tests/, run them with ctest. Downloads GoogleTest."
        OFF)
@@ -57,9 +60,9 @@ OPTION(GLIDE_BUILD_3DFX_EXAMPLES
        OFF)
 
 # By default all libraries for x86 hardware. The chip simulator and DRI are
-# variants of glide3x_voodoo345 only, and the older libraries are x86 only.
+# variants of glide3x_voodoo45 only, and the older libraries are x86 only.
 if(BUILD_HAL_CSIM OR USE_DRI OR CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm|ARM|aarch64)")
-    set(GLIDE_DEFAULT_LIBRARIES glide3x_voodoo345)
+    set(GLIDE_DEFAULT_LIBRARIES glide3x_voodoo45)
 else()
     set(GLIDE_DEFAULT_LIBRARIES ${GLIDE_ALL_LIBRARIES})
 endif()
@@ -73,14 +76,14 @@ foreach(library ${GLIDE_LIBRARIES})
 endforeach()
 message(STATUS "Glide libraries: ${GLIDE_LIBRARIES}")
 
-if("glide3x_voodoo345" IN_LIST GLIDE_LIBRARIES)
-    set(GLIDE_BUILD_VOODOO345 ON)
+if("glide3x_voodoo45" IN_LIST GLIDE_LIBRARIES)
+    set(GLIDE_BUILD_VOODOO45 ON)
 else()
-    set(GLIDE_BUILD_VOODOO345 OFF)
+    set(GLIDE_BUILD_VOODOO45 OFF)
     if(BUILD_HAL_CSIM OR USE_DRI OR GLIDE_BUILD_TESTS OR GLIDE_BUILD_3DFX_EXAMPLES)
         message(FATAL_ERROR
             "BUILD_HAL_CSIM, USE_DRI, GLIDE_BUILD_TESTS and GLIDE_BUILD_3DFX_EXAMPLES "
-            "need glide3x_voodoo345 in GLIDE_LIBRARIES")
+            "need glide3x_voodoo45 in GLIDE_LIBRARIES")
     endif()
 endif()
 
@@ -98,10 +101,26 @@ add_subdirectory(common)
 add_subdirectory(swlibs)
 
 foreach(library ${GLIDE_LIBRARIES})
-    add_subdirectory(${GLIDE_DIR_${library}})
+    # glide2x/h3 and glide3x/h5 are each one source tree for two libraries,
+    # selected by FX_GLIDE_NAPALM.
+    if(library STREQUAL "glide2x_voodoo45")
+        set(GLIDE2X_NAPALM ON)
+        add_subdirectory(${GLIDE_DIR_${library}} ${CMAKE_CURRENT_BINARY_DIR}/glide2x/voodoo45)
+    elseif(library STREQUAL "glide2x_voodoo3")
+        set(GLIDE2X_NAPALM OFF)
+        add_subdirectory(${GLIDE_DIR_${library}} ${CMAKE_CURRENT_BINARY_DIR}/glide2x/voodoo3)
+    elseif(library STREQUAL "glide3x_voodoo45")
+        set(GLIDE3X_NAPALM ON)
+        add_subdirectory(${GLIDE_DIR_${library}} ${CMAKE_CURRENT_BINARY_DIR}/glide3x/voodoo45)
+    elseif(library STREQUAL "glide3x_voodoo3")
+        set(GLIDE3X_NAPALM OFF)
+        add_subdirectory(${GLIDE_DIR_${library}} ${CMAKE_CURRENT_BINARY_DIR}/glide3x/voodoo3)
+    else()
+        add_subdirectory(${GLIDE_DIR_${library}})
+    endif()
 endforeach()
 
-if(GLIDE_BUILD_VOODOO345)
+if(GLIDE_BUILD_VOODOO45)
     add_subdirectory(examples)
     add_subdirectory(tools/memtest)
 endif()
