@@ -11,8 +11,28 @@ name: Build Glide3x for Voodoo4/5 Library (HAL_CSIM, macOS)
 on:
   push:
     branches: [ master ]
+    paths:
+      - CMakeLists.txt
+      - 'cmake/**'
+      - 'common/**'
+      - 'swlibs/**'
+      - 'glide3x/h5/**'
+      - 'examples/**'
+      - 'tools/**'
+      - 'tests/**'
+      - .github/workflows/build_glide3_voodoo45_csim_macos.yml
   pull_request:
     branches: [ master ]
+    paths:
+      - CMakeLists.txt
+      - 'cmake/**'
+      - 'common/**'
+      - 'swlibs/**'
+      - 'glide3x/h5/**'
+      - 'examples/**'
+      - 'tools/**'
+      - 'tests/**'
+      - .github/workflows/build_glide3_voodoo45_csim_macos.yml
 
 jobs:
   build_csim_macos:

@@ -3,8 +3,20 @@ name: Build Glide2x for Voodoo2 Library
 on:
   push:
     branches: [ master ]
+    paths:
+      - 'cmake/**'
+      - 'common/**'
+      - 'swlibs/**'
+      - 'glide2x/cvg/**'
+      - .github/workflows/build_glide2_voodoo2.yml
   pull_request:
     branches: [ master ]
+    paths:
+      - 'cmake/**'
+      - 'common/**'
+      - 'swlibs/**'
+      - 'glide2x/cvg/**'
+      - .github/workflows/build_glide2_voodoo2.yml
 
 jobs:
   build:

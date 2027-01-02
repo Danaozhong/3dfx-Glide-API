@@ -11,8 +11,26 @@ name: Run the 3dfx Glide3 SDK Examples on the Chip Simulator
 on:
   push:
     branches: [ master ]
+    paths:
+      - CMakeLists.txt
+      - 'cmake/**'
+      - 'common/**'
+      - 'swlibs/**'
+      - 'glide3x/h5/**'
+      - 'examples/**'
+      - 'tools/**'
+      - .github/workflows/build_glide3_voodoo45_3dfx_examples.yml
   pull_request:
     branches: [ master ]
+    paths:
+      - CMakeLists.txt
+      - 'cmake/**'
+      - 'common/**'
+      - 'swlibs/**'
+      - 'glide3x/h5/**'
+      - 'examples/**'
+      - 'tools/**'
+      - .github/workflows/build_glide3_voodoo45_3dfx_examples.yml
 
 jobs:
   examples_linux:
