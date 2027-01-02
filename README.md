@@ -94,10 +94,10 @@ The Glide API comes in two versions, Glide2x and Glide3x. Both versions have dif
 
 * sst1 is for Voodoo1 cards
 * cvg is for Voodoo2 cards
-* h3 (Glide2x only) is for Voodoo Banshee/Voodoo3/Velocity and Voodoo4/5 cards. It is one source tree with two configurations, built as two libraries: `glide2x_voodoo3` without the Napalm support (`FX_GLIDE_NAPALM` off), and `glide2x_voodoo45` with it. The Voodoo4/5 support was taken over from [voodoo5_glide2x.ovl](https://codeberg.org/gtxe/voodoo5_glide2x.ovl) (KoolSmoky and gtxe). Both use the hardware layer of `glide3x/h5`. The DOS/Watcom build of that repository is not part of it. Only compile-tested here, not run on hardware.
-* h5 (Glide3x) is for Voodoo Banshee/Voodoo3/Velocity and Voodoo4/5 cards. It is one source tree with two configurations:
-  * By default it is built with the Voodoo4/5 (Napalm, `FX_GLIDE_NAPALM`) support, and is meant for Voodoo4/5 cards.
-  * With `-DGLIDE_NAPALM=OFF` it is built without it, for the Voodoo Banshee and Voodoo3. This is the configuration of the former `glide3x/h3`, which has none of the Napalm registers and state.
+* h3 (Glide2x only) is for Voodoo Banshee/Voodoo3/Velocity and Voodoo4/5 cards. Same as h5 (Glide3x), it is one source tree for two variants (see below).
+* h5 (Glide3x) is for Voodoo Banshee/Voodoo3/Velocity and Voodoo4/5 cards. It is one source tree with two configurations, built as two libraries:
+  * `glide3x_voodoo45` (with Voodoo4/5 Napalm `FX_GLIDE_NAPALM` support)
+  * `glide3x_voodoo3` (without Napalm support, for Voodoo Banshee and Voodoo3, the configuration of the former `glide3x/h3`)
 
 All variants are built by the CI, which should be the main reference on how to build the libraries. Hence, the simplest way to build the libraries is to use the provided Docker container, and refer to the build steps of the GitHub Actions.
 
@@ -106,9 +106,10 @@ The CMake project in the repository root builds all libraries, except the sst1 o
 * `glide2x_voodoo3` (`glide2x/h3`)
 * `glide2x_voodoo45` (`glide2x/h3`, with the Napalm support)
 * `glide3x_voodoo2` (`glide3x/cvg`)
-* `glide3x_voodoo345` (`glide3x/h5`)
+* `glide3x_voodoo3` (`glide3x/h5`)
+* `glide3x_voodoo45` (`glide3x/h5`, with the Napalm support)
 
-By default all of them are built. With `-DBUILD_HAL_CSIM=ON`, `-DUSE_DRI=ON`, or on ARM, only `glide3x_voodoo345` is built, as the others only exist for x86 hardware. For example, to build only the Glide2x libraries:
+By default all of them are built. With `-DBUILD_HAL_CSIM=ON`, `-DUSE_DRI=ON`, or on ARM, only `glide3x_voodoo45` is built, as the others only exist for x86 hardware. For example, to build only the Glide2x libraries:
 ```sh
 cmake "-DGLIDE_LIBRARIES=glide2x_voodoo2;glide2x_voodoo3" ..
 ```

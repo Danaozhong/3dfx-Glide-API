@@ -380,8 +380,6 @@
 
 #include <h3.h>
 
-//#include "fxcmd.h"
-
 #if (GLIDE_PLATFORM & GLIDE_OS_WIN32)
 #define WIN32_LEANER_AND_MEANER
 #include <windows.h>
@@ -680,10 +678,6 @@ struct _GrState_s  {
     screen_width, screen_height; /* Screen width and height */
   float
     a, r, g, b;                /* Constant color values for Delta0 mode */
-
-  /*FxBool
-    mode2ppc,
-    mode2ppcTMU;*/
 
 #ifdef GLIDE3
   /* viewport and clip space coordinate related stuff */

@@ -29,7 +29,7 @@ From the repository root, generate the Visual Studio solution and build the DLL.
 ```ps1
 mkdir bin_win32
 cd bin_win32
-cmake -A Win32 -DGLIDE_LIBRARIES=glide3x_voodoo345 ..
+cmake -A Win32 -DGLIDE_LIBRARIES=glide3x_voodoo45 ..
 cmake --build .
 ```
 The `glide3x.dll` should be generated in the `bin_win32\glide3x\h5\Debug` directory, ready for use.

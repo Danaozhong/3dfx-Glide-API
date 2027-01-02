@@ -17,7 +17,7 @@ if(NOT DEFINED GLIDE2X_NAPALM)
 endif()
 if(GLIDE2X_NAPALM)
     set(GLIDE2X_NAME glide2x_voodoo45)
-    set(GLIDE2X_DESCRIPTION "Glide2x API for Voodoo Banshee/3/4/5")
+    set(GLIDE2X_DESCRIPTION "Glide2x API for Voodoo4/5")
 else()
     set(GLIDE2X_NAME glide2x_voodoo3)
     set(GLIDE2X_DESCRIPTION "Glide2x API for Voodoo Banshee/Voodoo3")
@@ -39,12 +39,6 @@ set(GLIDE3_H5_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../glide3x/h5)
 set(CINIT_DIR ${GLIDE3_H5_DIR}/cinit)
 set(MINIHWC_DIR ${GLIDE3_H5_DIR}/minihwc)
 set(GENERATED_DIR ${CMAKE_CURRENT_BINARY_DIR}/generated)
-
-# The variable of glide3x/h5 that hwinit uses.
-set(GLIDE_H5_DIR ${GLIDE3_H5_DIR})
-if((NOT WIN32 OR GLIDE_WIN_KMDF) AND NOT TARGET voodoo_hwinit)
-    add_subdirectory(${GLIDE3_H5_DIR}/hwinit ${CMAKE_CURRENT_BINARY_DIR}/hwinit)
-endif()
 
 set(GLIDE_SOURCES
     ${GLIDE2_DIR}/glide/src/fifo.c
@@ -97,6 +91,9 @@ if(WIN32)
             set(GLIDE_BIOS_BOOT ON)
         endif()
     else()
+        list(APPEND GLIDE_OUTSIDE_SOURCES
+            ${MINIHWC_DIR}/win_mode.c
+        )
         if(BUILD_32BIT)
             # Only relevant for Win9x.
             set(GLIDE_ASM_SOURCES ${MINIHWC_DIR}/win9x.asm)

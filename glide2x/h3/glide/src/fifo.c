@@ -766,32 +766,6 @@ _FifoMakeRoom(const FxI32 blockSize, const char* fName, const int fLine)
           GDBG_PRINTF("FATAL ERROR:  Read Pointer out of command buffer extents\n");
           exit(-1);
         }
-
-        /*if (gc->chipCount > 1) {
-          FxU32 chip ;
-          
-          for (chip = 0 ;
-               chip < gc->chipCount - 1 ;
-               chip++) {
-            const FxU32
-              baseAddrL = GR_SLAVE_CAGP_GET(chip, baseAddrL),
-              baseSize = GR_SLAVE_CAGP_GET(chip, baseSize),
-              readPtrL = GR_SLAVE_CAGP_GET(chip, readPtrL),
-              aMin = GR_SLAVE_CAGP_GET(chip, aMin),
-              aMax = GR_SLAVE_CAGP_GET(chip, aMax),
-              depth = GR_SLAVE_CAGP_GET(chip, depth),
-              holeCount = GR_SLAVE_CAGP_GET(chip, holeCount);
-            
-            GDBG_INFO(80,"Fifo check timeout slave 0x%x:\n", chip);
-            GDBG_INFO(80,"\tbaseAddrL = 0x%x\n", baseAddrL);
-            GDBG_INFO(80,"\tbaseSize  = 0x%x\n", baseSize);
-            GDBG_INFO(80,"\treadPtrL  = 0x%x\n", readPtrL);
-            GDBG_INFO(80,"\tdepth     = 0x%x\n", depth);
-            GDBG_INFO(80,"\tholeCount = 0x%x\n", holeCount);
-            GDBG_INFO(80,"\taMin      = 0x%x\n", aMin);
-            GDBG_INFO(80,"\taMax      = 0x%x\n", aMax);
-          }
-        }*/
         
         checks = 0;
       }
@@ -971,28 +945,6 @@ _grHwFifoPtr(FxBool ignored)
   FXUNUSED(ignored);
 
   if (0 && gc->chipCount > 1) {
-    /*
-      do {
-        readPtrL1 = GET(gc->cRegs->cmdFifo0.readPtrL);
-        for (chip = 0 ;
-             chip < gc->chipCount - 1 ;
-             chip++)
-        readPtrL1 = ((readPtrL1 > gc->slaveCRegs[chip]->cmdFifo0.readPtrL)
-                     ? readPtrL1 : gc->slaveCRegs[chip]->cmdFifo0.readPtrL) ;
-#if __POWERPC__      
-        status = GET(gc->ioRegs->status);
-#else      
-        status = _grSstStatus();
-#endif      
-        readPtrL2 = GET(gc->cRegs->cmdFifo0.readPtrL);
-        for (chip = 0 ;
-             chip < gc->chipCount - 1 ;
-             chip++)
-        readPtrL2 = ((readPtrL2 < gc->slaveCRegs[chip]->cmdFifo0.readPtrL)
-                     ? readPtrL2 : gc->slaveCRegs[chip]->cmdFifo0.readPtrL) ;
-      } while (readPtrL1 != readPtrL2);
-     */
-    
     readPtrL2 = GET(gc->cRegs->cmdFifo0.readPtrL);
 #if __POWERPC__      
     status = GET(gc->ioRegs->status);

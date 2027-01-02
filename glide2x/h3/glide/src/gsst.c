@@ -2485,7 +2485,7 @@ GR_ENTRY(grSstWinClose, void, (void))
   //}
   //_GlideRoot.windowsInit = FXFALSE;
   
-#if (GLIDE_PLATFORM & GLIDE_OS_WIN32)
+#if (GLIDE_PLATFORM & GLIDE_OS_WIN32) && !defined(GLIDE_WIN_KMDF)
   /* hwcUnmapMemory9x unmaps the selected board on both Win9x and WinNT */
   hwcUnmapMemory9x( gc->bInfo );
 #endif

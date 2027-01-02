@@ -1,4 +1,4 @@
-name: Build Glide2x for Voodoo3 and Voodoo4/5 Libraries
+name: Build Glide2x for Voodoo3/4/5 Libraries
 
 on:
   push:
